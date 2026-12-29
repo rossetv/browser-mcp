@@ -106,7 +106,19 @@ func startChrome(bin string) (url string, stop func(), err error) {
 		_, _ = io.Copy(io.Discard, stderr)
 	}()
 	stop = func() {
-		_ = cmd.Process.Signal(syscall.SIGTERM)
+		// Asked to close, Chrome takes its own temporary folder with it; a
+		// signal leaves it behind.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if c, err := cdp.Dial(ctx, url, cdp.Options{}); err == nil {
+			_ = c.Browser().Call(ctx, "Browser.close", nil, nil)
+			defer c.Close()
+		}
+		select {
+		case <-drained:
+		case <-ctx.Done():
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+		}
 		kill := time.AfterFunc(15*time.Second, func() { _ = cmd.Process.Kill() })
 		<-drained
 		_ = cmd.Wait()
