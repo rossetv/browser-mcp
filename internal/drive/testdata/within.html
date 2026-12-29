@@ -1,0 +1,45 @@
+<!doctype html><title>Within</title>
+<style>
+	section > * { position: relative; display: block; width: 300px; height: 44px; margin: 6px; border: 1px solid #ccc }
+	.fill { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; box-sizing: border-box }
+	.half { position: absolute; inset: 0 50% 0 0 }
+	.half + .half { inset: 0 0 0 50% }
+	.middle { position: absolute; inset: 0 60px }
+	.unseen { opacity: 0 }
+	.hand { cursor: pointer }
+</style>
+<p id="out">nothing yet</p>
+<section>
+<a href="/room/1" data-say="quay room">Quay room <span class="middle" tabindex="0" onclick="did(event, 'bought')">Buy now</span></a>
+<a href="/room/2" data-say="mole room">Mole room <span class="middle" onclick="did(event, 'reserved')">Reserve</span></a>
+<div role="button" tabindex="0" data-say="dock room">Dock room <span class="middle hand" data-say="erased">Erase</span></div>
+<div role="button" tabindex="0" aria-label="Pier room"><div class="fill" tabindex="0" onclick="did(event, 'deleted')">Delete</div></div>
+<div role="button" tabindex="0" aria-label="Cove room"><span class="half hand" data-say="kept">Keep it</span><span class="half hand" data-say="cancelled">Cancel it</span></div>
+<div role="button" tabindex="0" aria-label="Sand room"><label class="fill"><input type="checkbox" class="unseen" data-say="compared">Compare</label></div>
+<div role="button" tabindex="0"><div class="fill" tabindex="0" aria-label="Bay room"><button class="fill" onclick="did(event, 'removed')">Remove</button></div></div>
+<a href="/room/3" aria-label="Reef room"><button class="fill" onclick="did(event, 'dropped')">Drop Reef room</button></a>
+<a href="/room/4" aria-label="Tide room"><button class="fill" title="Withdraw" onclick="did(event, 'withdrawn')"><svg width="20" height="20"></svg></button></a>
+<a href="#next" aria-label="Next slide" data-say="next slide"><button class="fill" aria-label="chevron"><svg width="20" height="20"></svg></button></a>
+<div role="combobox" tabindex="0" aria-label="Destination" data-say="destination"><input class="fill" aria-label="Where to"></div>
+<button data-say="saved" style="padding:0"><span class="fill" tabindex="-1">Save</span></button>
+<div role="button" tabindex="0" aria-label="Arrival" data-say="arrival"><span class="fill hand">12 March</span></div>
+<label class="ticks"><input type="checkbox" class="unseen" data-say="breakfast"><span class="half hand"></span><span class="half hand">Breakfast</span></label>
+<div><input type="checkbox" class="fill unseen" aria-label="Parking"><span class="fill hand" data-tick="parking"></span></div>
+<div><input type="checkbox" class="fill unseen" aria-label="Sauna"><span class="fill hand" data-tick="pool">Pool</span></div>
+<div><a href="/room/5?ref=title">Harbour one</a><a href="/room/5?ref=img" class="fill" aria-hidden="true" tabindex="-1" data-say="harbour one"></a></div>
+<div><a href="/room/6?ref=title">Harbour two</a><a href="/room/6?ref=img&action=delete" class="fill" aria-hidden="true" tabindex="-1" data-say="wrong"></a></div>
+<div><a href="/room?id=7">Harbour three</a><a href="/room?id=8" class="fill" aria-hidden="true" tabindex="-1" data-say="wrong"></a></div>
+<div><a href="/room?ref=4071">Harbour four</a><a href="/room?ref=4072" class="fill" aria-hidden="true" tabindex="-1" data-say="wrong"></a></div>
+<div><a href="/room/9?ref=title">Harbour five</a><a href="/room/9?ref=img" class="fill" aria-label="Pictures" data-say="wrong"></a></div>
+<div><a href="/room/10">Harbour six</a><div class="fill" onclick="did(event, 'wrong')"><a href="/room/10" class="fill" aria-hidden="true" tabindex="-1"></a></div></div>
+</section>
+<script>
+	function say(what) { out.textContent = 'pressed ' + what }
+	function did(e, what) { e.stopPropagation(); e.preventDefault(); say(what) }
+	document.addEventListener('click', e => {
+		if (e.target.closest('a')) e.preventDefault()
+		const on = e.target.closest('[data-say], [data-tick]')
+		if (on?.dataset.say) say(on.dataset.say)
+		if (on?.dataset.tick) { on.previousElementSibling.click(); say(on.dataset.tick) }
+	})
+</script>

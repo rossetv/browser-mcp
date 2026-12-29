@@ -449,6 +449,10 @@ func (w *walk) frame(ctx context.Context, at place, depth int) error {
 		at.byID[nodes[i].NodeID] = &nodes[i]
 	}
 	at.signs = signs(nodes, at.clickable)
+	if len(at.clickable) >= maxClickable {
+		w.lines = append(w.lines, line{depth: depth, what: "(So much can be pressed here that some of it may have no number: " +
+			"search or filter on the page to make it shorter.)"})
+	}
 	return w.node(ctx, &at, &nodes[0], depth, 0, "")
 }
 

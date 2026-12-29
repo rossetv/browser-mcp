@@ -78,6 +78,71 @@ func TestAPressOnAnotherControlIsRefused(t *testing.T) {
 	r.has(r.ok(r.Choose(r.ctx, r.ref(page, `listbox "Rooms"`), "2 rooms")), `option "2 rooms" selected=true`)
 }
 
+func TestAPressOnOneThingNeverReachesAnotherInsideOrOverIt(t *testing.T) {
+	r := newRig(t)
+	page := r.ok(r.Open(r.ctx, r.here+"/within"))
+	for _, c := range []struct{ element, says string }{ // refused where it says nothing
+		// Beside what is another thing in it.
+		{`link "Quay room`, "quay room"},
+		{`link "Mole room`, "mole room"},
+		{`button "Dock room`, "dock room"},
+		// Filled by another thing.
+		{`button "Pier room"`, ""},
+		{`button "Cove room"`, ""},
+		{`button "Sand room"`, ""},
+		{`button "Bay room"`, ""},
+		{`link "Reef room"`, ""},
+		{`link "Tide room"`, ""},
+		// Filled by what is one with it.
+		{`link "Next slide"`, "next slide"},
+		{`combobox "Destination"`, "destination"},
+		{`button "Save"`, "saved"},
+		{`button "Arrival"`, "arrival"},
+		{`checkbox "Breakfast"`, "breakfast"},
+		{`checkbox "Parking"`, "parking"},
+		{`checkbox "Sauna"`, ""},
+		// Under a link that is not in the list.
+		{`link "Harbour one"`, "harbour one"},
+		{`link "Harbour two"`, ""},
+		{`link "Harbour three"`, ""},
+		{`link "Harbour four"`, ""},
+		{`link "Harbour five"`, ""},
+		{`link "Harbour six"`, ""},
+		// What another was refused for can be pressed itself.
+		{`button "Remove"`, "removed"},
+		{`clickable "Reserve"`, "reserved"},
+		{`clickable "Erase"`, "erased"},
+		{`clickable "Cancel it"`, "cancelled"},
+	} {
+		if !strings.Contains(page, "] "+c.element) {
+			t.Errorf("%s has no number in:\n%s", c.element, page)
+			continue
+		}
+		got, err := r.Click(r.ctx, r.ref(page, c.element))
+		switch {
+		case c.says == "" && (err == nil || !strings.Contains(err.Error(), "nothing was pressed")):
+			t.Errorf("%s was pressed: %v\n%.300s", c.element, err, got)
+		case c.says != "" && (err != nil || !strings.Contains(got, `"pressed `+c.says+`"`)):
+			t.Errorf("%s: %v\n%.300s", c.element, err, got)
+		}
+	}
+	// What is one with its control is not listed beside it.
+	r.lacks(page, `clickable "12 March"`, `clickable "Breakfast"`)
+}
+
+func TestAThingFullOfOthersIsStillScrolled(t *testing.T) {
+	r := newRig(t)
+	page := r.ok(r.Open(r.ctx, r.here+"/within"))
+	r.ok(r.Scroll(r.ctx, r.ref(page, `button "Cove room"`), "down"))
+}
+
+func TestThingsLeftWithoutANumberAreSaid(t *testing.T) {
+	const left = "some of it may have no number"
+	r := newRig(t)
+	r.has(r.ok(r.Open(r.ctx, r.here+"/many?501")), left, `clickable "Row 500"`)
+	r.lacks(r.ok(r.Open(r.ctx, r.here+"/many?499")), left)
+}
+
 func TestAThingInsideAnotherOfItsNameCostsNothing(t *testing.T) {
 	r := newRig(t)
 	page := r.ok(r.Open(r.ctx, r.here+"/nested"))

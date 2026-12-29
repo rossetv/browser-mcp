@@ -638,10 +638,10 @@ func (d *Driver) Scroll(ctx context.Context, n int, direction string) (string, e
 			if err != nil {
 				return err
 			}
-			at, err := d.aim(ctx, p, r, el, holders, false)
+			at, err := d.aim(ctx, p, r, el, holders, false, true)
 			var c *covered
 			if errors.As(err, &c) {
-				at, err = d.aim(ctx, p, r, el, holders, true)
+				at, err = d.aim(ctx, p, r, el, holders, true, true)
 			}
 			if err != nil {
 				return err

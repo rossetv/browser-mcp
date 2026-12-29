@@ -1,0 +1,5 @@
+<!doctype html><title>Many</title><div id="list"></div>
+<script>
+	const n = Number(location.search.slice(1))
+	list.innerHTML = Array.from({ length: n }, (_, i) => '<div onclick="0">Row ' + (i + 1) + '</div>').join('')
+</script>
