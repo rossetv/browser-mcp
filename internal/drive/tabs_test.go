@@ -132,11 +132,13 @@ func TestACrashedPageIsSaidAtOnceAndOpenedAnew(t *testing.T) {
 
 	start := time.Now()
 	_, err := r.Click(r.ctx, r.ref(form, `button "Send"`))
-	if err == nil || !strings.Contains(err.Error(), "crashed") || !strings.Contains(err.Error(), r.here+"/form") ||
-		strings.Contains(err.Error(), "hunter3") {
+	if err == nil || !strings.Contains(err.Error(), "crashed") {
 		t.Errorf("an act: %v", err)
 	}
-	r.has(r.ok(r.Read(r.ctx, 1)), "the page crashed", r.here+"/form?password=[hidden]")
+	// Without its secret the address would lead elsewhere.
+	got := r.ok(r.Read(r.ctx, 1))
+	r.has(got, "the page crashed", "Open its address again")
+	r.lacks(got, "hunter3", "[hidden]")
 	if _, err := r.Picture(r.ctx); err == nil || !strings.Contains(err.Error(), "crashed") {
 		t.Errorf("a picture: %v", err)
 	}
@@ -146,7 +148,7 @@ func TestACrashedPageIsSaidAtOnceAndOpenedAnew(t *testing.T) {
 	}
 
 	// The lock holds for what is loaded in its place, and a refusal leaves it as it was.
-	got := r.ok(r.Open(r.ctx, r.here+"/go"))
+	got = r.ok(r.Open(r.ctx, r.here+"/go"))
 	r.has(got, `"localhost" is not a site the person added`, "the page crashed")
 	got = r.ok(r.Open(r.ctx, r.here+"/next"))
 	r.has(got, "The next page")
@@ -614,6 +616,22 @@ func TestARefusedNewWindowLeavesClaudeWhereItWas(t *testing.T) {
 	got := r.ok(r.Click(r.ctx, r.ref(page, `button "Pop elsewhere"`)))
 	r.has(got, `"localhost" is not a site the person added`, "Address: "+strconv.Quote(r.here+"/opens"), "Tab 2 (shown)")
 	r.lists(got, "1 2")
+}
+
+func TestANewWindowThatASitesWorkerAnswersForIsClosed(t *testing.T) {
+	r := newRig(t)
+	r.allow("127.0.0.1", "localhost")
+	r.ok(r.Open(r.ctx, r.there+"/worker"))
+	r.hears("ready")
+	home := r.ok(r.Open(r.ctx, r.here+"/home"))
+	r.allow("127.0.0.1")
+	got := r.ok(r.Click(r.ctx, r.ref(home, `button "Pop elsewhere"`)))
+	r.has(got, `"localhost" is not a site the person added`)
+	r.lacks(got, "from the worker")
+	for !strings.Contains(got, "Address: "+strconv.Quote(r.here+"/home")) && r.ctx.Err() == nil {
+		got = r.ok(r.Read(r.ctx, 1))
+	}
+	r.lists(got, "1")
 }
 
 func TestAClockThatRunsInANameIsNoOtherName(t *testing.T) {

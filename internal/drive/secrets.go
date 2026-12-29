@@ -316,14 +316,22 @@ func (v veil) address(s string) string {
 	}))
 }
 
-// blocked is the refusal of a load. An address with a secret in it is not told:
-// without the secret it would lead elsewhere.
+// blocked is the refusal of a load. Where another tab was going is told by the
+// site alone, as it may be the person's.
 func (d *Driver) blocked(address string, by cause) *Blocked {
 	b := &Blocked{Site: siteOf(address), by: by}
-	if d.veil().address(address) == address {
-		b.Address = address
+	if by != elsewhere {
+		b.Address = d.veil().whole(address)
 	}
 	return b
+}
+
+// whole is an address as it can be told and opened again, "" for one with a secret in it.
+func (v veil) whole(address string) string {
+	if v.address(address) != address {
+		return ""
+	}
+	return address
 }
 
 // render makes the lines what is read, with the secrets in them hidden, each

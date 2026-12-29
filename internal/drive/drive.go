@@ -58,12 +58,17 @@ type Blocked struct {
 type cause int
 
 const (
-	itself  cause = iota // the page did it
-	opening              // an address that Claude opened led there
-	pressed              // Claude pressed, or sent, something
+	itself    cause = iota // the page did it
+	opening                // an address that Claude opened led there
+	pressed                // Claude pressed, or sent, something
+	elsewhere              // another tab than Claude's did it
 )
 
 func (b *Blocked) Error() string {
+	if b.by == elsewhere {
+		return "Another tab was going to " + quote(b.Site) + " by itself, which is not a site the person added, so that was stopped. " +
+			"It has nothing to do with the page you are on."
+	}
 	said := quote(b.Site) + " is not a site the person added, so it is not shown in the signed-in window. "
 	if b.by == opening {
 		said = "The address you opened leads on to another: " + said + "The tab is as it was before. "
@@ -136,7 +141,8 @@ type Driver struct {
 	clean   string // the task's clean browser context, "" if none
 	current string // the target shown
 	opened  string // a pop-up the current operation brought
-	doing   cause  // what a load comes of now
+	top     string // the target last brought to the front, or come there by itself
+	doing   cause  // what a load in current comes of now
 	// following says the last act was to press a link, which a tab it opens is for.
 	following bool
 	grew      bool // a page opened a tab since makeRoom last looked
@@ -166,6 +172,8 @@ type tab struct {
 	// filled says Claude typed or chose something in it, and pressed that it
 	// pressed more than a link there, or that such a press opened it.
 	filled, pressed bool
+	// opened says Claude opened an address in it.
+	opened bool
 	// unfinished is when an answer told Claude to read the page again, if the last did.
 	unfinished time.Time
 	// read is the document last read, and boxes are the dialog boxes of its own that it showed.
@@ -527,6 +535,10 @@ func (d *Driver) event(l *link, e cdp.Event) {
 			if p.loading || p.s.Waiting {
 				d.arrived(l, p, before, p.url)
 			}
+			// The address has led to its page: what comes now the page does itself.
+			if d.doing == opening && id == d.current {
+				d.doing, d.tabOf(id).opened = itself, true
+			}
 		}
 	case "Page.navigatedWithinDocument":
 		if m.FrameID == id {
@@ -559,7 +571,7 @@ func (d *Driver) paused(l *link, p *page, requestID, frameID, address string) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	clean := d.isClean(p.context)
 	top := frameID == p.id
-	by := d.doing
+	by := d.causeOf(p)
 	// A new window has no document yet, and is closed with its load. The tab
 	// that Claude opens an address in stays, or another would pass for its page.
 	fresh := (p.url == "" || p.url == "about:blank") && (by != opening || p.id != d.current)
@@ -590,6 +602,14 @@ func (d *Driver) paused(l *link, p *page, requestID, frameID, address string) {
 	}()
 }
 
+// causeOf says what a load in a page comes of. d.mu is held.
+func (d *Driver) causeOf(p *page) cause {
+	if d.current != "" && p.id != d.current && p.opener != d.current {
+		return elsewhere
+	}
+	return d.doing
+}
+
 // passed tells of an address that Claude's page, or one just opened from it, goes to. d.mu is held.
 func (d *Driver) passed(p *page, address string) {
 	if d.o.Passed != nil && (p.id == d.current || p.id == d.opened) {
@@ -604,7 +624,7 @@ func (d *Driver) arrived(l *link, p *page, before, address string) {
 	if !isWeb(address) || p.closing || d.isClean(p.context) {
 		return
 	}
-	by := d.doing
+	by := d.causeOf(p)
 	fresh := (before == "" || before == "about:blank") && (by != opening || p.id != d.current)
 	go func() {
 		if d.added(address) || isWeb(before) && !d.added(before) {
@@ -1169,7 +1189,7 @@ func (d *Driver) check(ctx context.Context, p *page) (frame, error) {
 	if err := d.allowed(f, clean); err != nil || !crash {
 		return f, err
 	}
-	return f, &crashed{d.veil().address(f.URL)}
+	return f, &crashed{d.veil().whole(f.URL)}
 }
 
 // allowed says whether a document may be given or touched.

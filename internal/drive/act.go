@@ -52,6 +52,9 @@ func (d *Driver) Open(ctx context.Context, address string) (string, error) {
 		return "", fmt.Errorf("the page did not load: %w", err)
 	}
 	d.mu.Lock()
+	if err != nil {
+		d.doing = itself // nothing of that load is still to come
+	}
 	refused := p.refused
 	if aborted && !refused {
 		d.noteLocked("That address gave no page: it may be a download, or its answer was empty. This is what the tab shows now.")

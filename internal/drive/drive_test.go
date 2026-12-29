@@ -341,6 +341,26 @@ func TestAnAddressThatLeadsElsewhereIsSaidWithWhatCanBeDone(t *testing.T) {
 	r.lacks(got, "The address you opened")
 }
 
+func TestAPageThatLeavesByItselfIsNotTheAddressThatWasOpened(t *testing.T) {
+	r := newRig(t)
+	got := r.ok(r.Open(r.ctx, r.here+"/leaves"))
+	r.has(got, "Before it leaves", `"localhost" is not a site the person added`, strconv.Quote(r.there+"/other"))
+	r.lacks(got, "The address you opened", "as it was before")
+}
+
+func TestWhatAnotherTabDoesIsNotLaidOnClaude(t *testing.T) {
+	r := newRig(t)
+	r.ok(r.Open(r.ctx, r.here+"/next"))
+	r.theirs(r.here+"/next", r.here+"/expires")
+	r.when <- struct{}{}
+	got := ""
+	for !strings.Contains(got, "localhost") && r.ctx.Err() == nil {
+		got = r.ok(r.Press(r.ctx, "Escape"))
+	}
+	r.has(got, "Another tab was going to \"localhost\"", "nothing to do with the page you are on")
+	r.lacks(got, "press it again", "ask_person", "who=sam")
+}
+
 func TestAPageOfASiteNotAddedIsNeitherReadNorTouched(t *testing.T) {
 	r := newRig(t)
 	r.allow("127.0.0.1", "localhost")
