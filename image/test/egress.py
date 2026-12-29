@@ -21,6 +21,10 @@ SITES = {
     "http://page.example/form": b"""<!doctype html><title>form</title>
 <form method="post" action="/sent"><button>Send</button></form>
 <input type="email" style="position: fixed; left: 20px; top: 80px; width: 300px; height: 40px">""",
+    "http://page.example/soon": b"<!doctype html><title>one moment</title><script>location.href = '/popup'</script>",
+    "http://page.example/later": b"""<!doctype html><title>one moment</title>
+<script>addEventListener('load', () => setTimeout(() => { location.href = '/popup' }, 300))</script>""",
+    "http://page.example/framed": b"<!doctype html><title>framed</title><iframe src='http://frame.example/'></iframe>",
 }
 SENT = b"<!doctype html><title>sent</title>sent"
 

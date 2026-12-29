@@ -2,9 +2,8 @@
 
 const frames = new Map() // tab id -> frame id -> what that frame last reported
 const opened = new Set() // tabs that a page opened, as far as this worker saw
-const nowhere = new Set() // tabs that Chrome could not go back in, until their page changes
-const leaving = new Map() // tab id -> the address it was last told to go back from
-const deadEnds = new Map() // tab id -> the address that has only an empty page behind it
+const trails = new Map() // tab id -> where it is in its history, and the key of each entry it was seen at
+const going = new Map() // tab id -> the Back press on its way
 let native = null
 let sent = ''
 let bars = 0
@@ -55,10 +54,74 @@ function isEmpty (url) {
   return url === 'about:blank' || url.startsWith('chrome://new')
 }
 
+// A tab seen from its start has at its bottom a page, which says so, or Chrome's empty one, which does not.
+function newTrail (born) {
+  return { born, keys: [], at: 0, length: 0 }
+}
+
+// The lowest entry that Back can show: below `gone`, Chrome kept none.
+function bottom (trail) {
+  return Math.max(trail.gone ?? 0, trail.born && trail.keys[0] === undefined ? 1 : 0)
+}
+
+// The length is that of the whole tab, frames included, and says where a new entry is.
+function place (tabId, { key, how, length }) {
+  if (!trails.has(tabId)) trails.set(tabId, newTrail(false))
+  const trail = trails.get(tabId)
+  // A tab that Chrome brought back began before it was seen.
+  if (!trail.length && (how === 'traverse' || how === 'reload')) trail.born = false
+  if (length !== trail.length) trail.at = length - 1
+  else if (key !== trail.keys[trail.at]) {
+    const known = trail.keys.lastIndexOf(key)
+    if (known >= 0) trail.at = known
+    else if (how !== 'replace') {
+      // Chrome keeps 50 entries: one more pushes the oldest out.
+      if (trail.at === 49) {
+        trail.keys.shift()
+        trail.born = false
+      }
+      trail.at = length - 1
+    }
+  }
+  if (how === 'push') trail.keys.length = Math.min(trail.keys.length, trail.at)
+  if (trail.at < trail.gone) trail.gone = 0
+  trail.keys[trail.at] = key
+  trail.length = length
+}
+
 // On when in doubt: a press that finds nothing then switches it off.
 function mayGoBack (tab) {
-  if (isEmpty(tab.url) || nowhere.has(tab.id) || deadEnds.get(tab.id) === tab.url) return false
-  return frames.get(tab.id)?.get(0)?.back ?? true
+  if (isEmpty(tab.url)) return false
+  const trail = trails.get(tab.id)
+  if (!trail) return true
+  if (frames.get(tab.id)?.get(0)?.page) return trail.at > bottom(trail)
+  // A page of Chrome's own, as for a load that failed, tells nothing: any page seen lies behind it.
+  return !trail.born || trail.keys.length > bottom(trail)
+}
+
+// From where a press led that has nothing to show, to the page left, or at last to the site's front page.
+function turnRound (tabId, url) {
+  const press = going.get(tabId)
+  const trail = trails.get(tabId)
+  if (press.back && trail) trail.gone = press.from
+  press.back = false
+  return chrome.tabs.goForward(tabId).catch(() => {
+    // The front page comes after every entry there is.
+    if (trail) trail.gone = trail.length
+    return chrome.tabs.update(tabId, { url: new URL('/', url).href })
+  })
+}
+
+// A form's answer that Chrome did not keep is gone, and sending the form again could pay twice: Back goes past it.
+function missed ({ tabId, url }) {
+  const press = going.get(tabId)
+  if (!press) return
+  if (press.back && press.to > press.bottom) {
+    press.to--
+    chrome.tabs.goBack(tabId).catch(() => turnRound(tabId, url))
+  } else {
+    turnRound(tabId, url)
+  }
 }
 
 async function state () {
@@ -163,11 +226,14 @@ const orders = {
 
   async back () {
     const found = await front()
-    if (!found) return false
-    leaving.set(found.tab.id, found.tab.url)
+    if (!found || !mayGoBack(found.tab)) return false
+    const trail = trails.get(found.tab.id) ?? newTrail(false)
+    going.set(found.tab.id, { back: true, from: trail.at, to: trail.at - 1, bottom: bottom(trail) })
     return chrome.tabs.goBack(found.tab.id).then(() => true, () => {
-      leaving.delete(found.tab.id)
-      nowhere.add(found.tab.id)
+      going.delete(found.tab.id)
+      // Nothing is behind, whatever the trail said.
+      const key = trail.keys[trail.at]
+      trails.set(found.tab.id, { ...newTrail(true), keys: key ? [key] : [], length: trail.length })
       return false
     })
   },
@@ -208,7 +274,7 @@ chrome.runtime.onConnect.addListener(port => {
   const tabFrames = frames.get(tab.id)
   const frame = { documentId, field: null, at: 0 }
   tabFrames.set(frameId, frame)
-  port.onMessage.addListener(({ field, typed, back }) => {
+  port.onMessage.addListener(({ field, typed, page }) => {
     if (typed) {
       frame.typed = true
       return
@@ -218,7 +284,8 @@ chrome.runtime.onConnect.addListener(port => {
       frame.last = field.id
       frame.id = ++fields
     }
-    frame.back = back
+    frame.page = page
+    if (page) place(tab.id, page)
     frame.field = field && { ...field, id: frame.id }
     frame.at = ++reports
     report()
@@ -234,29 +301,29 @@ chrome.runtime.onConnect.addListener(port => {
 for (const event of [
   chrome.windows.onFocusChanged, chrome.windows.onCreated, chrome.windows.onRemoved, chrome.windows.onBoundsChanged,
   chrome.tabs.onActivated, chrome.tabs.onCreated, chrome.tabs.onUpdated, chrome.tabs.onRemoved,
-  chrome.tabs.onReplaced, chrome.tabs.onAttached,
-  chrome.webNavigation.onErrorOccurred
+  chrome.tabs.onReplaced, chrome.tabs.onAttached
 ]) event.addListener(() => { report() })
+
+chrome.webNavigation.onErrorOccurred.addListener(details => {
+  if (details.frameId === 0 && details.error === 'net::ERR_CACHE_MISS') missed(details)
+  report()
+})
 
 for (const event of [
   chrome.webNavigation.onCommitted, chrome.webNavigation.onHistoryStateUpdated,
   chrome.webNavigation.onReferenceFragmentUpdated
 ]) {
-  event.addListener(({ tabId }) => {
-    nowhere.delete(tabId)
+  event.addListener(({ tabId, frameId, url }) => {
+    // Chrome passes over pages that sent the person on, so a press can come to the empty page under them.
+    if (frameId === 0 && going.has(tabId)) {
+      if (isEmpty(url)) turnRound(tabId, url)
+      else going.delete(tabId)
+    }
     report()
   })
 }
 
-// Claude's tabs start empty, which no event tells, so a press that leads there is taken back.
-chrome.tabs.onUpdated.addListener((tabId, { url }) => {
-  const from = url && leaving.get(tabId)
-  if (!from) return
-  leaving.delete(tabId)
-  if (!isEmpty(url)) return
-  deadEnds.set(tabId, from)
-  chrome.tabs.goForward(tabId).catch(() => {})
-})
+chrome.tabs.onCreated.addListener(({ id }) => { trails.set(id, newTrail(true)) })
 
 chrome.webNavigation.onCreatedNavigationTarget.addListener(({ tabId }) => {
   opened.add(tabId)
@@ -264,9 +331,8 @@ chrome.webNavigation.onCreatedNavigationTarget.addListener(({ tabId }) => {
 })
 chrome.tabs.onRemoved.addListener(tabId => {
   opened.delete(tabId)
-  nowhere.delete(tabId)
-  leaving.delete(tabId)
-  deadEnds.delete(tabId)
+  trails.delete(tabId)
+  going.delete(tabId)
 })
 
 // Without a listener the worker is not started with the browser.

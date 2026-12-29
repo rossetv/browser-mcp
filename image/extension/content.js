@@ -1,5 +1,5 @@
-// Reports which kind of field has the focus, that something was typed and whether the tab has other pages,
-// and types into the field when told to. It never reads what a field holds.
+// Reports which kind of field has the focus, that something was typed and where in the tab's history the page
+// is, and types into the field when told to. It never reads what a field holds.
 
 const types = ['text', 'email', 'password', 'tel', 'number', 'search', 'url']
 const hints = { email: 'email', tel: 'tel', url: 'url', search: 'search', numeric: 'number', decimal: 'number' }
@@ -42,14 +42,16 @@ function field () {
 let port = null
 let sent
 let typed = false
+// How the page came to the entry of the history it is at: push, replace, reload or traverse.
+let how = navigation.activation?.navigationType
 
 function send () {
   const now = field()
-  // Counts what lies ahead too: which way the other pages are, no page is told.
-  const back = history.length > 1
-  const text = JSON.stringify([now, back])
+  const entry = window === window.top && navigation.currentEntry
+  const page = entry ? { key: entry.key, how, length: history.length } : null
+  const text = JSON.stringify([now, page])
   if (port && text !== sent) {
-    port.postMessage({ field: now, back })
+    port.postMessage({ field: now, page })
     sent = text
   }
 }
@@ -77,8 +79,18 @@ addEventListener('input', event => {
 // A field that moves, changes or is removed, and focus moving inside a shadow tree, tell nobody.
 setInterval(send, 500)
 
+// An address changed by the page itself, with no load.
+navigation.addEventListener('currententrychange', e => {
+  how = e.navigationType ?? how
+  setTimeout(send)
+})
+
 // A page kept for Back has lost its port, and comes back without loading.
-addEventListener('pageshow', e => { if (e.persisted) connect() })
+addEventListener('pageshow', e => {
+  if (!e.persisted) return
+  how = 'traverse'
+  connect()
+})
 
 chrome.runtime.onMessage.addListener(({ insert }, sender, reply) => {
   reply(kind(active()) !== null && document.execCommand('insertText', false, insert))
