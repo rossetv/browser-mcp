@@ -24,6 +24,12 @@ p{margin:8px 0}
 .live,.back{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--bg)}
 .bar{flex:none;display:flex;align-items:center;gap:10px;padding:6px 12px;border-bottom:1px solid var(--line);background:var(--bg)}
 .bar .btn,.strip .btn{margin-top:0;flex:none}
+.bar .btn.prev{display:flex;align-items:center;justify-content:center;width:44px;min-height:calc(1.55em + 22px);padding:0}
+/* On a phone held upright, the main button folds, so that Back costs the address no room. */
+@media (max-width:479.98px){
+  .bar .btn.fold{padding:3px 14px;min-height:calc(1.55em + 22px);line-height:1.2}
+  .fold span{display:block}
+}
 .site{flex:1;line-height:1.35}
 .addr{display:flex;align-items:center;gap:5px;font-size:15px;font-weight:600}
 .addr span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

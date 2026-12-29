@@ -26,6 +26,7 @@ let turning = null
 let shift = 0, boxHeight = 0, aim = false
 let tapped = 0             // how far down the page the last tap was
 let did = ''               // the kind of the person's last touch or key, never what it held
+let backHeld = false       // Back was pressed a moment ago
 
 const scale = () => stream.clientWidth / (state?.screen?.w || 500)
 const bars = () => (state?.bars || 0) * scale()
@@ -257,7 +258,7 @@ stream.addEventListener('pointercancel', () => touch.cancel())
 stream.addEventListener('contextmenu', e => { if (e.target !== input) e.preventDefault() })
 
 // A press on the picture or on our strips must not take the keyboard away.
-for (const el of [stream, $('strip'), $('second'), $('unsure'), $('entry'), $('give')]) {
+for (const el of [stream, $('strip'), $('second'), $('unsure'), $('entry'), $('give'), $('prev')]) {
   el.addEventListener('mousedown', e => { if (e.target !== input && e.target !== $('site')) e.preventDefault() })
 }
 
@@ -283,6 +284,8 @@ function draw() {
   $('who').classList.toggle('bad', v.bad)
   $('give').hidden = !v.give || v.lost
   $('give').disabled = !v.control
+  $('prev').hidden = !v.prev
+  $('prev').disabled = !v.canBack || backHeld
   $('take').hidden = v.give || v.lost
   $('reload').hidden = !v.lost
   $('take').disabled = $('lock').disabled = v.off
@@ -387,8 +390,21 @@ $('unlock').addEventListener('click', () => link.send({ t: 'unlock' }))
 $('give').addEventListener('click', () => {
   // What a hand-back adds is read before it is agreed to: out of sight, a press brings it back.
   if (named.length && live.classList.contains('crowded')) return input.blur()
-  $('give').disabled = true
+  $('give').disabled = $('prev').disabled = true
   link.send({ t: 'give', adds: named })
+})
+$('prev').addEventListener('click', () => {
+  // What is still under way is for the page being left: a scroll goes first, and what was typed is forgotten.
+  touch.cancel()
+  forget()
+  release()
+  backHeld = $('prev').disabled = true
+  act({ t: 'back' })
+  // Only long enough to stop a double press, so that several pages can be gone back one by one.
+  setTimeout(() => {
+    backHeld = false
+    $('prev').disabled = !view(state, connected, pending).canBack || $('give').disabled
+  }, 1000)
 })
 $('seen').addEventListener('click', () => {
   unsure = false
@@ -512,7 +528,7 @@ const link = createLink({
   },
   lost(unanswered) {
     connected = false
-    if (unanswered.some(t => ['text', 'key', 'tap', 'down', 'up'].includes(t))) unsure = true
+    if (unanswered.some(t => ['text', 'key', 'tap', 'down', 'up', 'back'].includes(t))) unsure = true
     pending = null
     touch.cancel()
     // The picture's connection is likely as dead as this one, and would not say so.

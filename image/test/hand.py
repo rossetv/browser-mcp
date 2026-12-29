@@ -166,6 +166,7 @@ def main():
     check("open is done", extension.order("open", url=SITE) is True)
     state = extension.wait("the address of the page", lambda s: s["page"] and shape(s["page"]) == {"url": SITE, "popup": False, "window": False})
     check("Chrome's bars are 87 px", state["bars"] == 87, state["bars"])
+    check("the first address opened has no page before, not even Chrome's empty one", state["page"]["back"] is False, state["page"])
     check("insert without a field is refused", extension.order("insert", s="x") is False)
 
     time.sleep(1)  # the page is committed before it is drawn, and only then takes a click
@@ -321,6 +322,68 @@ def main():
     show(first)
     in_front("and is left again", first)
     for target in second, third, other, popup:
+        devtools.call("Target.closeTarget", targetId=target)
+
+    def back_is(what, url, back):
+        return extension.wait(what, lambda s: s["page"] and s["page"]["url"] == url and s["page"]["back"] is back)
+
+    def act(target, expression):
+        """As a person's press: Chrome's Back passes over what a page does by itself."""
+        devtools.evaluate(target, expression, userGesture=True)
+
+    form = SITE + "form"
+    tab = devtools.call("Target.createTarget", url=form)["targetId"]
+    state = back_is("a tab's first page has none before", form, False)
+    check("back with nothing before is refused", extension.order("back") is False)
+    pages = [t for t in devtools.call("Target.getTargets")["targetInfos"] if t["targetId"] == tab]
+    check("and leaves the tab open", len(pages) == 1, pages)
+
+    act(tab, "history.pushState(null, '', '/form?step')")
+    back_is("an address changed without a load has a page before", form + "?step", True)
+    check("back is done", extension.order("back") is True)
+    back_is("to the address before, where one may still be ahead", form, True)
+    check("back at the first of several is refused", extension.order("back") is False)
+    back_is("and then off", form, False)
+
+    act(tab, "document.forms[0].submit()")
+    back_is("a page reached by sending a form has one before", SITE + "sent", True)
+    check("back is done from it", extension.order("back") is True)
+    state = extension.wait("the form again", lambda s: s["page"] and s["page"]["url"] == form)
+    time.sleep(1)
+    click(state, 100, 100)
+    extension.wait("a page come back to says its field again", lambda s: s["focused"] and s["focused"]["kind"] == "email")
+
+    act(tab, "location.href = '/popup'")
+    back_is("a page reached by a link", SITE + "popup", True)
+    act(tab, "history.back()")
+    act(tab, "location.href = '/sent'")
+    act(tab, "document.body.innerHTML = '<form method=post action=/sent></form>'; document.forms[0].submit()")
+    time.sleep(1)
+    act(tab, "location.href = '/popup'")
+    back_is("a page after a form's answer", SITE + "popup", True)
+    check("back is done to the answer", extension.order("back") is True)
+    back_is("which Chrome no longer has, and has a page before it still", SITE + "sent", True)
+    check("back is done past it", extension.order("back") is True)
+
+    act(tab, "void open('/popup', '_blank')")
+    extension.wait("a second page with nothing before",
+                   lambda s: s["page"] and s["page"]["popup"] and s["page"]["url"] == SITE + "popup" and s["page"]["back"] is False)
+    second_page = extension.state["page"]["target"]
+    check("back there is refused", extension.order("back") is False)
+    act(second_page, "location.href = '/form'")
+    back_is("a second page with a page before", form, True)
+    check("back is done within it", extension.order("back") is True)
+    extension.wait("and it stays the second page", lambda s: s["page"] and s["page"]["target"] == second_page and s["page"]["url"] == SITE + "popup")
+    blank = devtools.call("Target.createTarget", url="about:blank")["targetId"]
+    time.sleep(1)
+    session = devtools.call("Target.attachToTarget", targetId=blank, flatten=True)["sessionId"]
+    devtools.call("Page.navigate", session, url=form)
+    devtools.call("Target.detachFromTarget", sessionId=session)
+    back_is("a tab that began empty, as Claude's do", form, True)
+    check("back is done there", extension.order("back") is True)
+    back_is("and is taken back, not to leave an empty tab, and then off", form, False)
+
+    for target in second_page, tab, blank:
         devtools.call("Target.closeTarget", targetId=target)
 
     clean = devtools.call("Target.createBrowserContext")["browserContextId"]

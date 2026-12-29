@@ -328,6 +328,7 @@ for (const [what, act, told] of [
   ['typed', app => app.type('secret'), true],
   ['pressed', app => app.press(100, 500, 50), true],
   ['scrolled', app => app.scroll(200, 100), false],
+  ['gone back from', app => app.el('prev').fire('click'), true],
 ]) {
   test(`what was ${what} last and not answered is ${told ? '' : 'not '}told, until the person has read it`, async t => {
     const app = await open(t)
@@ -387,6 +388,31 @@ test('"Close it" can be pressed again when the next second page has the same add
   app.state({ popup: true })
   app.pass(3000)
   assert.ok(!app.el('close').disabled)
+})
+
+test('Back is sent once for a double press, forgets what was typed, and is soon on again', async t => {
+  const app = await open(t)
+  app.state({ back: true, focused: field() })
+  app.type('helo')
+  app.el('prev').fire('click')
+  assert.equal(app.input().value, '')
+  app.state({ back: true, focused: field() })
+  assert.ok(app.el('prev').disabled)
+  app.pass(1000)
+  assert.ok(!app.el('prev').disabled)
+  assert.deepEqual(app.sent().filter(m => m.t === 'back'), [{ t: 'back' }])
+})
+
+test('Back stays off where there is nothing before, also after a press, and once control is given back', async t => {
+  const app = await open(t)
+  app.state({ back: true })
+  app.el('prev').fire('click')
+  app.state()
+  app.pass(1000)
+  assert.ok(app.el('prev').disabled)
+  app.state({ back: true })
+  app.el('give').fire('click')
+  assert.ok(app.el('prev').disabled)
 })
 
 const onShow = app => app.el('picture').all('CANVAS').flatMap(c => c.marks)

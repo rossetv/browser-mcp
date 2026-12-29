@@ -43,6 +43,8 @@ type Page struct {
 	// Loaded is false when Chrome shows an error page of its own in place of
 	// URL, as for a bad certificate, and when that cannot be told.
 	Loaded bool `json:"loaded"`
+	// Back is true where the tab may have a page to go back to.
+	Back bool `json:"back,omitempty"`
 }
 
 // Kind is the sort of field that has the focus.

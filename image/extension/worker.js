@@ -2,6 +2,9 @@
 
 const frames = new Map() // tab id -> frame id -> what that frame last reported
 const opened = new Set() // tabs that a page opened, as far as this worker saw
+const nowhere = new Set() // tabs that Chrome could not go back in, until their page changes
+const leaving = new Map() // tab id -> the address it was last told to go back from
+const deadEnds = new Map() // tab id -> the address that has only an empty page behind it
 let native = null
 let sent = ''
 let bars = 0
@@ -48,6 +51,16 @@ async function loaded (tab) {
   return !!frame && !frame.errorOccurred && frame.url === tab.url
 }
 
+function isEmpty (url) {
+  return url === 'about:blank' || url.startsWith('chrome://new')
+}
+
+// On when in doubt: a press that finds nothing then switches it off.
+function mayGoBack (tab) {
+  if (isEmpty(tab.url) || nowhere.has(tab.id) || deadEnds.get(tab.id) === tab.url) return false
+  return frames.get(tab.id)?.get(0)?.back ?? true
+}
+
 async function state () {
   const found = await front().catch(() => null)
   // A new pop-up has no address at first.
@@ -58,7 +71,8 @@ async function state () {
         popup: found.window.type === 'popup' || (found.tab.openerTabId !== undefined && opened.has(found.tab.id)),
         window: found.window.type === 'popup',
         target: (await targets()).find(t => t.tabId === found.tab.id)?.id ?? '',
-        loaded: await loaded(found.tab)
+        loaded: await loaded(found.tab),
+        back: mayGoBack(found.tab)
       }
     : null
   if (found?.tab.height) bars = found.window.height - found.tab.height
@@ -133,8 +147,9 @@ const orders = {
       return true
     }
     const active = window.tabs.find(t => t.active)
-    if (active.url.startsWith('chrome://new')) await chrome.tabs.update(active.id, { url })
-    else await chrome.tabs.create({ windowId: window.id, url })
+    await chrome.tabs.create({ windowId: window.id, url })
+    // Loaded into Chrome's empty page, the address would have it behind, for Back to lead to.
+    if (active.url.startsWith('chrome://new')) await chrome.tabs.remove(active.id)
     await chrome.windows.update(window.id, { focused: true })
     return true
   },
@@ -144,6 +159,17 @@ const orders = {
     if (!found || (await chrome.tabs.query({})).length < 2) return false
     await chrome.tabs.remove(found.tab.id)
     return true
+  },
+
+  async back () {
+    const found = await front()
+    if (!found) return false
+    leaving.set(found.tab.id, found.tab.url)
+    return chrome.tabs.goBack(found.tab.id).then(() => true, () => {
+      leaving.delete(found.tab.id)
+      nowhere.add(found.tab.id)
+      return false
+    })
   },
 
   async insert ({ s }) {
@@ -182,7 +208,7 @@ chrome.runtime.onConnect.addListener(port => {
   const tabFrames = frames.get(tab.id)
   const frame = { documentId, field: null, at: 0 }
   tabFrames.set(frameId, frame)
-  port.onMessage.addListener(({ field, typed }) => {
+  port.onMessage.addListener(({ field, typed, back }) => {
     if (typed) {
       frame.typed = true
       return
@@ -192,6 +218,7 @@ chrome.runtime.onConnect.addListener(port => {
       frame.last = field.id
       frame.id = ++fields
     }
+    frame.back = back
     frame.field = field && { ...field, id: frame.id }
     frame.at = ++reports
     report()
@@ -208,14 +235,39 @@ for (const event of [
   chrome.windows.onFocusChanged, chrome.windows.onCreated, chrome.windows.onRemoved, chrome.windows.onBoundsChanged,
   chrome.tabs.onActivated, chrome.tabs.onCreated, chrome.tabs.onUpdated, chrome.tabs.onRemoved,
   chrome.tabs.onReplaced, chrome.tabs.onAttached,
-  chrome.webNavigation.onCommitted, chrome.webNavigation.onErrorOccurred
+  chrome.webNavigation.onErrorOccurred
 ]) event.addListener(() => { report() })
+
+for (const event of [
+  chrome.webNavigation.onCommitted, chrome.webNavigation.onHistoryStateUpdated,
+  chrome.webNavigation.onReferenceFragmentUpdated
+]) {
+  event.addListener(({ tabId }) => {
+    nowhere.delete(tabId)
+    report()
+  })
+}
+
+// Claude's tabs start empty, which no event tells, so a press that leads there is taken back.
+chrome.tabs.onUpdated.addListener((tabId, { url }) => {
+  const from = url && leaving.get(tabId)
+  if (!from) return
+  leaving.delete(tabId)
+  if (!isEmpty(url)) return
+  deadEnds.set(tabId, from)
+  chrome.tabs.goForward(tabId).catch(() => {})
+})
 
 chrome.webNavigation.onCreatedNavigationTarget.addListener(({ tabId }) => {
   opened.add(tabId)
   report()
 })
-chrome.tabs.onRemoved.addListener(tabId => { opened.delete(tabId) })
+chrome.tabs.onRemoved.addListener(tabId => {
+  opened.delete(tabId)
+  nowhere.delete(tabId)
+  leaving.delete(tabId)
+  deadEnds.delete(tabId)
+})
 
 // Without a listener the worker is not started with the browser.
 chrome.runtime.onStartup.addListener(() => {})

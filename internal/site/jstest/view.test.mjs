@@ -79,3 +79,19 @@ test('a page that did not load is called that, not by Chrome\'s own address for 
     assert.equal(view(state({ ...failed, ...more }), true).address, 'Page did not load')
   }
 })
+
+test('Back is there only in control, and on only where there is a page before', () => {
+  const on = v => [v.prev, v.canBack]
+  assert.deepEqual(on(view(state({ back: true }), true)), [true, true])
+  assert.deepEqual(on(view(state({ back: true, popup: true }), true)), [true, true])
+  assert.deepEqual(on(view(state({ back: true, failed: true }), true)), [true, true])
+  assert.deepEqual(on(view(state(), true)), [true, false])
+  for (const v of [
+    view(null, false),
+    view(state({ back: true }), false),
+    view(state({ back: true, mine: false }), true),
+    view(state({ back: true, holder: 'claude', mine: false }), true),
+    view(state({ back: true, holder: 'locked', mine: false }), true),
+    view(state({ back: true, chrome: 'starting' }), true),
+  ]) assert.deepEqual(on(v), [false, false])
+})

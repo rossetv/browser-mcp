@@ -18,7 +18,11 @@ SITES = {
     "http://page.example/": PAGE,
     "http://page.example/popup": b"<!doctype html><title>popup</title>pop-up",
     "http://frame.example/": FRAME,
+    "http://page.example/form": b"""<!doctype html><title>form</title>
+<form method="post" action="/sent"><button>Send</button></form>
+<input type="email" style="position: fixed; left: 20px; top: 80px; width: 300px; height: 40px">""",
 }
+SENT = b"<!doctype html><title>sent</title>sent"
 
 
 class Proxy(BaseHTTPRequestHandler):
@@ -30,6 +34,16 @@ class Proxy(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(SENT)))
+        # So that Chrome may not keep it, as it does not keep what follows a sign-in.
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(SENT)
 
     def do_CONNECT(self):
         """One site has a certificate that nobody vouches for, and no other is found."""

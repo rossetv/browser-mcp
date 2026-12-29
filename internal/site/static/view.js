@@ -1,4 +1,4 @@
-const bare = { screen: 'live', control: false, watch: false, lost: false, address: '', who: '', bad: false, give: false, off: true, entry: false, adds: [], second: false }
+const bare = { screen: 'live', control: false, watch: false, lost: false, address: '', who: '', bad: false, give: false, off: true, entry: false, adds: [], second: false, prev: false, canBack: false }
 
 // What the page shows, from the gate's last state. `pending` is a take or lock not yet answered.
 export function view(state, connected, pending) {
@@ -32,6 +32,8 @@ export function view(state, connected, pending) {
   return {
     ...shared,
     control: mine,
+    prev: mine,
+    canBack: mine && !!state.back,
     watch: !mine,
     // Chrome's own address for a page that did not load says nothing to anybody.
     address: state.address?.site === 'chrome-error:' ? 'Page did not load'

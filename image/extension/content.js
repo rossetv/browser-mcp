@@ -1,5 +1,5 @@
-// Reports which kind of field has the focus and that something was typed, and types into it when told to.
-// It never reads what a field holds.
+// Reports which kind of field has the focus, that something was typed and whether the tab has other pages,
+// and types into the field when told to. It never reads what a field holds.
 
 const types = ['text', 'email', 'password', 'tel', 'number', 'search', 'url']
 const hints = { email: 'email', tel: 'tel', url: 'url', search: 'search', numeric: 'number', decimal: 'number' }
@@ -45,14 +45,17 @@ let typed = false
 
 function send () {
   const now = field()
-  const text = JSON.stringify(now)
+  // Counts what lies ahead too: which way the other pages are, no page is told.
+  const back = history.length > 1
+  const text = JSON.stringify([now, back])
   if (port && text !== sent) {
-    port.postMessage({ field: now })
+    port.postMessage({ field: now, back })
     sent = text
   }
 }
 
 function connect () {
+  port?.disconnect()
   port = chrome.runtime.connect()
   sent = undefined
   port.onDisconnect.addListener(() => {
@@ -73,6 +76,9 @@ addEventListener('input', event => {
 }, { capture: true, passive: true })
 // A field that moves, changes or is removed, and focus moving inside a shadow tree, tell nobody.
 setInterval(send, 500)
+
+// A page kept for Back has lost its port, and comes back without loading.
+addEventListener('pageshow', e => { if (e.persisted) connect() })
 
 chrome.runtime.onMessage.addListener(({ insert }, sender, reply) => {
   reply(kind(active()) !== null && document.execCommand('insertText', false, insert))

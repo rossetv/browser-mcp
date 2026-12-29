@@ -6,6 +6,7 @@ const (
 	Take   = "take"
 	Give   = "give"
 	Close  = "close"
+	Back   = "back"
 	Lock   = "lock"
 	Unlock = "unlock"
 	Tap    = "tap"
@@ -84,6 +85,8 @@ type PageState struct {
 	// Address is nil when the page in front is not known.
 	Address *Address `json:"address"`
 	Popup   bool     `json:"popup"`
+	// Back says the page in front has a page before it; said only to the page in control.
+	Back bool `json:"back,omitempty"`
 	// Adds are the sites, not added yet, that a hand-back would add now.
 	Adds    []string `json:"adds"`
 	Bars    int      `json:"bars"`

@@ -194,6 +194,7 @@ func (h *hand) server(base context.Context) *http.Server {
 	mux.HandleFunc("POST /open", h.postOpen)
 	mux.HandleFunc("POST /insert", h.postInsert)
 	mux.HandleFunc("POST /close", h.postClose)
+	mux.HandleFunc("POST /back", h.postBack)
 	mux.HandleFunc("POST /restart", h.postRestart)
 	return &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -342,6 +343,10 @@ func (h *hand) postInsert(w http.ResponseWriter, r *http.Request) {
 
 func (h *hand) postClose(w http.ResponseWriter, r *http.Request) {
 	h.order(w, r, wire.ToExtension{T: wire.NativeClose})
+}
+
+func (h *hand) postBack(w http.ResponseWriter, r *http.Request) {
+	h.order(w, r, wire.ToExtension{T: wire.NativeBack})
 }
 
 // postRestart answers once the old Chrome has gone.

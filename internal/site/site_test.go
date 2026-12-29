@@ -140,7 +140,7 @@ func TestOnlyThePageInControlCanTouch(t *testing.T) {
 	a := s.controlling("a")
 	b := s.open("b", "")
 	b.until("the first state", notMine)
-	for _, m := range []wire.PageMessage{{T: wire.Tap, X: 10, Y: 10}, {T: wire.Text, S: "intruder"}, {T: wire.Close}, {T: wire.Give}} {
+	for _, m := range []wire.PageMessage{{T: wire.Tap, X: 10, Y: 10}, {T: wire.Text, S: "intruder"}, {T: wire.Close}, {T: wire.Back}, {T: wire.Give}} {
 		b.send(m)
 	}
 	b.handled()
@@ -149,6 +149,7 @@ func TestOnlyThePageInControlCanTouch(t *testing.T) {
 	a.until("the news", notMine)
 	a.send(wire.PageMessage{T: wire.Text, S: "late"})
 	a.send(wire.PageMessage{T: wire.Close})
+	a.send(wire.PageMessage{T: wire.Back})
 	a.send(wire.PageMessage{T: wire.Give})
 	a.handled()
 	b.send(wire.PageMessage{T: wire.Key, K: wire.KeyTab})
@@ -156,9 +157,28 @@ func TestOnlyThePageInControlCanTouch(t *testing.T) {
 	if got := s.inputAfterSize(); !slices.Equal(got, []string{"key ff09"}) {
 		t.Errorf("the screen got %v", got)
 	}
-	if s.wheel.Holder() != wire.HolderPerson || slices.Contains(s.hand.seen(&s.hand.calls), "/close") {
-		t.Errorf("a page without control gave back or closed: %v", s.hand.seen(&s.hand.calls))
+	if s.wheel.Holder() != wire.HolderPerson || slices.Contains(s.hand.seen(&s.hand.calls), "/close") || slices.Contains(s.hand.seen(&s.hand.calls), "/back") {
+		t.Errorf("a page without control gave back, closed or went back: %v", s.hand.seen(&s.hand.calls))
 	}
+}
+
+func TestThePageInControlIsToldOfAPageBeforeAndGoesBack(t *testing.T) {
+	s := newStack(t)
+	s.hand.set(func(st *wire.State) { st.Page = &wire.Page{URL: "https://harbourstays.example/b", Back: true} })
+	b := s.open("b", "")
+	a := s.open("a", "")
+	a.until("the first state", first)
+	a.send(wire.PageMessage{T: wire.Take})
+	a.until("a page to go back to", func(m map[string]any) bool { return m["mine"] == true && m["back"] == true })
+	// Whoever only watches is told nothing of it.
+	b.until("the news", func(m map[string]any) bool {
+		if m["back"] == true {
+			t.Error("a page without control was offered Back")
+		}
+		return m["holder"] == "person"
+	})
+	a.send(wire.PageMessage{T: wire.Back})
+	s.eventually("the order", func() bool { return slices.Contains(s.hand.seen(&s.hand.calls), "/back") })
 }
 
 func TestWhatIsSentBeforeControlArrivesIsDropped(t *testing.T) {

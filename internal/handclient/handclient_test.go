@@ -49,14 +49,14 @@ func TestOrdersAreHandsOwnCalls(t *testing.T) {
 	c, calls := server(t, done)
 	ctx := context.Background()
 	for _, err := range []error{
-		c.Claude(ctx, false), c.Claude(ctx, true), c.Restart(ctx), c.ClosePage(ctx), c.Open(ctx, wire.OpenRequest{URL: "https://example.com/", Target: "T1", Site: "example.com"}),
+		c.Claude(ctx, false), c.Claude(ctx, true), c.Restart(ctx), c.ClosePage(ctx), c.Back(ctx), c.Open(ctx, wire.OpenRequest{URL: "https://example.com/", Target: "T1", Site: "example.com"}),
 	} {
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	want := []string{
-		`POST /claude {"in":false}`, `POST /claude {"in":true}`, "POST /restart", "POST /close",
+		`POST /claude {"in":false}`, `POST /claude {"in":true}`, "POST /restart", "POST /close", "POST /back",
 		`POST /open {"url":"https://example.com/","target":"T1","site":"example.com"}`,
 	}
 	if got := calls(); !slices.Equal(got, want) {

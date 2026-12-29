@@ -471,6 +471,7 @@ func TestOrdersAnswerByWhatTheExtensionDoes(t *testing.T) {
 			`{"t":"open","id":1,"url":"https://secret.example/a","target":"T1","site":"secret.example"}`, "true", 204},
 		{"/close", ``, `{"t":"close","id":2}`, "false", 409},
 		{"/insert", `{"s":"hunter2é"}`, `{"t":"insert","id":3,"s":"hunter2é"}`, "true", 204},
+		{"/back", ``, `{"t":"back","id":4}`, "true", 204},
 	} {
 		go func() {
 			if got := extension.receive(); got != c.order {

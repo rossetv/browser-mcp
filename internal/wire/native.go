@@ -14,6 +14,7 @@ const (
 	NativeDone   = "done"
 	NativeOpen   = "open"
 	NativeClose  = "close"
+	NativeBack   = "back"
 	NativeInsert = "insert"
 )
 

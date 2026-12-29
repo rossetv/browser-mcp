@@ -52,6 +52,9 @@ func (c *Client) Restart(ctx context.Context) error { return c.order(ctx, "/rest
 // ClosePage closes the page in front, if another is left.
 func (c *Client) ClosePage(ctx context.Context) error { return c.order(ctx, "/close", nil) }
 
+// Back goes back one page in the page in front.
+func (c *Client) Back(ctx context.Context) error { return c.order(ctx, "/back", nil) }
+
 // Open opens an address in the signed-in window. Just after a start of Chrome
 // the extension is not there yet, so it is asked again until it is.
 func (c *Client) Open(ctx context.Context, o wire.OpenRequest) error {

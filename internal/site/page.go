@@ -119,7 +119,7 @@ func read(ctx context.Context, ws *websocket.Conn, m *message) bool {
 
 func needsControl(t string) bool {
 	switch t {
-	case wire.Give, wire.Close, wire.Tap, wire.Scroll, wire.Down, wire.Move, wire.Up, wire.Text, wire.Key:
+	case wire.Give, wire.Close, wire.Back, wire.Tap, wire.Scroll, wire.Down, wire.Move, wire.Up, wire.Text, wire.Key:
 		return true
 	}
 	return false
@@ -267,7 +267,7 @@ func (s *Site) carryOut(c *client, m message) {
 		c.box = [2]int{m.W, m.H}
 		s.reshape(c)
 		s.send(c, false)
-	case wire.Close, wire.Tap, wire.Scroll, wire.Down, wire.Move, wire.Up, wire.Text, wire.Key:
+	case wire.Close, wire.Back, wire.Tap, wire.Scroll, wire.Down, wire.Move, wire.Up, wire.Text, wire.Key:
 		s.touch(c, m.PageMessage)
 	}
 }
@@ -322,9 +322,15 @@ func (s *Site) touch(c *client, m wire.PageMessage) {
 	s.Wheel.Touch()
 	ctx, cancel := context.WithTimeout(c.ctx, writeLimit)
 	defer cancel()
-	if m.T == wire.Close {
+	switch m.T {
+	case wire.Close:
 		if err := s.Hand.ClosePage(ctx); err != nil {
 			s.Log.Warn("the page was not closed")
+		}
+		return
+	case wire.Back:
+		if err := s.Hand.Back(ctx); err != nil {
+			s.Log.Warn("there was no going back")
 		}
 		return
 	}
@@ -457,6 +463,7 @@ func (s *Site) stateFor(page string) wire.PageState {
 	case wire.HolderPerson:
 		if front != "" {
 			m.Address = inFront(browser.Page)
+			m.Back = v.Mine && browser.Page.Back
 		}
 	case wire.HolderClaude:
 		address, clean := s.Where()
