@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 )
 
 // relay is one connection of Claude's to Chrome. h.mu guards it.
@@ -27,10 +28,10 @@ type relay struct {
 	over          chan struct{} // closed once no more answers can come
 }
 
-// idleMethods read, or set up what ends with their session, so one that runs
-// late changes nothing. Chrome often never answers them when a frame goes. It
-// does run a script or an input after reporting its frame gone, so those are
-// waited for.
+// idleMethods read, or set up what ends with their session or with letRun, so
+// one that runs late changes nothing. Chrome often never answers them when a
+// frame goes. It does run a script or an input after reporting its frame gone,
+// so those are waited for.
 var idleMethods = map[string]bool{
 	"Accessibility.getFullAXTree":     true,
 	"DOM.describeNode":                true,
@@ -91,14 +92,101 @@ func (h *hand) cut() {
 		h.finishLocked(r)
 	}
 	h.mu.Unlock()
-	if !missing {
+	if missing {
+		h.Log.Warn("Chrome left commands unanswered and is restarted")
+	} else if err := h.letRun(); err != nil {
+		h.Log.Warn("Chrome could not be told to run its pages and is restarted", "error", err)
+	} else {
 		return
 	}
-	h.Log.Warn("Chrome left commands unanswered and is restarted")
 	ended := make(chan struct{})
 	h.restart <- ended
 	<-ended
 	h.chromeGone()
+}
+
+// letRun has Chrome run every page it may still hold for a relay that is gone:
+// a pop-up whose setup was cut short stays blank, and freezes its opener.
+func (h *hand) letRun() error {
+	h.mu.Lock()
+	mayHold := h.mayHold
+	h.mu.Unlock()
+	if !mayHold {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), h.cutWait)
+	defer cancel()
+	c, err := h.dialChrome(ctx, &relay{})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = c.CloseNow() }()
+
+	type params map[string]any
+	id := 0
+	send := func(session, method string, p params) error {
+		id++
+		return wsjson.Write(ctx, c, struct {
+			ID        int    `json:"id"`
+			SessionID string `json:"sessionId,omitempty"`
+			Method    string `json:"method"`
+			Params    params `json:"params,omitempty"`
+		}{id, session, method, p})
+	}
+	type answer struct {
+		ID     int
+		Error  *struct{ Message string }
+		Result struct {
+			SessionID   string
+			TargetInfos []struct{ TargetID, Type string }
+		}
+	}
+	call := func(method string, p params) (a answer, err error) {
+		if err := send("", method, p); err != nil {
+			return a, err
+		}
+		for a.ID != id {
+			a = answer{}
+			if err := wsjson.Read(ctx, c, &a); err != nil {
+				return a, err
+			}
+		}
+		return a, nil
+	}
+
+	list, err := call("Target.getTargets", nil)
+	if err != nil {
+		return err
+	}
+	if list.Error != nil {
+		return errors.New(list.Error.Message)
+	}
+	for _, t := range list.Result.TargetInfos {
+		if t.Type != "page" && t.Type != "iframe" {
+			continue
+		}
+		attached, err := call("Target.attachToTarget", params{"targetId": t.TargetID, "flatten": true})
+		if err != nil {
+			return err
+		}
+		session := attached.Result.SessionID
+		if session == "" {
+			continue // it has gone since
+		}
+		// Not waited for: a held page always takes it, while one that is busy,
+		// shows a dialog or has crashed never answers. Chrome itself answers the
+		// detach, once it has passed this on.
+		if err := send(session, "Runtime.runIfWaitingForDebugger", nil); err != nil {
+			return err
+		}
+		if _, err := call("Target.detachFromTarget", params{"sessionId": session}); err != nil {
+			return err
+		}
+	}
+	h.mu.Lock()
+	h.mayHold = false
+	h.mu.Unlock()
+	return nil
 }
 
 // shut puts Claude out and gives the relays that still have an answer to come.
@@ -116,6 +204,7 @@ func (h *hand) shut() []*relay {
 func (h *hand) chromeGone() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.mayHold = false
 	for r := range h.relays {
 		clear(r.pending)
 		h.finishLocked(r)
@@ -245,6 +334,7 @@ func (h *hand) getCDP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	r.gate = req.Context().Value(connKey{}).(net.Conn)
+	h.mayHold = true
 	h.mu.Unlock()
 
 	gate, err := websocket.Accept(w, req, nil)

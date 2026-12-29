@@ -90,7 +90,10 @@ type hand struct {
 	in    bool   // whether Claude may reach Chrome; false at every start
 	relay *relay // Claude's connection, at most one
 	// relays also holds those whose client has gone with an answer to come.
-	relays  map[*relay]struct{}
+	relays map[*relay]struct{}
+	// mayHold is whether Chrome had a relay since it started or was last told to
+	// run its pages.
+	mayHold bool
 	turn    sync.Mutex // one change of in at a time
 	chrome  wire.Chrome
 	version string

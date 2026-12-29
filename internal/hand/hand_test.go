@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 
 	"browser-mcp/internal/wire"
 )
@@ -59,14 +60,73 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
-// fakeChrome is the debugging port: it hands each connection to the test.
+// fakeChrome is the debugging port: it hands each relay's connection to the
+// test, and answers hand's own, which come only while Claude is out.
 type fakeChrome struct {
+	t     *testing.T
 	addr  string
 	conns chan *websocket.Conn
+	hand  *hand
+
+	mu       sync.Mutex
+	silent   bool              // hand's own get no answer
+	targets  map[string]string // the type of each, by id; one named "gone" cannot be attached
+	attached map[string]bool   // the targets hand is attached to
+	ran      []string          // the targets hand told to run
+}
+
+// own plays Chrome to a connection of hand's own. It never answers a command to
+// a page, as when the page shows a dialog.
+func (f *fakeChrome) own(c *websocket.Conn) {
+	for {
+		var m struct {
+			ID                int
+			SessionID, Method string
+			Params            struct{ TargetID, SessionID string }
+		}
+		if wsjson.Read(context.Background(), c, &m) != nil {
+			return
+		}
+		f.mu.Lock()
+		if f.silent {
+			f.mu.Unlock()
+			continue
+		}
+		result := map[string]any{}
+		answer := map[string]any{"id": m.ID, "result": result}
+		switch m.Method {
+		case "Target.getTargets":
+			var infos []map[string]string
+			for id, kind := range f.targets {
+				infos = append(infos, map[string]string{"targetId": id, "type": kind})
+			}
+			result["targetInfos"] = infos
+		case "Target.attachToTarget":
+			if m.Params.TargetID == "gone" {
+				answer = map[string]any{"id": m.ID, "error": map[string]any{"message": "No target with given id found"}}
+				break
+			}
+			f.attached[m.Params.TargetID] = true
+			result["sessionId"] = m.Params.TargetID
+		case "Runtime.runIfWaitingForDebugger":
+			if f.attached[m.SessionID] {
+				f.ran = append(f.ran, m.SessionID)
+			}
+			answer = nil
+		case "Target.detachFromTarget":
+			delete(f.attached, m.Params.SessionID)
+		default:
+			f.t.Errorf("hand sent %s", m.Method)
+		}
+		f.mu.Unlock()
+		if answer != nil && wsjson.Write(context.Background(), c, answer) != nil {
+			return
+		}
+	}
 }
 
 func newFakeChrome(t *testing.T) *fakeChrome {
-	f := &fakeChrome{conns: make(chan *websocket.Conn, 1000)}
+	f := &fakeChrome{t: t, conns: make(chan *websocket.Conn, 1000), attached: map[string]bool{}}
 	done := make(chan struct{})
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /json/version", func(w http.ResponseWriter, _ *http.Request) {
@@ -79,6 +139,13 @@ func newFakeChrome(t *testing.T) *fakeChrome {
 		}
 		defer func() { _ = c.CloseNow() }()
 		c.SetReadLimit(-1)
+		f.hand.mu.Lock()
+		in := f.hand.in
+		f.hand.mu.Unlock()
+		if !in {
+			f.own(c)
+			return
+		}
 		f.conns <- c
 		<-done
 	})
@@ -94,12 +161,15 @@ type served struct {
 	addr string
 }
 
-func serve(t *testing.T, o Options) served {
+func (f *fakeChrome) serve(o Options) served {
+	t := f.t
+	o.CDPAddr = f.addr
 	dir := shortDir(t)
 	o.NativeSocket = filepath.Join(dir, "n")
 	o.RFBSocket = filepath.Join(dir, "r")
 	o.ChromeDir = dir
 	h := newHand(o)
+	f.hand = h
 	native, err := h.listenNative()
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +230,7 @@ func (s served) dial(path string) (*websocket.Conn, int, error) {
 }
 
 func TestAFreshStartIsOut(t *testing.T) {
-	s := serve(t, Options{CDPAddr: newFakeChrome(t).addr})
+	s := newFakeChrome(t).serve(Options{})
 	if _, status, err := s.dial("/cdp"); err == nil || status != http.StatusConflict {
 		t.Fatalf("dial = %d, %v; want 409", status, err)
 	}
@@ -168,7 +238,7 @@ func TestAFreshStartIsOut(t *testing.T) {
 
 func TestCutStopsBytesInFlightBothWays(t *testing.T) {
 	chrome := newFakeChrome(t)
-	s := serve(t, Options{CDPAddr: chrome.addr})
+	s := chrome.serve(Options{})
 	s.claude(true)
 	gate, _, err := s.dial("/cdp")
 	if err != nil {
@@ -211,7 +281,7 @@ func TestCutStopsBytesInFlightBothWays(t *testing.T) {
 
 func TestCutAndNewRelayRacing(t *testing.T) {
 	chrome := newFakeChrome(t)
-	s := serve(t, Options{CDPAddr: chrome.addr, cutWait: 10 * time.Millisecond})
+	s := chrome.serve(Options{cutWait: 10 * time.Millisecond})
 	// Chrome answers the first relay in two, so cuts end both ways, and this
 	// stands in for the supervisor when one asks for a restart.
 	stop := make(chan struct{})
@@ -269,7 +339,7 @@ func TestCutAndNewRelayRacing(t *testing.T) {
 
 func TestRelayPassesBothWaysForOneClient(t *testing.T) {
 	chrome := newFakeChrome(t)
-	s := serve(t, Options{CDPAddr: chrome.addr})
+	s := chrome.serve(Options{})
 	s.claude(true)
 	gate, _, err := s.dial("/cdp")
 	if err != nil {
@@ -291,7 +361,7 @@ func TestRelayPassesBothWaysForOneClient(t *testing.T) {
 }
 
 func TestOriginAndWrongHostAreRefusedOnEveryCall(t *testing.T) {
-	s := serve(t, Options{CDPAddr: newFakeChrome(t).addr})
+	s := newFakeChrome(t).serve(Options{})
 	for _, c := range []string{"GET /state", "GET /events", "GET /rfb", "GET /cdp",
 		"POST /claude", "POST /open", "POST /insert", "POST /close", "POST /restart"} {
 		method, path, _ := strings.Cut(c, " ")
@@ -363,7 +433,7 @@ func watch(t *testing.T, c *websocket.Conn, ok func(wire.State) bool) wire.State
 }
 
 func TestALostExtensionLeavesNoPage(t *testing.T) {
-	s := serve(t, Options{})
+	s := newFakeChrome(t).serve(Options{})
 	events, _, err := s.dial("/events")
 	if err != nil {
 		t.Fatal(err)
@@ -383,7 +453,7 @@ func TestALostExtensionLeavesNoPage(t *testing.T) {
 
 func TestOrdersAnswerByWhatTheExtensionDoes(t *testing.T) {
 	log := &syncBuffer{}
-	s := serve(t, Options{Log: slog.New(slog.NewTextHandler(log, nil))})
+	s := newFakeChrome(t).serve(Options{Log: slog.New(slog.NewTextHandler(log, nil))})
 	if got := call(t, s.addr, "POST", "/close", ""); got != http.StatusServiceUnavailable {
 		t.Fatalf("without an extension = %d, want 503", got)
 	}
@@ -422,7 +492,7 @@ func TestOrdersAnswerByWhatTheExtensionDoes(t *testing.T) {
 }
 
 func TestAnUnansweredOrderIsUnavailable(t *testing.T) {
-	s := serve(t, Options{orderWait: 50 * time.Millisecond})
+	s := newFakeChrome(t).serve(Options{orderWait: 50 * time.Millisecond})
 	connectExtension(t, s.NativeSocket)
 	// Until hand has taken the connection the answer is 503 too.
 	if got := call(t, s.addr, "POST", "/close", ""); got != http.StatusServiceUnavailable {
@@ -431,7 +501,7 @@ func TestAnUnansweredOrderIsUnavailable(t *testing.T) {
 }
 
 func TestTheScreenIsRelayedAsBytes(t *testing.T) {
-	s := serve(t, Options{})
+	s := newFakeChrome(t).serve(Options{})
 	screen, err := net.Listen("unix", s.RFBSocket)
 	if err != nil {
 		t.Fatal(err)

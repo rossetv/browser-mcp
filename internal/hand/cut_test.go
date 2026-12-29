@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"testing"
 	"time"
 
@@ -88,7 +89,7 @@ func (s served) restarted(done <-chan struct{}) {
 
 func TestTheCutWaitsForChromesAnswers(t *testing.T) {
 	chrome := newFakeChrome(t)
-	s := serve(t, Options{CDPAddr: chrome.addr, cutWait: forever})
+	s := chrome.serve(Options{cutWait: forever})
 	gate, browser := relayed(s, chrome)
 	// The same id twice: ids are counted, whatever the session.
 	for _, command := range []string{`{"id":7,"sessionId":"a"}`, `{"id":7,"sessionId":"b"}`} {
@@ -108,7 +109,7 @@ func TestTheCutWaitsForChromesAnswers(t *testing.T) {
 // A reset is sent only once: an end that misses it takes the connection for a live one.
 func TestTheCutClosesBothEndsWithoutAReset(t *testing.T) {
 	chrome := newFakeChrome(t)
-	s := serve(t, Options{CDPAddr: chrome.addr})
+	s := chrome.serve(Options{})
 	gate, browser := relayed(s, chrome)
 	s.answered(s.cut())
 	for name, c := range map[string]*websocket.Conn{"the client": gate, "Chrome": browser} {
@@ -120,7 +121,7 @@ func TestTheCutClosesBothEndsWithoutAReset(t *testing.T) {
 
 func TestAMissingAnswerRestartsChromeBeforeTheCutIsAnswered(t *testing.T) {
 	chrome := newFakeChrome(t)
-	s := serve(t, Options{CDPAddr: chrome.addr, cutWait: 50 * time.Millisecond})
+	s := chrome.serve(Options{cutWait: 50 * time.Millisecond})
 	gate, browser := relayed(s, chrome)
 	send(t, gate, `{"id":1}`)
 	receive(t, browser, `{"id":1}`)
@@ -129,9 +130,59 @@ func TestAMissingAnswerRestartsChromeBeforeTheCutIsAnswered(t *testing.T) {
 	s.answered(s.cut())
 }
 
+func TestTheCutHasChromeRunWhatItHeld(t *testing.T) {
+	for name, leave := range map[string]func(served, *websocket.Conn){
+		"for a client that is there": func(served, *websocket.Conn) {},
+		"for a client that has gone": func(s served, gate *websocket.Conn) {
+			_ = gate.CloseNow()
+			for end := time.Now().Add(patience); time.Now().Before(end); time.Sleep(time.Millisecond) {
+				s.mu.Lock()
+				left := len(s.relays)
+				s.mu.Unlock()
+				if left == 0 {
+					return
+				}
+			}
+			s.t.Fatal("the relay outlived its client")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			chrome := newFakeChrome(t)
+			chrome.targets = map[string]string{"opener": "page", "pop-up": "page", "frame": "iframe",
+				"gone": "page", "worker": "service_worker"}
+			s := chrome.serve(Options{cutWait: forever})
+			gate, _ := relayed(s, chrome)
+			leave(s, gate)
+			s.answered(s.cut())
+
+			chrome.mu.Lock()
+			defer chrome.mu.Unlock()
+			slices.Sort(chrome.ran)
+			if want := []string{"frame", "opener", "pop-up"}; !slices.Equal(chrome.ran, want) {
+				t.Errorf("Chrome was told to run %q, want %q", chrome.ran, want)
+			}
+			if len(chrome.attached) > 0 {
+				t.Errorf("hand is still attached to %v", chrome.attached)
+			}
+		})
+	}
+}
+
+func TestAChromeThatCannotBeToldToRunIsRestarted(t *testing.T) {
+	chrome := newFakeChrome(t)
+	chrome.silent = true
+	s := chrome.serve(Options{cutWait: 50 * time.Millisecond})
+	// It has had no relay yet, and may not even be up.
+	s.answered(s.cut())
+	relayed(s, chrome)
+	s.restarted(s.cut())
+	// The new Chrome holds nothing.
+	s.answered(s.cut())
+}
+
 func TestNothingOfClaudesPassesOnceTheCutBegan(t *testing.T) {
 	chrome := newFakeChrome(t)
-	s := serve(t, Options{CDPAddr: chrome.addr, cutWait: forever})
+	s := chrome.serve(Options{cutWait: forever})
 	gate, browser := relayed(s, chrome)
 	ctx := testContext(t)
 	send(t, gate, `{"id":1}`)
@@ -157,7 +208,7 @@ func TestNothingOfClaudesPassesOnceTheCutBegan(t *testing.T) {
 
 func TestACommandWithoutALeadingIDIsNotPassedOn(t *testing.T) {
 	chrome := newFakeChrome(t)
-	s := serve(t, Options{CDPAddr: chrome.addr})
+	s := chrome.serve(Options{})
 	gate, browser := relayed(s, chrome)
 	send(t, gate, `{"method":"Input.insertText","id":1}`)
 	ctx := testContext(t)
@@ -180,7 +231,7 @@ func (s served) leave(gate *websocket.Conn) *websocket.Conn {
 
 func TestAClientThatLeftIsStillWaitedFor(t *testing.T) {
 	chrome := newFakeChrome(t)
-	s := serve(t, Options{CDPAddr: chrome.addr, cutWait: forever})
+	s := chrome.serve(Options{cutWait: forever})
 	gate, browser := relayed(s, chrome)
 	send(t, gate, `{"id":1}`)
 	receive(t, browser, `{"id":1}`)
@@ -199,7 +250,7 @@ func TestALostAnswerRestartsChrome(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			chrome := newFakeChrome(t)
-			s := serve(t, Options{CDPAddr: chrome.addr, cutWait: 50 * time.Millisecond})
+			s := chrome.serve(Options{cutWait: 50 * time.Millisecond})
 			gate, browser := relayed(s, chrome)
 			send(t, gate, `{"id":1}`)
 			receive(t, browser, `{"id":1}`)
@@ -230,7 +281,7 @@ const gone = `{"method":"Target.detachedFromTarget","params":{"sessionId":"frame
 
 func TestAFrameThatWentLeavesNothingToWaitFor(t *testing.T) {
 	chrome := newFakeChrome(t)
-	s := serve(t, Options{CDPAddr: chrome.addr, cutWait: forever})
+	s := chrome.serve(Options{cutWait: forever})
 	gate, browser := relayed(s, chrome)
 	// What a frame is set up and read with, and Chrome never answers once the
 	// frame has gone.
@@ -251,7 +302,7 @@ func TestACommandThatCanActIsWaitedForThoughItsFrameWent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			chrome := newFakeChrome(t)
-			s := serve(t, Options{CDPAddr: chrome.addr, cutWait: 50 * time.Millisecond})
+			s := chrome.serve(Options{cutWait: 50 * time.Millisecond})
 			gate, browser := relayed(s, chrome)
 			pass(t, gate, browser, command)
 			pass(t, browser, gate, gone)
@@ -263,7 +314,7 @@ func TestACommandThatCanActIsWaitedForThoughItsFrameWent(t *testing.T) {
 
 func TestAnAnswerToAReadDoesNotPassForOneToAnActWithItsID(t *testing.T) {
 	chrome := newFakeChrome(t)
-	s := serve(t, Options{CDPAddr: chrome.addr, cutWait: forever})
+	s := chrome.serve(Options{cutWait: forever})
 	gate, browser := relayed(s, chrome)
 	pass(t, gate, browser, on("a", 7, "Input.insertText"))
 	pass(t, gate, browser, on("b", 7, "DOM.getDocument"))
