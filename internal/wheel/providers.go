@@ -13,6 +13,7 @@ import (
 var providers = map[string]string{
 	"1drv.ms":             "microsoft",
 	"a.co":                "amazon",
+	"aka.ms":              "microsoft",
 	"amzn.eu":             "amazon",
 	"amzn.to":             "amazon",
 	"apple.com":           "apple",
@@ -22,6 +23,7 @@ var providers = map[string]string{
 	"bitbucket.org":       "atlassian",
 	"cloud.microsoft":     "microsoft",
 	"discord.com":         "discord",
+	"discord.gg":          "discord",
 	"dropbox.com":         "dropbox",
 	"facebook.com":        "facebook",
 	"fb.com":              "facebook",
@@ -29,6 +31,7 @@ var providers = map[string]string{
 	"github.com":          "github",
 	"gitlab.com":          "gitlab",
 	"gmail.com":           "google",
+	"goo.gl":              "google",
 	"googlemail.com":      "google",
 	"hotmail.com":         "microsoft",
 	"instagram.com":       "instagram",
@@ -42,11 +45,14 @@ var providers = map[string]string{
 	"office365.com":       "microsoft",
 	"okta.com":            "okta",
 	"onedrive.com":        "microsoft",
+	"onenote.com":         "microsoft",
 	"outlook.com":         "microsoft",
 	"paypal.com":          "paypal",
+	"redd.it":             "reddit",
 	"reddit.com":          "reddit",
 	"sharepoint.com":      "microsoft",
 	"slack.com":           "slack",
+	"spoti.fi":            "spotify",
 	"spotify.com":         "spotify",
 	"steamcommunity.com":  "steam",
 	"t.co":                "x",
@@ -85,9 +91,6 @@ func ofProvider(sites []string, name string) bool {
 // asking are the sites a hand-back adds when one is asked for: that one, and
 // those of its provider's that were passed.
 func asking(site string, passed []string) []string {
-	if site == "" {
-		return nil
-	}
 	of, _ := provider(site)
 	asked := []string{site}
 	for _, other := range passed {
@@ -96,7 +99,7 @@ func asking(site string, passed []string) []string {
 		}
 	}
 	// Every one of Microsoft's comes back through this one, which holds nothing of the person's.
-	if of == "microsoft" && !slices.Contains(asked, "microsoftonline.com") {
+	if of == "microsoft" {
 		asked = append(asked, "microsoftonline.com")
 	}
 	return asked

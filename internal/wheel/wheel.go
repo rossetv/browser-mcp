@@ -611,11 +611,15 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 	w.tidy(ctx, w.leave(wire.HolderPerson))
 	if typed == "" && !byLink {
 		address, target = w.claudes(ctx)
-		if asked == nil { // no link of Claude's says what it needs
-			w.mu.Lock()
-			asked = asking(onScreen(address, nil), w.passed)
-			w.mu.Unlock()
+		w.mu.Lock()
+		if !w.linkLive() { // so no request of Claude's says what it needs
+			var alone []string
+			if len(w.passed) == 1 && !signsInToAnother(address) {
+				alone = w.passed // no other site led to it, so a provider's page is there for itself
+			}
+			asked = asking(onScreen(address, alone), w.passed)
 		}
+		w.mu.Unlock()
 	}
 	if err := w.closeClean(ctx); err != nil {
 		return w.fail(err)

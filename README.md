@@ -35,7 +35,7 @@ with none of your logins. One conversation uses the browser at a time.
 - **It does not** store passkeys (sign in another way), solve CAPTCHAs, fake a fingerprint, upload files to a site or
   hand Claude downloads.
 - A payment or sign-in that leaves a signed-in site for another, such as PayPal or your bank, stops Claude. You finish
-  it through the link. PayPal is added only if Claude names it, not the shop, or you type it.
+  each one through the link, unless PayPal is added: Claude asked for you at PayPal itself, not at a shop, or you typed it.
 
 ## Set it up
 

@@ -3,7 +3,9 @@ package wheel
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"browser-mcp/internal/wire"
 )
@@ -157,11 +159,14 @@ func TestWhatATakeOverWithNoLinkAdds(t *testing.T) {
 		left string
 		adds []string
 	}{
-		"on a site and one it leads to": {[]string{"https://airbnb.com/", "https://www.airbnb.ie/"}, "", "https://bayrooms.example/", []string{"airbnb.com", "airbnb.ie", "bayrooms.example"}},
-		"on a provider's page":          {[]string{"https://github.com/harbour"}, "", "https://github.com/", []string{}},
-		"in a shop's sign-in":           {[]string{shop, signIn}, "", shop, []string{"harbourstays.example"}},
-		"in an unlisted sign-in":        {[]string{shop, "https://sso.signer.example/?client_id=1"}, "", shop, []string{"harbourstays.example"}},
-		"while Claude asks for them":    {[]string{"https://github.com/harbour"}, "github.com", "https://github.com/", []string{"github.com"}},
+		"on a site and one it leads to":          {[]string{"https://airbnb.com/", "https://www.airbnb.ie/"}, "", "https://bayrooms.example/", []string{"airbnb.com", "airbnb.ie", "bayrooms.example"}},
+		"on a provider's own page":               {[]string{"https://github.com/harbour", "https://github.com/login?return_to=x"}, "", "https://github.com/", []string{"github.com"}},
+		"on a provider's that a shop leads to":   {[]string{shop, "https://github.com/harbour"}, "", "https://github.com/", []string{}},
+		"in a provider's sign-in with another":   {[]string{"https://www.linkedin.com/", "https://accounts.google.com/"}, "", "https://accounts.google.com/", []string{}},
+		"in a shop's sign-in that Claude opened": {[]string{signIn}, "", "https://accounts.google.com/", []string{}},
+		"in a shop's sign-in":                    {[]string{shop, signIn}, "", shop, []string{"harbourstays.example"}},
+		"in an unlisted sign-in":                 {[]string{shop, "https://sso.signer.example/?client_id=1"}, "", shop, []string{"harbourstays.example"}},
+		"while Claude asks for them":             {[]string{"https://github.com/harbour"}, "github.com", "https://github.com/", []string{"github.com"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
@@ -177,9 +182,43 @@ func TestWhatATakeOverWithNoLinkAdds(t *testing.T) {
 	}
 }
 
+func TestALinkThatHasRunOutAsksForNothing(t *testing.T) {
+	r := newRig(t)
+	r.through("https://github.com/harbour")
+	r.askFor("github.com")
+	r.k.pass(linkLife - time.Minute)
+	r.through(shop)
+	r.must(r.use())
+	r.k.pass(2 * time.Minute)
+	r.take("")
+	if got, want := r.given(shop), []string{"harbourstays.example"}; !slices.Equal(got, want) {
+		t.Errorf("adds %q, want %q", got, want)
+	}
+}
+
+func TestNoProviderThatAShopLeadsToIsAdded(t *testing.T) {
+	for _, site := range strings.Fields(`1drv.ms a.co aka.ms amazon.com amazon.co.uk amzn.eu amzn.to apple.com atlassian.com
+		atlassian.net auth0.com bitbucket.org cloud.microsoft discord.com discord.gg dropbox.com facebook.com fb.com forms.gle
+		github.com gitlab.com gmail.com goo.gl google.com google.ie googlemail.com hotmail.com instagram.com linkedin.com live.com
+		lnkd.in microsoft.com microsoft365.com microsoftonline.com office.com office365.com okta.com onedrive.com onenote.com
+		outlook.com paypal.com redd.it reddit.com sharepoint.com slack.com spoti.fi spotify.com steamcommunity.com t.co tiktok.com
+		trello.com twitch.tv twitter.com windows.net x.com yahoo.co.jp yahoo.com ymail.com`) {
+		r := newRig(t)
+		at := "https://harbour." + site + "/"
+		r.through(shop, at)
+		r.askFor("harbourstays.example")
+		r.must(r.Hello(ctx, "p1", r.asked))
+		if got := r.given(at); !slices.Equal(got, []string{"harbourstays.example"}) {
+			t.Errorf("left at %s: adds %q", at, got)
+		}
+	}
+}
+
 func TestANameTypedAddsTheSiteItLeadsTo(t *testing.T) {
 	for typed, left := range map[string]string{
 		"a.co": "https://www.amazon.com/", "amzn.eu": "https://www.amazon.co.uk/", "amzn.to": "https://www.amazon.com/", "lnkd.in": "https://www.linkedin.com/",
+		"goo.gl": "https://www.google.com/maps/", "discord.gg": "https://discord.com/invite/1", "onenote.com": "https://onedrive.live.com/",
+		"aka.ms": "https://www.microsoft.com/", "redd.it": "https://www.reddit.com/", "spoti.fi": "https://open.spotify.com/",
 		"trello.com": "https://bitbucket.org/", "atlassian.com": "https://trello.com/",
 		"amazon.com":          "https://www.amazon.co.uk/",
 		"facebook.com":        "https://www.facebook.com/",
