@@ -2,7 +2,9 @@ package hand
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"testing"
 	"time"
 
@@ -101,6 +103,19 @@ func TestTheCutWaitsForChromesAnswers(t *testing.T) {
 	send(t, browser, `{"id":7,"error":{},"sessionId":"b"}`)
 	s.answered(done)
 	s.answered(again)
+}
+
+// A reset is sent only once: an end that misses it takes the connection for a live one.
+func TestTheCutClosesBothEndsWithoutAReset(t *testing.T) {
+	chrome := newFakeChrome(t)
+	s := serve(t, Options{CDPAddr: chrome.addr})
+	gate, browser := relayed(s, chrome)
+	s.answered(s.cut())
+	for name, c := range map[string]*websocket.Conn{"the client": gate, "Chrome": browser} {
+		if _, _, err := c.Read(testContext(t)); !errors.Is(err, io.EOF) {
+			t.Errorf("%s read %v, want an orderly end", name, err)
+		}
+	}
 }
 
 func TestAMissingAnswerRestartsChromeBeforeTheCutIsAnswered(t *testing.T) {

@@ -193,15 +193,12 @@ func (h *hand) answered(r *relay, id string) {
 	}
 }
 
-// abort closes c, if there is one, and drops what is still waiting to be sent.
+// abort closes c, if there is one. It does not reset it: a reset is sent once,
+// and an end that misses it waits forever, while a close is sent until it is heard.
 func abort(c net.Conn) {
-	if c == nil {
-		return
+	if c != nil {
+		_ = c.Close()
 	}
-	if l, ok := c.(interface{ SetLinger(int) error }); ok {
-		_ = l.SetLinger(0)
-	}
-	_ = c.Close()
 }
 
 // adopt puts Chrome's socket under the cut. It closes it when the client is
