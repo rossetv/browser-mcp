@@ -100,7 +100,9 @@ func (h *hand) xvnc() process {
 		// A socket left behind would look like a screen that is ready.
 		_ = os.Remove(h.RFBSocket)
 		return exec.CommandContext(ctx, h.Xvnc, h.Display,
-			"-geometry", "1000x1800", "-depth", "24",
+			// The picture is for a finger: with a pointer on the screen, a viewer that is not moving it
+			// is sent one drawn in.
+			"-geometry", "1000x1800", "-depth", "24", "-nocursor",
 			"-SecurityTypes", "None", "-rfbport", "-1", "-rfbunixpath", h.RFBSocket,
 			"-nolisten", "tcp", "-AcceptCutText=0", "-SendCutText=0", "-AlwaysShared")
 	}}
