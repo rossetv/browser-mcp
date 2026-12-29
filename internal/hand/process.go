@@ -1,0 +1,176 @@
+package hand
+
+import (
+	"context"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"browser-mcp/internal/wire"
+)
+
+// process is something hand keeps running.
+type process struct {
+	name string
+	// command gives what to run now, or nil while it cannot run yet.
+	command func(context.Context) *exec.Cmd
+	// started and ended are called around each run; both may be nil.
+	started func(context.Context)
+	ended   func()
+	// restart, when not nil, asks for a fresh start; the channel sent is closed
+	// once the old run has gone.
+	restart <-chan chan struct{}
+}
+
+// supervise keeps p running until ctx is done, restarting what dies, slower
+// each time. It ends a run with SIGTERM, and kills only after stopWait.
+func (h *hand) supervise(ctx context.Context, p process) {
+	delay := h.retry
+	for ctx.Err() == nil {
+		run, end := context.WithCancel(ctx)
+		cmd := p.command(run)
+		if cmd == nil {
+			end()
+			select {
+			case <-ctx.Done():
+			case <-time.After(h.retry / 5):
+			case r := <-p.restart:
+				close(r)
+			}
+			continue
+		}
+		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+		cmd.WaitDelay = h.stopWait
+		cmd.Env = append(os.Environ(), "DISPLAY="+h.Display)
+		// Their output is left unset, and so discarded: Chrome writes addresses there.
+
+		began := time.Now()
+		exited := make(chan error, 1)
+		if err := cmd.Start(); err != nil {
+			exited <- err
+		} else {
+			go func() { exited <- cmd.Wait() }()
+			if p.started != nil {
+				go p.started(run)
+			}
+		}
+
+		var asked chan struct{}
+		var err error
+		select {
+		case err = <-exited:
+		case asked = <-p.restart:
+			end()
+			err = <-exited
+		case <-ctx.Done():
+			err = <-exited
+		}
+		end()
+		if p.ended != nil {
+			p.ended()
+		}
+		if asked != nil {
+			close(asked)
+			delay = h.retry
+			continue
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if time.Since(began) > time.Minute {
+			delay = h.retry
+		}
+		h.Log.Warn("process ended", "name", p.name, "error", err, "again_in", delay)
+		select {
+		case <-ctx.Done():
+		case <-time.After(delay):
+			delay = min(2*delay, 30*h.retry)
+		case r := <-p.restart:
+			close(r)
+			delay = h.retry
+		}
+	}
+}
+
+func (h *hand) xvnc() process {
+	return process{name: "Xvnc", command: func(ctx context.Context) *exec.Cmd {
+		// A socket left behind would look like a screen that is ready.
+		_ = os.Remove(h.RFBSocket)
+		return exec.CommandContext(ctx, h.Xvnc, h.Display,
+			"-geometry", "1000x1800", "-depth", "24",
+			"-SecurityTypes", "None", "-rfbport", "-1", "-rfbunixpath", h.RFBSocket,
+			"-nolisten", "tcp", "-AcceptCutText=0", "-SendCutText=0", "-AlwaysShared")
+	}}
+}
+
+func (h *hand) screenReady() bool {
+	_, err := os.Stat(h.RFBSocket)
+	return err == nil
+}
+
+func (h *hand) openbox() process {
+	return process{name: "openbox", command: func(ctx context.Context) *exec.Cmd {
+		if !h.screenReady() {
+			return nil
+		}
+		return exec.CommandContext(ctx, h.Openbox)
+	}}
+}
+
+func (h *hand) chromeProcess() process {
+	var version string
+	return process{
+		name:    "Chrome",
+		restart: h.restart,
+		command: func(ctx context.Context) *exec.Cmd {
+			dir, err := filepath.EvalSymlinks(filepath.Join(h.ChromeDir, "current"))
+			if err != nil {
+				h.setChrome(wire.ChromeGetting, "")
+				return nil
+			}
+			version = filepath.Base(dir)
+			h.setChrome(wire.ChromeStarting, version)
+			if !h.screenReady() {
+				return nil
+			}
+			// Left by a Chrome that was killed, or ran in another container; they stop a start.
+			stale, _ := filepath.Glob(filepath.Join(h.Profile, "Singleton*"))
+			for _, f := range stale {
+				if err := os.Remove(f); err != nil {
+					h.Log.Warn("a stale lock stays", "error", err)
+				}
+			}
+			_, port, _ := net.SplitHostPort(h.CDPAddr)
+			return exec.CommandContext(ctx, filepath.Join(dir, h.ChromeBin),
+				"--remote-debugging-port="+port,
+				"--user-data-dir="+h.Profile,
+				"--password-store=basic",
+				"--force-device-scale-factor=2",
+				"--no-first-run",
+				"--no-default-browser-check",
+				"--hide-crash-restore-bubble")
+		},
+		started: func(ctx context.Context) {
+			for ctx.Err() == nil {
+				if _, err := h.debuggerURL(ctx); err == nil {
+					h.mu.Lock()
+					defer h.mu.Unlock()
+					// ctx ends before the run is marked as down.
+					if ctx.Err() == nil {
+						h.chrome = wire.ChromeUp
+						h.changedLocked()
+					}
+					return
+				}
+				select {
+				case <-ctx.Done():
+				case <-time.After(h.retry / 5):
+				}
+			}
+		},
+		ended: func() { h.setChrome(wire.ChromeDown, "") },
+	}
+}
