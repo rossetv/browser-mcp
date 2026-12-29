@@ -337,7 +337,7 @@ func TestAnAddressThatLeadsElsewhereIsSaidWithWhatCanBeDone(t *testing.T) {
 
 	page := r.ok(r.Open(r.ctx, r.here+"/home"))
 	got = r.ok(r.Click(r.ctx, r.ref(page, `link "Elsewhere"`)))
-	r.has(got, "they press it again themselves")
+	r.has(got, "the person presses it again themselves")
 	r.lacks(got, "The address you opened")
 }
 
