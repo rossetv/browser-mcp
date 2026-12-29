@@ -58,6 +58,8 @@ type Focused struct {
 	Kind Kind `json:"kind"`
 	// Code says the site asks for a one-time code.
 	Code bool `json:"code"`
+	// ID changes when another field has the focus, and means nothing else.
+	ID int `json:"id"`
 	// Rect is nil for a field inside a frame.
 	*Rect
 }

@@ -5,6 +5,7 @@ let native = null
 let sent = ''
 let bars = 0
 let reports = 0
+let fields = 0
 
 async function front () {
   const window = await chrome.windows.getLastFocused({ populate: true })
@@ -128,7 +129,12 @@ chrome.runtime.onConnect.addListener(port => {
   const frame = { documentId, field: null, at: 0 }
   tabFrames.set(frameId, frame)
   port.onMessage.addListener(({ field }) => {
-    frame.field = field
+    // Each document counts its own fields from one: here they get one count, which no page sees.
+    if (field && field.id !== frame.last) {
+      frame.last = field.id
+      frame.id = ++fields
+    }
+    frame.field = field && { ...field, id: frame.id }
     frame.at = ++reports
     report()
   })

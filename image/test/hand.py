@@ -10,6 +10,10 @@ CHROME = ["/chrome/current/opt/google/chrome/chrome", "--remote-debugging-port=9
 SITE = "http://page.example/"
 
 
+def without_id(field):
+    return field and {name: value for name, value in field.items() if name != "id"}
+
+
 def check(what, ok, got=None):
     if not ok:
         raise SystemExit(f"FAIL {what}: {got!r}")
@@ -162,18 +166,21 @@ def main():
 
     time.sleep(1)  # the page is committed before it is drawn, and only then takes a click
     click(state, 100, 40)
-    extension.wait("a text field with its rectangle",
-                   lambda s: s["focused"] == {"kind": "text", "code": False, "x": 20, "y": 20, "w": 300, "h": 40})
+    text = extension.wait("a text field with its rectangle",
+                          lambda s: without_id(s["focused"]) == {"kind": "text", "code": False, "x": 20, "y": 20, "w": 300, "h": 40})["focused"]["id"]
     check("insert is done", extension.order("insert", s="é қ") is True)
-    extension.wait("the field took é қ", lambda s: s["page"] and s["page"]["url"] == SITE + "#%C3%A9%20%D2%9B")
+    state = extension.wait("the field took é қ", lambda s: s["page"] and s["page"]["url"] == SITE + "#%C3%A9%20%D2%9B")
+    check("a field typed into keeps its number", state["focused"]["id"] == text, state["focused"])
 
     click(state, 100, 100)
-    extension.wait("a password field", lambda s: s["focused"] and s["focused"]["kind"] == "password")
+    password = extension.wait("a password field", lambda s: s["focused"] and s["focused"]["kind"] == "password")["focused"]["id"]
     click(state, 100, 160)
-    extension.wait("a one-time code", lambda s: s["focused"] and s["focused"]["code"] and s["focused"]["kind"] == "number")
+    code = extension.wait("a one-time code", lambda s: s["focused"] and s["focused"]["code"] and s["focused"]["kind"] == "number")["focused"]["id"]
     click(state, 100, 290)
-    extension.wait("a field in another site's frame, with no rectangle",
-                   lambda s: s["focused"] == {"kind": "email", "code": False})
+    framed = extension.wait("a field in another site's frame, with no rectangle",
+                            lambda s: without_id(s["focused"]) == {"kind": "email", "code": False})["focused"]["id"]
+    numbers = [text, password, code, framed]
+    check("every field has a number of its own, frames included", len(set(numbers)) == 4, numbers)
     check("insert into the frame is done", extension.order("insert", s="sam@example.com") is True)
     extension.wait("the frame's field took it", lambda s: s["page"] and s["page"]["url"] == SITE + "#sam%40example.com")
 

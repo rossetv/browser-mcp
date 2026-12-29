@@ -23,11 +23,17 @@ function kind (element) {
   return (element.type === 'text' && hints[element.inputMode]) || element.type
 }
 
+let last = null
+let count = 0
+
 function field () {
   const element = document.hasFocus() && active()
   const found = element && kind(element)
+  if (found && element !== last) count++
+  // Held only while it has the focus: a page could notice an element that is never let go.
+  last = found ? element : null
   if (!found) return null
-  const report = { kind: found, code: /\bone-time-code\b/i.test(element.getAttribute('autocomplete')) }
+  const report = { kind: found, code: /\bone-time-code\b/i.test(element.getAttribute('autocomplete')), id: count }
   if (window !== window.top) return report
   const { x, y, width, height } = element.getBoundingClientRect()
   return { ...report, x, y, w: width, h: height }

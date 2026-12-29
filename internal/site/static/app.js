@@ -175,9 +175,9 @@ function release() {
 
 function follow(focused) {
   const fresh = !!focused && (!shown || shown.kind !== focused.kind || shown.code !== focused.code)
-  // Another field of the same kind starts further along or lower. One that only grew keeps its left edge and top or foot.
-  const moved = !!focused && !!shown && !fresh &&
-    (shown.x !== focused.x || (shown.y !== focused.y && shown.y + shown.h !== focused.y + focused.h))
+  const next = !!focused && !!shown && !fresh && shown.id !== focused.id
+  // One that only grew keeps its top or its foot.
+  const moved = !!focused && !!shown && shown.y !== focused.y && shown.y + shown.h !== focused.y + focused.h
   if (!focused) {
     release()
     input.blur()
@@ -185,14 +185,14 @@ function follow(focused) {
   } else if (fresh) {
     release()
     configure(focused)
-  } else if (moved) {
+  } else if (next) {
     forget()
   }
   shown = focused
-  if (!fresh && !moved) return
+  if (!fresh && !next && !moved) return
   if (fresh || (did !== 'scroll' && did !== 'move')) aim = true
   // A keyboard the person put away stays away until they press on a field again.
-  if (fresh || ['tap', 'down', 'up'].includes(did)) input.focus({ preventScroll: true })
+  if (fresh || (next && ['tap', 'down', 'up'].includes(did))) input.focus({ preventScroll: true })
 }
 
 /* Touch. */

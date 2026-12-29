@@ -150,7 +150,7 @@ async function open(t, search = '') {
   return { el, sockets, socket, connect, submit, state, input, type, add, key, sent, resize, press, scroll, pass }
 }
 
-const field = (more = {}) => ({ kind: 'text', code: false, x: 40, y: 200, w: 200, h: 40, ...more })
+const field = (more = {}) => ({ kind: 'text', code: false, id: 1, x: 40, y: 200, w: 200, h: 40, ...more })
 const focused = app => document.activeElement === app.input()
 
 test('a press held elsewhere forgets what was typed, as a tap does', async t => {
@@ -174,13 +174,25 @@ test('when the site moves to another field of the same kind, the old text is for
   const app = await open(t)
   app.state({ focused: field() })
   app.type('one')
-  app.state({ focused: field({ y: 300 }) })
-  assert.equal(app.input().value, '')
+  app.state({ focused: field({ id: 2 }) })
+  assert.equal(app.input().value, '', 'at the same place')
+  app.state({ focused: { kind: 'text', code: false, id: 3 } })
+  app.type('two')
+  app.state({ focused: { kind: 'text', code: false, id: 4 } })
+  assert.equal(app.input().value, '', 'inside a frame')
+})
+
+test('a field that the site moves about keeps its text, so that a correction still fits', async t => {
+  const app = await open(t)
+  app.state({ focused: field() })
+  app.type('helo')
+  app.state({ focused: field({ x: 60, y: 300 }) })
+  assert.equal(app.input().value, 'helo')
 })
 
 test('code boxes that move on by themselves get each digit, and a pasted code whole', async t => {
   const app = await open(t)
-  const box = i => ({ focused: field({ code: true, x: 40 + 60 * i, w: 50 }) })
+  const box = i => ({ focused: field({ code: true, id: i, x: 40 + 60 * i, w: 50 }) })
   app.state(box(0))
   app.add('1')
   app.state(box(1))
@@ -255,7 +267,7 @@ test('a keyboard put away stays away when the site moves the field, until a pres
   app.state({ focused: field({ y: 300 }) })
   assert.ok(!focused(app))
   app.press(100, 600, 50)
-  app.state({ focused: field({ y: 700 }) })
+  app.state({ focused: field({ id: 2, y: 700 }) })
   assert.ok(focused(app))
 })
 

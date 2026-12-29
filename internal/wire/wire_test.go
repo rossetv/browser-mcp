@@ -19,12 +19,12 @@ func TestJSONNames(t *testing.T) {
 		},
 		"state with a page and a field": {
 			&State{Chrome: ChromeUp, Version: "2", Newest: "3", Page: &Page{URL: "https://example.com/", Popup: true}, Bars: 87,
-				Focused: &Focused{Kind: KindTel, Code: true, Rect: &Rect{X: 0, Y: 2.5, W: 3, H: 4}}},
-			`{"chrome":"up","version":"2","newest":"3","checked":"0001-01-01T00:00:00Z","page":{"url":"https://example.com/","popup":true},"bars":87,"focused":{"kind":"tel","code":true,"x":0,"y":2.5,"w":3,"h":4}}`,
+				Focused: &Focused{Kind: KindTel, Code: true, ID: 5, Rect: &Rect{X: 0, Y: 2.5, W: 3, H: 4}}},
+			`{"chrome":"up","version":"2","newest":"3","checked":"0001-01-01T00:00:00Z","page":{"url":"https://example.com/","popup":true},"bars":87,"focused":{"kind":"tel","code":true,"id":5,"x":0,"y":2.5,"w":3,"h":4}}`,
 		},
 		"field in a frame has no rectangle": {
-			&Focused{Kind: KindPassword},
-			`{"kind":"password","code":false}`,
+			&Focused{Kind: KindPassword, ID: 6},
+			`{"kind":"password","code":false,"id":6}`,
 		},
 		"claude": {&ClaudeRequest{}, `{"in":false}`},
 		"open":   {&OpenRequest{URL: "https://example.com/"}, `{"url":"https://example.com/"}`},
