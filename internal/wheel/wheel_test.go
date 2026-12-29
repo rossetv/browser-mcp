@@ -1,6 +1,7 @@
 package wheel
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -166,11 +167,11 @@ func (r *rig) begin() {
 	r.must(err)
 }
 
+// ask has Claude ask for the site it is on, or for a shop it was on.
 func (r *rig) ask() {
 	r.t.Helper()
-	var err error
-	r.asked, err = r.Ask(ctx, r.task)
-	r.must(err)
+	r.Passed(shop)
+	r.askFor(cmp.Or(r.f.url, shop))
 }
 
 func (r *rig) take(address string) {
@@ -229,7 +230,7 @@ func TestStatesAndEvents(t *testing.T) {
 			{c, ErrEnded, ""}, {c, nil, ""}, {c, nil, ""}, {p, ErrPerson, "p1"}, {p, ErrPerson, "p1"}, {l, ErrLocked, ""}}},
 		{"use by another", func(r *rig) error { return use(r, "other") }, [6]want{
 			{c, ErrEnded, ""}, {c, ErrBusy, ""}, {c, ErrBusy, ""}, {p, ErrPerson, "p1"}, {p, ErrPerson, "p1"}, {l, ErrLocked, ""}}},
-		{"ask", func(r *rig) error { _, err := r.Ask(ctx, r.task); return err }, [6]want{
+		{"ask", func(r *rig) error { r.Passed(shop); _, err := r.Ask(ctx, r.task, shop); return err }, [6]want{
 			{c, ErrEnded, ""}, {c, nil, ""}, {c, nil, ""}, {p, ErrPerson, "p1"}, {p, ErrPerson, "p1"}, {l, ErrLocked, ""}}},
 		{"wait", func(r *rig) error { _, err := r.Wait(ctx, r.task, 0); return err }, [6]want{
 			{c, ErrEnded, ""}, {c, nil, ""}, {c, nil, ""}, {p, nil, "p1"}, {p, nil, "p1"}, {l, ErrLocked, ""}}},
@@ -562,9 +563,9 @@ func TestTwoPagesWithOneLinkGiveOneControl(t *testing.T) {
 func TestSitesAddedByAHandBack(t *testing.T) {
 	const google, air = "https://accounts.google.com/o/auth", "https://www.airbnb.com/login"
 	for name, x := range map[string]struct {
-		claude, opened, typed, screen string
-		byLink                        bool
-		adds                          []string
+		claude, typed, screen string
+		byLink                bool
+		adds                  []string
 	}{
 		"asked about and on screen": {claude: air, byLink: true, screen: "https://www.airbnb.ie/", adds: []string{"airbnb.com", "airbnb.ie"}},
 		"one site once":             {claude: air, byLink: true, screen: air, adds: []string{"airbnb.com"}},
@@ -572,8 +573,7 @@ func TestSitesAddedByAHandBack(t *testing.T) {
 			adds: []string{"harbourstays.example", "other.example"}},
 		"a provider on screen at the hand-back":    {claude: air, byLink: true, screen: google, adds: []string{"airbnb.com"}},
 		"a provider on screen when they took over": {claude: google, screen: google, adds: []string{}},
-		"a provider the link led to, not opened":   {claude: google, opened: air, byLink: true, screen: google, adds: []string{"airbnb.com"}},
-		"a provider Claude asked for":              {claude: google, opened: "https://google.com/", byLink: true, screen: google, adds: []string{"google.com"}},
+		"a provider Claude asked for":              {claude: google, byLink: true, screen: google, adds: []string{"google.com"}},
 		"a provider they typed":                    {typed: "accounts.google.com", screen: google, adds: []string{"google.com"}},
 		"the screen not known":                     {claude: air, byLink: true, adds: []string{"airbnb.com"}},
 		"nothing that is a web page":               {claude: "about:blank", screen: "chrome://newtab/", adds: []string{}},
@@ -582,7 +582,6 @@ func TestSitesAddedByAHandBack(t *testing.T) {
 			r := newRig(t)
 			r.begin()
 			r.f.url, r.f.screen = x.claude, x.screen
-			r.Opened(r.task, x.opened)
 			if x.byLink {
 				r.ask()
 				r.must(r.Hello(ctx, "p1", r.asked))

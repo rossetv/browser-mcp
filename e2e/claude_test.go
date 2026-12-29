@@ -140,10 +140,16 @@ func (c *claude) finish(t *testing.T, task string) {
 
 var linkForm = regexp.MustCompile(`https://browser\.localhost:\d+/\?ask=\S+`)
 
-// ask gives the link Claude would write in the chat.
+// ask is askFor at Harbour Stays.
 func (c *claude) ask(t *testing.T, task string) string {
 	t.Helper()
-	text := c.call(t, "ask_person", args{"task": task})
+	return c.askFor(t, task, samplesite.Host)
+}
+
+// askFor gives the link Claude would write in the chat.
+func (c *claude) askFor(t *testing.T, task, site string) string {
+	t.Helper()
+	text := c.call(t, "ask_person", args{"task": task, "site": site})
 	link := linkForm.FindString(text)
 	if link == "" {
 		t.Fatalf("no link: %s", text)

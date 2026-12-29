@@ -122,7 +122,8 @@ func TestALinkGivesControlToTheOpenPageAndNotToARequestForIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ask, err := s.wheel.Ask(context.Background(), task)
+	s.wheel.Passed("https://harbourstays.example/")
+	ask, err := s.wheel.Ask(context.Background(), task, "harbourstays.example")
 	if err != nil {
 		t.Fatal(err)
 	}

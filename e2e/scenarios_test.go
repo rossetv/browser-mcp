@@ -224,7 +224,7 @@ func TestClaudeIsShutOutWhileThePersonTypes(t *testing.T) {
 		"read_page": {}, "screenshot": {}, "click": {"ref": 1}, "choose": {"ref": 1, "option": "1"},
 		"fill": {"fields": []args{{"ref": 1, "value": "x"}}}, "press_key": {"key": "Enter"},
 		"scroll": {"direction": "down"}, "go_back": {}, "switch_tab": {"tab": 1}, "close_tab": {"tab": 1}, "answer_dialog": {"accept": true},
-		"ask_person": {}, "finish": {}, "open_page": {"url": harbour + "/"},
+		"ask_person": {"site": samplesite.Host}, "finish": {}, "open_page": {"url": harbour + "/"},
 	} {
 		a["task"] = task
 		said := c.refused(t, tool, a)
@@ -352,7 +352,7 @@ func TestTheBarShowsWhoseALongAddressIs(t *testing.T) {
 	c := fresh(t)
 	task, page := c.open(t, "https:"+samplesite.LongAddress)
 	wants(t, page, "not Harbour Stays")
-	p := openPhone(t, c.ask(t, task))
+	p := openPhone(t, c.askFor(t, task, samplesite.LongHost))
 	p.inControl()
 
 	// The whole of the site's name is inside the bar, however much is cut before it.

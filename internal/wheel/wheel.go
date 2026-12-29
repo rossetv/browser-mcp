@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/publicsuffix"
+
 	"browser-mcp/internal/view"
 	"browser-mcp/internal/wire"
 )
@@ -53,7 +55,9 @@ var (
 	ErrEnded     = errors.New("the task has ended")
 	ErrNotYours  = errors.New("this page does not have control")
 	ErrNotLocked = errors.New("the browser is not locked")
-	errAddress   = errors.New("not a web address")
+	// ErrSite is for a site asked for that the task was not led to, or that is none.
+	ErrSite    = errors.New("the task was not led to such a site")
+	errAddress = errors.New("not a web address")
 )
 
 // Waited is how a wait for the person ended.
@@ -122,7 +126,7 @@ type Wheel struct {
 
 	task   string
 	called time.Time
-	errand errand
+	passed []string // the sites the task was led to
 	link   link
 	handed bool // handed back since the last link or take
 	calls  map[*call]struct{}
@@ -230,11 +234,7 @@ func (w *Wheel) adds(screen *wire.Page) []string {
 	}
 	// A pop-up window is mostly a sign-in or a payment of the page behind it.
 	if screen != nil && !screen.Window {
-		site := siteOf(screen.URL)
-		// To be on a provider's page does not say that it was asked for.
-		if of, known := provider(site); !signsIn(screen.URL) && (!known || ofProvider(w.asked, of)) {
-			add(site)
-		}
+		add(onScreen(screen.URL, w.asked))
 	}
 	return adds
 }
@@ -354,31 +354,17 @@ func (w *Wheel) Use(ctx context.Context, task string) (context.Context, func() e
 	}, nil
 }
 
-// Opened notes the address the task asks to open, before it is opened.
-func (w *Wheel) Opened(task, address string) { w.follow(task, func(e *errand) { e.open(address) }) }
-
-// Returned notes that the task goes to a page of before, such as another tab's,
-// before it does. The page it is on does not lead there.
-func (w *Wheel) Returned(task string) { w.follow(task, func(e *errand) { e.chosen = true }) }
-
-// Visited notes where Claude's page is after a call of the task's.
-func (w *Wheel) Visited(task, address string) {
-	w.follow(task, func(e *errand) { e.stay(address) })
-}
-
-func (w *Wheel) follow(task string, note func(*errand)) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if task == w.task {
-		note(&w.errand)
-	}
-}
-
-// Passed is Visited for each address on the way, as Claude's page goes there.
+// Passed notes an address that Claude's page goes to, or tries to.
 func (w *Wheel) Passed(address string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.errand.goOn(address)
+	w.pass(address)
+}
+
+func (w *Wheel) pass(address string) {
+	if site := siteOf(address); site != "" && !slices.Contains(w.passed, site) {
+		w.passed = append(w.passed, site)
+	}
 }
 
 // stopCalls ends every call of Claude's and returns those still to finish.
@@ -394,7 +380,7 @@ func (w *Wheel) stopCalls(why error) []chan struct{} {
 
 func (w *Wheel) endTask() {
 	w.stopCalls(ErrEnded)
-	w.task, w.errand, w.link, w.handed = "", errand{}, link{}, false
+	w.task, w.passed, w.link, w.handed = "", nil, link{}, false
 	if w.now().Sub(w.touched) >= taskIdle {
 		// Nobody has used it lately but the task.
 		_ = os.Remove(w.path + markSuffix)
@@ -455,9 +441,9 @@ func (w *Wheel) Sweep(ctx context.Context) error {
 	return w.closeClean(ctx)
 }
 
-// Ask makes the id of a link for the person. Claude keeps control until their
-// page sends it.
-func (w *Wheel) Ask(ctx context.Context, task string) (string, error) {
+// Ask makes the id of a link for the person, whom the task needs on a site, given
+// by its host or an address. Claude keeps control until their page sends it.
+func (w *Wheel) Ask(ctx context.Context, task, site string) (string, error) {
 	ctx, done, err := w.Use(ctx, task)
 	if err != nil {
 		return "", err
@@ -474,8 +460,30 @@ func (w *Wheel) Ask(ctx context.Context, task string) (string, error) {
 	if err := w.whose(task); err != nil {
 		return "", err
 	}
-	w.link, w.handed = link{id: rand.Text(), url: address, target: target, asked: w.errand.askedAt(address), at: w.now()}, false
+	w.pass(address)
+	asked, err := w.asks(site)
+	if err != nil {
+		return "", err
+	}
+	w.link, w.handed = link{id: rand.Text(), url: address, target: target, asked: asked, at: w.now()}, false
 	return w.link.id, nil
+}
+
+// asks are the sites that a hand-back adds when Claude asks for one.
+func (w *Wheel) asks(named string) ([]string, error) {
+	address, err := typedAddress(named)
+	if err != nil {
+		return nil, ErrSite
+	}
+	site := siteOf(address)
+	// An ending alone and a bare address of a machine have no name of their own.
+	if _, err := publicsuffix.EffectiveTLDPlusOne(site); err != nil {
+		return nil, ErrSite
+	}
+	if of, _ := provider(site); !ofProvider(w.passed, of) {
+		return nil, ErrSite
+	}
+	return asking(site, w.passed), nil
 }
 
 // Wait waits, for d at most, for the person to hand back.
@@ -530,7 +538,7 @@ func (w *Wheel) Hello(ctx context.Context, page, ask string) error {
 		w.page, w.touched = page, w.now()
 		w.signal()
 	}
-	byLink := w.holder == wire.HolderClaude && w.asks(ask)
+	byLink := w.holder == wire.HolderClaude && w.linked(ask)
 	w.mu.Unlock()
 	if !byLink {
 		return nil
@@ -538,7 +546,7 @@ func (w *Wheel) Hello(ctx context.Context, page, ask string) error {
 	return w.take(ctx, page, "", ask)
 }
 
-func (w *Wheel) asks(id string) bool {
+func (w *Wheel) linked(id string) bool {
 	return w.linkLive() && subtle.ConstantTimeCompare([]byte(id), []byte(w.link.id)) == 1
 }
 
@@ -574,7 +582,7 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 	w.mu.Lock()
 	byLink := ask != ""
 	switch {
-	case byLink && (w.holder != wire.HolderClaude || !w.asks(ask)):
+	case byLink && (w.holder != wire.HolderClaude || !w.linked(ask)):
 		// The link was used or replaced while this one waited.
 		w.mu.Unlock()
 		return nil
@@ -598,14 +606,16 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 		if address, err = typedAddress(typed); err != nil {
 			return w.fail(err)
 		}
-		target, asked = "", askedByTyping(address)
+		target, asked = "", asking(siteOf(address), nil)
 	}
 	w.tidy(ctx, w.leave(wire.HolderPerson))
 	if typed == "" && !byLink {
 		address, target = w.claudes(ctx)
-		w.mu.Lock()
-		asked = w.errand.askedAt(address)
-		w.mu.Unlock()
+		if asked == nil { // no link of Claude's says what it needs
+			w.mu.Lock()
+			asked = asking(onScreen(address, nil), w.passed)
+			w.mu.Unlock()
+		}
 	}
 	if err := w.closeClean(ctx); err != nil {
 		return w.fail(err)
@@ -647,7 +657,7 @@ func (w *Wheel) goTo(ctx context.Context, typed string) error {
 	if err != nil {
 		return w.fail(err)
 	}
-	asked := askedByTyping(address)
+	asked := asking(siteOf(address), nil)
 	w.mu.Lock()
 	next := saved{Holder: w.holder, Asked: asked, Sites: w.sites}
 	w.mu.Unlock()

@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -274,7 +273,7 @@ func every(task string) map[string]map[string]any {
 		"close_tab":       with(map[string]any{"tab": 1}),
 		"answer_dialog":   with(map[string]any{"accept": true}),
 		"screenshot":      with(nil),
-		"ask_person":      with(nil),
+		"ask_person":      with(map[string]any{"site": "harbourstays.example"}),
 		"wait_for_person": with(nil),
 		"finish":          with(nil),
 	}
@@ -516,7 +515,8 @@ func TestTheLinkHandsOverAndTheWaitEndsWithThePageTheyLeft(t *testing.T) {
 	r := newRig(t)
 	task := r.open()
 	args := map[string]any{"task": task}
-	link(t, r.call("ask_person", args))
+	askArgs := map[string]any{"task": task, "site": "harbourstays.example"}
+	link(t, r.call("ask_person", askArgs))
 
 	// Three waits in vain, then Claude is told to leave it to the person.
 	for i := range 3 {
@@ -525,11 +525,11 @@ func TestTheLinkHandsOverAndTheWaitEndsWithThePageTheyLeft(t *testing.T) {
 			t.Errorf("wait %d: %+v", i+1, a)
 		}
 	}
-	link(t, r.call("ask_person", args))
+	link(t, r.call("ask_person", askArgs))
 	if a := r.call("wait_for_person", args); strings.Contains(a.text, `write "done"`) {
 		t.Errorf("a new link starts the count again: %+v", a)
 	}
-	ask := link(t, r.call("ask_person", args))
+	ask := link(t, r.call("ask_person", askArgs))
 
 	if err := r.wheel.Hello(context.Background(), "page", ask); err != nil || r.wheel.Holder() != wire.HolderPerson {
 		t.Fatalf("the link did not hand over: %v %s", err, r.wheel.Holder())
@@ -568,86 +568,36 @@ func TestTheLogNamesTheToolAndNothingItWasGiven(t *testing.T) {
 	}
 }
 
-// Claude must not get the account behind a sign-in provider it only went through.
-func TestAProviderIsAddedOnlyWhenItWasTheSiteAskedFor(t *testing.T) {
+func TestTheSiteThatAskPersonNamesIsWhatAHandBackAdds(t *testing.T) {
 	t.Parallel()
-	const provider, shop = "https://accounts.google.com/o/auth", "https://harbourstays.example/"
-	for name, x := range map[string]struct {
-		way   []string // where the address opened leads before its page
-		pages []string // where Claude is after each call that follows the opening
-		adds  []string
-	}{
-		"opened, led through a shop":        {way: []string{shop}, adds: []string{"harbourstays.example"}},
-		"opened, redirected to its sign-in": {adds: []string{"google.com"}},
-		"left for a shop and come back to":  {pages: []string{shop, provider}, adds: []string{"harbourstays.example"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			r := newRig(t)
-			r.browser.goTo(provider)
-			r.browser.during = func(context.Context) {
-				for _, at := range x.way {
-					r.wheel.Passed(at)
-				}
-			}
-			a := r.call("open_page", map[string]any{"url": "https://google.com/"})
-			_, rest, _ := strings.Cut(a.text, `task word is "`)
-			task, _, _ := strings.Cut(rest, `"`)
-			for _, at := range x.pages {
-				r.browser.goTo(at)
-				r.call("click", map[string]any{"task": task, "ref": 1})
-			}
-			_, rest, _ = strings.Cut(r.call("ask_person", map[string]any{"task": task}).text, "?ask=")
-			id, _, _ := strings.Cut(rest, "\n")
-			if err := r.wheel.Hello(context.Background(), "page", id); err != nil || !r.wheel.Mine("page") {
-				t.Fatalf("the link did not give control: %v", err)
-			}
-			if got := r.wheel.View("page", &wire.Page{URL: provider}).Adds; !slices.Equal(got, x.adds) {
-				t.Errorf("Adds = %q, want %q", got, x.adds)
-			}
-		})
+	const provider = "https://accounts.google.com/o/auth"
+	for site, adds := range map[string][]string{"harbourstays.example": {"harbourstays.example"}, "google.com": {"google.com"}} {
+		r := newRig(t)
+		task := r.open()
+		r.wheel.Passed("https://harbourstays.example/")
+		r.browser.goTo(provider)
+		ask := link(t, r.call("ask_person", map[string]any{"task": task, "site": site}))
+		if err := r.wheel.Hello(context.Background(), "page", ask); err != nil || !r.wheel.Mine("page") {
+			t.Fatalf("the link did not give control: %v", err)
+		}
+		if got := r.wheel.View("page", &wire.Page{URL: provider}).Adds; !slices.Equal(got, adds) {
+			t.Errorf("%s: Adds = %q, want %q", site, got, adds)
+		}
 	}
 }
 
-func TestAShopsSignInThatClaudeIsStillOnOrGoesBackToAddsNoProvider(t *testing.T) {
+func TestAskPersonForASiteTheTaskWasNotOnGivesNoLinkAndSaysToOpenIt(t *testing.T) {
 	t.Parallel()
-	const signIn = "https://accounts.google.com/o/oauth2/v2/auth?client_id=shop"
-	for name, x := range map[string]struct {
-		tool string
-		args map[string]any
-		at   string // where Claude is before
-		fail error
-	}{
-		"an open that fails":         {"open_page", map[string]any{"url": "https://github.com/"}, signIn, errors.New("the page did not load")},
-		"an open that is a download": {"open_page", map[string]any{"url": "https://github.com/harbour/stays.zip"}, signIn, nil},
-		"back":                       {"go_back", nil, "https://github.com/", nil},
-		"another tab":                {"switch_tab", map[string]any{"tab": 1}, "https://github.com/", nil},
-		"the tab under a closed one": {"close_tab", map[string]any{"tab": 2}, "https://github.com/", nil},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			r := newRig(t)
-			task := r.open()
-			r.browser.goTo(signIn)
-			if x.at != signIn {
-				r.browser.goTo(x.at)
-				r.call("open_page", map[string]any{"task": task, "url": x.at})
-			}
-			args := map[string]any{"task": task}
-			for k, v := range x.args {
-				args[k] = v
-			}
-			r.browser.fail = x.fail
-			r.browser.during = func(context.Context) { r.browser.goTo(signIn) }
-			r.call(x.tool, args)
-			r.browser.fail, r.browser.during = nil, nil
-			ask := link(t, r.call("ask_person", map[string]any{"task": task}))
-			if err := r.wheel.Hello(context.Background(), "page", ask); err != nil || !r.wheel.Mine("page") {
-				t.Fatalf("the link did not give control: %v", err)
-			}
-			if got := r.wheel.View("page", nil).Adds; slices.Contains(got, "github.com") || slices.Contains(got, "google.com") {
-				t.Errorf("Adds = %q", got)
-			}
-		})
+	r := newRig(t)
+	task := r.open()
+	for _, args := range []map[string]any{{"site": "bayrooms.example"}, {"site": "harbourstays"}, {}} {
+		args["task"] = task
+		a := r.call("ask_person", args)
+		if !a.failed || strings.Contains(a.text, "?ask=") || args["site"] != nil && !strings.Contains(a.text, "open_page") {
+			t.Errorf("%v: %+v", args, a)
+		}
+	}
+	if a := r.call("read_page", map[string]any{"task": task}); a.failed {
+		t.Errorf("Claude cannot go on after it: %+v", a)
 	}
 }

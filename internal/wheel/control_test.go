@@ -51,21 +51,6 @@ func TestATabOpenedByAPageIsAddedAndAPopUpWindowIsNot(t *testing.T) {
 	}
 }
 
-// leads has Claude open an address that leads through the others to the last, which it gives.
-func (r *rig) leads(address string, on ...string) string {
-	if r.task == "" {
-		r.begin()
-	}
-	r.Opened(r.task, address)
-	r.Passed(address)
-	for _, address = range on {
-		r.Passed(address)
-	}
-	r.Visited(r.task, address)
-	r.f.url = address
-	return address
-}
-
 func TestAnAddressTypedInControlIsOpenedAndAdded(t *testing.T) {
 	r := newRig(t)
 	r.take("harbourstays.example")

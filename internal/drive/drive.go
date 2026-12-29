@@ -72,11 +72,12 @@ func (b *Blocked) Error() string {
 		return said + "It is an address inside a private network, which this browser opens in no window: go on without it, " +
 			"or tell the person that it cannot be reached from here."
 	}
-	said += openAgain(b.Address) + " with open_page to see it in a clean window without any logins. "
 	if b.by == pressed {
-		return said + "If this is a step for the person, such as a sign-in, call ask_person: they press it again themselves."
+		said += "If it is a step of signing in or paying at the site you pressed it on, do not open it: call ask_person with " +
+			"that site, and the person presses it again themselves. If not: "
 	}
-	return said + "If the request needs the person's login there, call ask_person from that page."
+	return said + openAgain(b.Address) + " with open_page to see it in a clean window without any logins. " +
+		"If the request needs the person's login at " + quote(b.Site) + ", call ask_person from its page with that as the site."
 }
 
 // atHome says a host is an address that the browser's way out never lets through.

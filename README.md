@@ -19,9 +19,9 @@ Your page at the site's own address also lets you watch, take control, sign in t
 the browser until you unlock it.
 
 Giving back is what lets Claude use a site signed in from then on, and your page names what will be added before you
-press. A sign-in provider such as Google or Apple that a site only leads you to is not added, unless Claude was asked for
-it, a search led to it or you typed it. Every other site opens in a clean window with none of your logins. One
-conversation uses the browser at a time.
+press: the site Claude says it needs you on, and the one you leave it on. A sign-in provider such as Google or Apple that
+a site only leads you to is not added, unless Claude names it or you type it. Every other site opens in a clean window
+with none of your logins. One conversation uses the browser at a time.
 
 ## Before you install
 
@@ -35,7 +35,7 @@ conversation uses the browser at a time.
 - **It does not** store passkeys (sign in another way), solve CAPTCHAs, fake a fingerprint, upload files to a site or
   hand Claude downloads.
 - A payment or sign-in that leaves a signed-in site for another, such as PayPal or your bank, stops Claude. You finish
-  it through the link. If Claude asks for you on PayPal's own page, PayPal is added.
+  it through the link. PayPal is added only if Claude names it, not the shop, or you type it.
 
 ## Set it up
 
