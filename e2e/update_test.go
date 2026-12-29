@@ -23,7 +23,8 @@ func running(t *testing.T) string {
 // The gate looks once a minute, so this waits for two looks.
 func TestAnUpdateWaitsForTheBrowserToBeFreeAndKeepsTheLogin(t *testing.T) {
 	signedIn(t)
-	// A hand-back counts as use for an hour; a restart of the gate forgets that, and keeps the login.
+	// A hand-back counts as use for a while, which a restart of the gate takes from this file's time.
+	mustCompose(t, "exec", "-T", "gate", "rm", "/data/state.json.used")
 	c := restartGate(t)
 	task, page := c.open(t, harbour+"/")
 	wants(t, page, account)
