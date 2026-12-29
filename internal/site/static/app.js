@@ -1,0 +1,325 @@
+// Nothing here may log, store or report what is typed.
+import RFB from './novnc/core/rfb.js'
+import { cutStart, shiftFor } from './fit.js'
+import { createLink } from './link.js'
+import { createTouch } from './touch.js'
+import { edits, keyboardFor } from './typing.js'
+import { joined, view } from './view.js'
+
+const $ = id => document.getElementById(id)
+const app = $('app'), live = $('live'), stream = $('stream'), picture = $('picture')
+
+const page = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+const ask = new URLSearchParams(location.search).get('ask') || undefined
+const socketURL = path => `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${path}`
+
+let state = null, connected = false, shown = null
+let size = null            // the picture's box at full height, which hello sends
+let shift = 0, boxHeight = 0, aim = false
+let tapped = { at: -Infinity, y: 0 }
+let closing = null         // the address when "Close it" was pressed
+
+const scale = () => stream.clientWidth / (state?.screen?.w || 500)
+const bars = () => (state?.bars || 0) * scale()
+
+/* The picture. */
+
+let rfb = null, retry = null
+
+function watch() {
+  if (rfb || !connected || state.holder === 'locked') return
+  clearTimeout(retry)
+  picture.replaceChildren()
+  const viewer = rfb = new RFB(picture, socketURL('/rfb'))
+  viewer.viewOnly = true
+  viewer.focusOnClick = false
+  viewer.background = '#fff'
+  const canvas = picture.querySelector('canvas')
+  // Its size is the screen's, which is known only once it connects and can change.
+  new MutationObserver(() => place()).observe(canvas, { attributeFilter: ['width', 'height'] })
+  viewer.addEventListener('disconnect', () => {
+    if (rfb !== viewer) return
+    rfb = null
+    // The viewer takes its canvas with it: keep the last picture.
+    picture.replaceChildren(canvas)
+    retry = setTimeout(watch, 1000)
+  })
+}
+
+function unwatch() {
+  clearTimeout(retry)
+  const viewer = rfb
+  rfb = null
+  viewer?.disconnect()
+  picture.replaceChildren()
+}
+
+function place() {
+  const box = stream.clientHeight
+  const resized = box !== boxHeight
+  boxHeight = box
+  const k = scale()
+  const pageHeight = Math.max((picture.firstElementChild?.offsetHeight || 0) - bars(), 0)
+  const field = shown && { y: (shown.y ?? tapped.y) * k, h: (shown.h || 0) * k }
+  // Only at a new field, a tap or a new box: a scroll of the person's own is left alone.
+  if (!field) shift = 0
+  else if (aim || resized) {
+    shift = shiftFor({ field, box, page: pageHeight, typing: !!size && box < size.h - 150 })
+  }
+  if (pageHeight) aim = false
+  picture.style.transform = `translateY(${-(bars() + shift)}px)`
+  if (input.classList.contains('hold')) hold()
+}
+
+/* Typing. */
+
+let input = field('input'), typed = ''
+
+function field(tag) {
+  const el = document.createElement(tag)
+  el.className = 'typing'
+  el.setAttribute('aria-label', 'Type into the page')
+  el.tabIndex = -1
+  el.addEventListener('input', () => {
+    for (const edit of edits(typed, el.value)) link.send(edit)
+    typed = el.value
+    if (el.classList.contains('hold')) release()
+  })
+  el.addEventListener('keydown', e => {
+    if (e.isComposing) return
+    const k = e.key
+    const passed = ['Enter', 'Tab', 'Escape'].includes(k) ||
+      // Ours is empty but the page's field may not be, or the cursor moves off what we know.
+      (k === 'Backspace' && !el.value) || k === 'ArrowLeft' || k === 'ArrowRight'
+    if (!passed) return
+    e.preventDefault()
+    link.send({ t: 'key', k })
+    forget()
+  })
+  stream.append(el)
+  return el
+}
+
+function forget() {
+  input.value = typed = ''
+}
+
+function configure(focused) {
+  const tag = focused.kind === 'lines' ? 'TEXTAREA' : 'INPUT'
+  input.blur()
+  if (input.tagName !== tag) {
+    input.remove()
+    input = field(tag.toLowerCase())
+  }
+  for (const [name, value] of Object.entries(keyboardFor(focused))) {
+    if (name !== 'type' || tag === 'INPUT') input.setAttribute(name, value)
+  }
+  forget()
+}
+
+// Where the page's field is, so that holding it offers the phone's Paste.
+function hold() {
+  const k = scale()
+  const at = shown?.w ? { x: shown.x * k, y: shown.y * k - shift, w: shown.w * k, h: shown.h * k } : null
+  input.classList.add('hold')
+  // Property by property: a content policy of 'self' refuses a whole style written at once.
+  Object.assign(input.style, at
+    ? { left: `${at.x}px`, top: `${at.y}px`, width: `${at.w}px`, height: `${at.h}px` }
+    : { top: `${tapped.y * k - shift - 16}px` })
+}
+
+function release() {
+  input.classList.remove('hold')
+  Object.assign(input.style, { left: '', top: '', width: '', height: '' })
+  $('ask').textContent = 'Copied a code or password?'
+}
+
+function follow(focused) {
+  const fresh = !!focused && (!shown || shown.kind !== focused.kind || shown.code !== focused.code)
+  const justTapped = performance.now() - tapped.at < 1500
+  if (!focused) {
+    release()
+    input.blur()
+    forget()
+  } else if (fresh) {
+    release()
+    configure(focused)
+  }
+  shown = focused
+  if (focused && (fresh || justTapped)) {
+    aim = true
+    input.focus({ preventScroll: true })
+  }
+}
+
+/* Touch. */
+
+const toPage = p => {
+  const box = stream.getBoundingClientRect(), k = scale()
+  return { x: Math.round((p.x - box.left) / k), y: Math.round((p.y - box.top + shift) / k) }
+}
+
+const touch = createTouch({
+  toPage,
+  scale,
+  send(message) {
+    if (message.t === 'tap') {
+      tapped = { at: performance.now(), y: message.y }
+      // The browser's cursor may move, so what we typed no longer says what is before it.
+      forget()
+      release()
+      // A field already known opens the keyboard here, inside the tap itself.
+      if (shown && message.x >= shown.x && message.x <= shown.x + shown.w && message.y >= shown.y && message.y <= shown.y + shown.h) {
+        input.focus({ preventScroll: true })
+      }
+    }
+    link.send(message)
+  },
+})
+
+const finger = e => ({ id: e.pointerId, x: e.clientX, y: e.clientY })
+stream.addEventListener('pointerdown', e => {
+  if (e.target === input || e.button > 0 || !view(state, connected).control) return
+  stream.setPointerCapture(e.pointerId)
+  touch.down(finger(e))
+})
+stream.addEventListener('pointermove', e => touch.move(finger(e)))
+stream.addEventListener('pointerup', e => touch.up(finger(e)))
+stream.addEventListener('pointercancel', () => touch.cancel())
+stream.addEventListener('contextmenu', e => { if (e.target !== input) e.preventDefault() })
+
+// A press on the picture or on our strips must not take the keyboard away.
+for (const el of [stream, $('strip'), $('second')]) {
+  el.addEventListener('mousedown', e => { if (e.target !== input) e.preventDefault() })
+}
+
+/* The bar and the strips. */
+
+function draw() {
+  const v = view(state, connected)
+  live.classList.toggle('lost', v.lost)
+  $('who').textContent = v.who
+  $('give').hidden = !v.give && !v.lost && !!state
+  $('give').disabled = !v.control
+
+  $('second').hidden = !v.second
+  if (!v.second || closing !== JSON.stringify(state.address)) closing = null
+  $('close').disabled = closing !== null
+
+  $('first').hidden = !v.adds.length
+  if (v.adds.length) {
+    const sites = joined(v.adds).map((text, i) => {
+      if (i % 2) return text
+      const bold = document.createElement('b')
+      bold.textContent = text
+      return bold
+    })
+    $('adds').replaceChildren('First time here. Once you give back, Claude can use ', ...sites, ' signed in.')
+  }
+
+  $('strip').hidden = !(v.control && state.focused)
+  drawAddress(v.address)
+  follow(v.control ? state.focused || null : null)
+  place()
+}
+
+function drawAddress(address) {
+  const el = $('address')
+  const plain = typeof address === 'string'
+  $('padlock').toggleAttribute('hidden', plain || !address.secure)
+  el.classList.remove('long')
+  el.classList.toggle('q', address === 'Checking the address')
+  if (plain) {
+    el.textContent = address
+    return
+  }
+  const quiet = text => {
+    const span = document.createElement('span')
+    span.className = 'q'
+    span.textContent = text
+    return span
+  }
+  const before = quiet(''), after = quiet(address.after || '')
+  before.style.flex = after.style.flex = 'none'
+  el.replaceChildren(before, address.site, after)
+  before.textContent = cutStart(address.before || '', text => {
+    before.textContent = text
+    return el.scrollWidth <= el.clientWidth
+  })
+  el.classList.toggle('long', el.scrollWidth > el.clientWidth)
+}
+
+$('give').addEventListener('click', () => {
+  $('give').disabled = true
+  link.send({ t: 'give' })
+})
+$('close').addEventListener('click', () => {
+  closing = JSON.stringify(state.address)
+  $('close').disabled = true
+  link.send({ t: 'close' })
+})
+$('paste').addEventListener('click', async () => {
+  try {
+    const s = await navigator.clipboard.readText()
+    if (s) link.send({ t: 'text', s })
+    forget()
+  } catch {
+    $('ask').textContent = 'Hold the field and choose Paste'
+    hold()
+    input.focus({ preventScroll: true })
+  }
+})
+$('ask').addEventListener('click', () => input.focus({ preventScroll: true }))
+
+function handedBack(address) {
+  link.end()
+  unwatch()
+  touch.cancel()
+  input.blur()
+  forget()
+  const at = address ? (address.before || '') + address.site : ''
+  $('left').hidden = !at
+  $('left-at').textContent = at
+  live.hidden = true
+  $('back').hidden = false
+}
+
+/* The window and the connection. */
+
+// Safari leaves the layout viewport alone under its keyboard: follow what is in sight.
+function frame() {
+  const seen = window.visualViewport
+  if (!seen || seen.scale > 1.01) return
+  app.style.top = `${seen.offsetTop}px`
+  app.style.height = `${seen.height}px`
+}
+window.visualViewport?.addEventListener('resize', frame)
+window.visualViewport?.addEventListener('scroll', frame)
+frame()
+new ResizeObserver(() => {
+  if (state && !live.hidden) drawAddress(view(state, connected).address)
+  place()
+}).observe(stream)
+
+const link = createLink({
+  url: socketURL('/ws'),
+  hello() {
+    // The screen is set from this once: a box shrunk by the keyboard must not be sent later.
+    if (size?.w !== stream.clientWidth) size = { w: stream.clientWidth, h: stream.clientHeight }
+    return { page, ask, ...size }
+  },
+  receive(message) {
+    if (message.t === 'given') return handedBack(message.address)
+    if (message.t !== 'state') return
+    connected = true
+    state = message
+    if (state.holder === 'locked') unwatch()
+    draw()
+    watch()
+  },
+  lost() {
+    connected = false
+    touch.cancel()
+    draw()
+  },
+})

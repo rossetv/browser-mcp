@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Your browser</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<main id="app">
+  <section class="live" id="live" aria-label="The browser, live">
+    <div class="bar">
+      <div class="site">
+        <div class="addr">
+          <svg id="padlock" width="12" height="14" viewBox="0 0 12 14" fill="none" stroke="currentColor" stroke-width="1.6" role="img" aria-label="Secure" hidden><rect x="1" y="6" width="10" height="7" rx="1.5" fill="currentColor"/><path d="M3 6V4a3 3 0 0 1 6 0v2"/></svg>
+          <span id="address">Connecting</span>
+        </div>
+        <p class="who" id="who" aria-live="polite"></p>
+      </div>
+      <button type="button" class="btn p" id="give" disabled>Give back to Claude</button>
+    </div>
+    <div class="strip second" id="second" hidden><p class="cap">A second page is open.</p><button type="button" class="btn" id="close">Close it</button></div>
+    <div class="strip second" id="first" hidden><p class="cap" id="adds" aria-live="polite"></p></div>
+
+    <div class="stream" id="stream">
+      <div class="picture" id="picture"></div>
+    </div>
+
+    <div class="strip" id="strip" hidden><p class="cap" id="ask">Copied a code or password?</p><button type="button" class="btn" id="paste">Paste</button></div>
+  </section>
+
+  <section class="back" id="back" hidden>
+    <div class="screen">
+      <h1>Handed back to Claude</h1>
+      <p aria-live="polite"><span class="pill ok">Claude has control</span></p>
+      <p>Claude can see the browser again, on the page you left<span id="left">: <b id="left-at"></b></span>. It saw nothing while you had it.</p>
+      <p><a class="btn p" href="https://claude.ai/" rel="noreferrer">Go back to the Claude app</a></p>
+      <p class="cap">You can close this page.</p>
+    </div>
+  </section>
+</main>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>
