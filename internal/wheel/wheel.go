@@ -438,7 +438,7 @@ func (w *Wheel) Sweep(ctx context.Context) error {
 		w.endTask()
 		w.signal()
 	}
-	// While locked Claude cannot reach Chrome. Begin closes the window later.
+	// While locked Claude cannot reach Chrome. Unlock closes the window.
 	ended = ended && w.holder == wire.HolderClaude
 	w.mu.Unlock()
 	if !ended {
@@ -791,8 +791,12 @@ func (w *Wheel) Unlock(ctx context.Context) error {
 	defer cancel()
 	w.mu.Lock()
 	before := saved{Holder: wire.HolderLocked, Sites: w.sites}
+	var then func() error
+	if !w.alive() {
+		then = func() error { return w.closeClean(ctx) }
+	}
 	w.mu.Unlock()
-	if err := w.letIn(ctx, before, before.Sites, nil); err != nil {
+	if err := w.letIn(ctx, before, before.Sites, then); err != nil {
 		return w.fail(err)
 	}
 	w.mu.Lock()

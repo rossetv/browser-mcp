@@ -662,6 +662,31 @@ func TestATaskEndsWhenLeftAlone(t *testing.T) {
 	}
 }
 
+func TestACleanWindowEndsAtTheUnlockWhereItsTaskEndedUnderTheLock(t *testing.T) {
+	for locked, want := range map[time.Duration][]string{19 * time.Minute: {"letIn"}, 21 * time.Minute: {"letIn", "closeClean"}} {
+		r := newRig(t)
+		r.begin()
+		r.must(r.Lock(ctx))
+		r.k.pass(locked)
+		r.must(r.Sweep(ctx))
+		r.f.took()
+		r.must(r.Unlock(ctx))
+		if got := r.f.took(); !slices.Equal(got, want) {
+			t.Errorf("unlocked after %v: steps = %q, want %q", locked, got, want)
+		}
+		r.is(c)
+	}
+
+	// With the window there still, it stays locked.
+	r := newRig(t)
+	r.must(r.Lock(ctx))
+	r.f.fails["closeClean"], r.f.fails["restart"] = errNot, errNot
+	if err := r.Unlock(ctx); !errors.Is(err, errNot) {
+		t.Errorf("Unlock = %v", err)
+	}
+	r.is(l)
+}
+
 func TestALinkAndThePersonKeepATaskAlive(t *testing.T) {
 	r := newRig(t)
 	r.begin()
