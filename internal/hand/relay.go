@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"regexp"
 	"slices"
 	"time"
 
@@ -20,10 +21,36 @@ type relay struct {
 	closed       bool     // nothing more from the client is passed on
 	gate, chrome net.Conn // the sockets to the gate and to Chrome
 	// pending counts, by id, the commands Chrome was sent and has not answered;
-	// each may still take effect.
-	pending map[string]int
-	over    chan struct{} // closed once no more answers can come
+	// each may still take effect. idle counts those that cannot, so that an
+	// answer to one is not taken for an answer to another with its id.
+	pending, idle map[string]int
+	over          chan struct{} // closed once no more answers can come
 }
+
+// idleMethods read, or set up what ends with their session, so one that runs
+// late changes nothing. Chrome often never answers them when a frame goes. It
+// does run a script or an input after reporting its frame gone, so those are
+// waited for.
+var idleMethods = map[string]bool{
+	"Accessibility.getFullAXTree":     true,
+	"DOM.describeNode":                true,
+	"DOM.getContentQuads":             true,
+	"DOM.getDocument":                 true,
+	"DOM.getFrameOwner":               true,
+	"DOM.resolveNode":                 true,
+	"Fetch.enable":                    true,
+	"Page.enable":                     true,
+	"Page.getFrameTree":               true,
+	"Page.getLayoutMetrics":           true,
+	"Page.getNavigationHistory":       true,
+	"Runtime.runIfWaitingForDebugger": true,
+	"Target.getBrowserContexts":       true,
+	"Target.getTargets":               true,
+	"Target.setAutoAttach":            true,
+}
+
+// The method is read only where our client writes it.
+var methodRe = regexp.MustCompile(`^\{"id":\d+,(?:"sessionId":"[^"\\]*",)?"method":"([^"\\]*)"`)
 
 var errCut = errors.New("claude is out")
 
@@ -135,21 +162,31 @@ func (h *hand) stop(r *relay) {
 
 // passOn counts a command that is about to be complete, and refuses it once the
 // client is shut off.
-func (h *hand) passOn(r *relay, id string) bool {
+func (h *hand) passOn(r *relay, head []byte, id string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if r.closed {
 		return false
 	}
-	r.pending[id]++
+	if m := methodRe.FindSubmatch(head); m != nil && idleMethods[string(m[1])] {
+		r.idle[id]++
+	} else {
+		r.pending[id]++
+	}
 	return true
 }
 
 func (h *hand) answered(r *relay, id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if r.pending[id]--; r.pending[id] <= 0 {
-		delete(r.pending, id)
+	// An answer is taken for an idle command first: the other is then waited
+	// for until both have one.
+	left := r.pending
+	if r.idle[id] > 0 {
+		left = r.idle
+	}
+	if left[id]--; left[id] <= 0 {
+		delete(left, id)
 	}
 	if r.closed && len(r.pending) == 0 {
 		h.finishLocked(r)
@@ -187,7 +224,7 @@ func (h *hand) getCDP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "refused", http.StatusConflict)
 		return
 	}
-	r := &relay{pending: map[string]int{}, over: make(chan struct{})}
+	r := &relay{pending: map[string]int{}, idle: map[string]int{}, over: make(chan struct{})}
 	h.relay = r
 	h.relays[r] = struct{}{}
 	h.mu.Unlock()
@@ -252,7 +289,7 @@ func (h *hand) toChrome(ctx context.Context, r *relay, chrome, gate *websocket.C
 			return
 		}
 		// Chrome runs a message only once its end is there, which Close sends.
-		if !h.passOn(r, id) {
+		if !h.passOn(r, head, id) {
 			return
 		}
 		if err := out.Close(); err != nil {
@@ -304,7 +341,8 @@ func forward(ctx context.Context, to *websocket.Conn, kind websocket.MessageType
 // peekID reads the start of a message. A command and its answer both begin with
 // their id, as Chrome and our client write them; id is empty for anything else.
 func peekID(in io.Reader) (head []byte, id string, err error) {
-	head = make([]byte, 32)
+	// Far enough to hold a command's method.
+	head = make([]byte, 256)
 	n, err := io.ReadFull(in, head)
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		err = nil

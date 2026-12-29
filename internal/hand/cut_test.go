@@ -197,3 +197,72 @@ func TestALostAnswerRestartsChrome(t *testing.T) {
 		})
 	}
 }
+
+// pass sends a message one way and reads it at the other end. hand has done
+// with each of Chrome's before it reads the next.
+func pass(t *testing.T, from, to *websocket.Conn, message string) {
+	send(t, from, message)
+	receive(t, to, message)
+}
+
+// on writes a command of ours for a session.
+func on(session string, id int, method string) string {
+	return fmt.Sprintf(`{"id":%d,"sessionId":%q,"method":%q,"params":{}}`, id, session, method)
+}
+
+// gone is Chrome's news that a session is no more.
+const gone = `{"method":"Target.detachedFromTarget","params":{"sessionId":"frame","targetId":"t"},"sessionId":"page"}`
+
+func TestAFrameThatWentLeavesNothingToWaitFor(t *testing.T) {
+	chrome := newFakeChrome(t)
+	s := serve(t, Options{CDPAddr: chrome.addr, cutWait: forever})
+	gate, browser := relayed(s, chrome)
+	// What a frame is set up and read with, and Chrome never answers once the
+	// frame has gone.
+	for id, method := range []string{"Target.setAutoAttach", "Page.enable", "Fetch.enable",
+		"Runtime.runIfWaitingForDebugger", "DOM.getDocument", "Accessibility.getFullAXTree"} {
+		pass(t, gate, browser, on("frame", id, method))
+	}
+	pass(t, browser, gate, gone)
+	s.answered(s.cut())
+}
+
+func TestACommandThatCanActIsWaitedForThoughItsFrameWent(t *testing.T) {
+	// A busy frame runs these after Chrome has reported it gone.
+	for name, command := range map[string]string{
+		"a script":                         on("frame", 1, "Runtime.callFunctionOn"),
+		"a key":                            on("frame", 1, "Input.dispatchKeyEvent"),
+		"a method that is not at the head": `{"id":1,"params":{"method":"Page.enable"},"method":"Input.insertText","sessionId":"frame"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			chrome := newFakeChrome(t)
+			s := serve(t, Options{CDPAddr: chrome.addr, cutWait: 50 * time.Millisecond})
+			gate, browser := relayed(s, chrome)
+			pass(t, gate, browser, command)
+			pass(t, browser, gate, gone)
+			pass(t, browser, gate, `{"method":"Page.loadEventFired"}`)
+			s.restarted(s.cut())
+		})
+	}
+}
+
+func TestAnAnswerToAReadDoesNotPassForOneToAnActWithItsID(t *testing.T) {
+	chrome := newFakeChrome(t)
+	s := serve(t, Options{CDPAddr: chrome.addr, cutWait: forever})
+	gate, browser := relayed(s, chrome)
+	pass(t, gate, browser, on("a", 7, "Input.insertText"))
+	pass(t, gate, browser, on("b", 7, "DOM.getDocument"))
+	done := s.cut()
+	send(t, browser, `{"id":7,"result":{},"sessionId":"b"}`)
+	s.stillCutting(done)
+	send(t, browser, `{"id":7,"result":{},"sessionId":"a"}`)
+	s.answered(done)
+}
+
+func TestARelayThatIsShutCountsNothingMore(t *testing.T) {
+	h := newHand(Options{})
+	r := &relay{closed: true, pending: map[string]int{}}
+	if h.passOn(r, []byte(`{"id":1}`), "1") {
+		t.Fatal("a command was passed on after the client was shut off")
+	}
+}
