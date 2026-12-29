@@ -1,6 +1,7 @@
 package drive
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,6 +27,8 @@ type ref struct {
 	hops []hop
 	sign sign
 	read time.Time
+	// clickable says that only a look at the page tells it can be pressed.
+	clickable bool
 }
 
 type refKey struct {
@@ -53,6 +56,14 @@ func (d *Driver) Read(ctx context.Context, part int) (string, error) {
 	p, err := d.shown(ctx, l)
 	if err != nil {
 		return "", err
+	}
+	d.mu.Lock()
+	t := d.tabOf(p.id)
+	again := t.unfinished && part <= 1 && p.dialog == nil
+	t.unfinished = false
+	d.mu.Unlock()
+	if again {
+		return d.after(ctx, l, true)
 	}
 	return d.read(ctx, l, p, part)
 }
@@ -203,7 +214,7 @@ func (d *Driver) drop(note string) {
 // cut gives one of the parts, each of a size that can be given at once, that the
 // lines make, the elements in it, and how many parts there are. It keeps no
 // other part, as a page can be long.
-func cut(lines iter.Seq2[string, *numbered], part int) (text string, given []*numbered, parts int) {
+func cut(lines iter.Seq2[string, []*numbered], part int) (text string, given []*numbered, parts int) {
 	var b strings.Builder
 	length := 0
 	parts = 1
@@ -214,9 +225,7 @@ func cut(lines iter.Seq2[string, *numbered], part int) (text string, given []*nu
 		}
 		if parts == part {
 			b.WriteString(line + "\n")
-			if gives != nil {
-				given = append(given, gives)
-			}
+			given = append(given, gives...)
 		}
 		length += n
 	}
@@ -236,8 +245,8 @@ func (d *Driver) list(l *link, tabs []cdp.TargetInfo, shown string) string {
 	return b.String()
 }
 
-// named gives a tab's number, window and title, and why it is not closed by
-// itself. A signed-in one on a site not added is named by its site alone.
+// named gives a tab's number, window and title, and what somebody did there. A
+// signed-in one on a site not added is named by its site alone.
 func (d *Driver) named(l *link, t cdp.TargetInfo, note string) string {
 	d.mu.Lock()
 	known, window := *d.tabOf(t.TargetID), "signed-in"
@@ -245,11 +254,16 @@ func (d *Driver) named(l *link, t cdp.TargetInfo, note string) string {
 		window = "clean"
 	}
 	d.mu.Unlock()
+	if known.earlier {
+		window += ", left from before"
+	}
 	switch {
-	case !known.opened:
+	case known.theirs:
 		window += ", the person's"
-	case known.used:
-		window += ", filled in or pressed"
+	case known.filled:
+		window += ", filled in"
+	case known.pressed:
+		window += ", pressed"
 	}
 	name := "a site not added, " + quote(siteOf(t.URL))
 	if d.shows(l, t) {
@@ -287,6 +301,8 @@ type line struct {
 	tail        string
 	shown       bool // a secret stands on the page unmasked
 	gives       *numbered
+	// run is of the texts and links that make one sentence or more, 0 for none.
+	run int
 }
 
 // numbered is an element and its number.
@@ -306,6 +322,9 @@ type walk struct {
 	lines  []line
 	unread bool // a frame, or a part of one, is not in lines
 	torn   bool // it may be if the page is read again
+	// run is of the paragraph that is read, 0 outside one, and runs is the last.
+	run, runs int
+	native    bool // in a list of the browser's own
 }
 
 // place is the document that is walked.
@@ -316,7 +335,10 @@ type place struct {
 	hops  []hop
 	byID  map[string]*cdp.AXNode
 	signs map[int]sign // by element
-	read  time.Time
+	// clickable are the elements that Chrome does not call a control, with what
+	// is to be said of each.
+	clickable map[int]string
+	read      time.Time
 }
 
 var (
@@ -327,6 +349,11 @@ var (
 		"menuitem": true, "menuitemcheckbox": true, "menuitemradio": true, "tab": true, "treeitem": true,
 		"DisclosureTriangle": true,
 	}
+	// prose holds sentences, which inline does not end.
+	prose  = map[string]bool{"paragraph": true, "listitem": true, "cell": true, "gridcell": true, "definition": true, "Figcaption": true}
+	inline = map[string]bool{"strong": true, "emphasis": true, "subscript": true, "superscript": true, "code": true,
+		"mark": true, "time": true, "Abbr": true, "insertion": true, "deletion": true}
+	namedByWords = map[string]bool{"link": true, "button": true, "heading": true, "tab": true, "option": true, "menuitem": true}
 	// States worth saying, and whether to say them when false.
 	states = map[string]bool{"checked": true, "expanded": true, "pressed": true, "disabled": false, "selected": false, "required": false}
 	wordRe = regexp.MustCompile(`[^A-Za-z0-9_-]`)
@@ -410,15 +437,54 @@ func (w *walk) frame(ctx context.Context, at place, depth int) error {
 		return err
 	}
 	w.d.learn(w.known, secretsOf(fields)...)
+	err = w.within(ctx, len(at.hops), func(ctx context.Context) (err error) {
+		at.clickable, nodes, err = w.d.clickable(ctx, w.p, at.s, at.ID, nodes)
+		return err
+	})
+	if err != nil {
+		return err
+	}
 	at.byID = make(map[string]*cdp.AXNode, len(nodes))
 	for i := range nodes {
 		at.byID[nodes[i].NodeID] = &nodes[i]
 	}
-	at.signs = signs(nodes)
+	at.signs = signs(nodes, at.clickable)
 	return w.node(ctx, &at, &nodes[0], depth, 0, "")
 }
 
+// texts are the words in a node, and whether something in it can be acted on.
+func (at *place) texts(n *cdp.AXNode, nested int) (words []string, act bool) {
+	for _, id := range n.ChildIDs {
+		c, ok := at.byID[id]
+		if !ok || nested > maxNested {
+			continue
+		}
+		role, name := plain(text(c.Role)), strings.TrimSpace(text(c.Name))
+		_, listed := at.clickable[c.BackendNodeID]
+		act = act || listed || role == "Iframe" || !c.Ignored && acts(c)
+		if !c.Ignored && name != "" && (role == "StaticText" || role == "image") {
+			words = append(words, name)
+			continue
+		}
+		more, inside := at.texts(c, nested+1)
+		words, act = append(words, more...), act || inside
+	}
+	return words, act
+}
+
+// node reads a node and those in it. A mistake of ours costs that node alone.
 func (w *walk) node(ctx context.Context, at *place, n *cdp.AXNode, depth, nested int, above string) error {
+	mark := len(w.lines)
+	err := sound(func() error { return w.one(ctx, at, n, depth, nested, above) })
+	if errors.Is(err, errFault) {
+		w.lines = w.lines[:mark]
+		w.skip(depth, "(something here cannot be read)")
+		return nil
+	}
+	return err
+}
+
+func (w *walk) one(ctx context.Context, at *place, n *cdp.AXNode, depth, nested int, above string) error {
 	role, name := plain(text(n.Role)), strings.TrimSpace(text(n.Name))
 	if role == "InlineTextBox" || role == "ListMarker" {
 		return nil
@@ -428,6 +494,18 @@ func (w *walk) node(ctx context.Context, at *place, n *cdp.AXNode, depth, nested
 		return nil
 	}
 	children := func(depth int, above string) error {
+		run, native := w.run, w.native
+		defer func() { w.run, w.native = run, native }()
+		switch {
+		case prose[role]:
+			w.runs++
+			w.run = w.runs
+		case !n.Ignored && !inline[role]:
+			w.run = 0
+		}
+		if role == "MenuListPopup" {
+			w.native = true
+		}
 		for _, id := range n.ChildIDs {
 			if c, ok := at.byID[id]; ok {
 				if err := w.node(ctx, at, c, depth, nested+1, above); err != nil {
@@ -437,22 +515,45 @@ func (w *walk) node(ctx context.Context, at *place, n *cdp.AXNode, depth, nested
 		}
 		return nil
 	}
-	if n.Ignored {
+	tail, listed := at.clickable[n.BackendNodeID]
+	if n.Ignored && !listed {
 		return children(depth, above)
+	}
+	if listed && !acts(n) && (n.Ignored || name == "" && (role == "generic" || role == "LabelText")) {
+		words, more := at.texts(n, nested)
+		out := line{depth: depth, what: "clickable", tail: tail}
+		if name = strings.Join(words, " "); !more && len(name) <= longestQuote {
+			out.name = name
+		}
+		w.number(at, n.BackendNodeID, &out)
+		w.lines = append(w.lines, out)
+		if out.name == name {
+			return nil
+		}
+		return children(depth+1, "")
 	}
 	if role == "Iframe" || role == "IframePresentational" {
 		w.lines = append(w.lines, line{depth: depth, what: "frame", name: name})
 		return w.inside(ctx, at, n.BackendNodeID, depth+1)
 	}
 	if role == "StaticText" {
-		if name != "" && name != above {
-			w.lines = append(w.lines, line{depth: depth, what: "text", name: name})
+		// A comma or a line between two things says nothing by itself.
+		if name != above && (w.run != 0 && name != "" || strings.Trim(name, ",_|·•") != "") {
+			w.lines = append(w.lines, line{depth: depth, what: "text", name: name, run: w.run})
 		}
 		return nil
 	}
+	if role == "listbox" {
+		list, err := w.describe(ctx, at, n.BackendNodeID)
+		if err != nil {
+			return err
+		}
+		defer func(was bool) { w.native = was }(w.native)
+		w.native = list.NodeName == "SELECT"
+	}
 
 	value, holds := strings.TrimSpace(text(n.Value)), ordinary
-	act := acts(n)
+	act := acts(n) || listed
 	var said strings.Builder
 	for _, prop := range n.Properties {
 		v := text(prop.Value)
@@ -475,9 +576,12 @@ func (w *walk) node(ctx context.Context, at *place, n *cdp.AXNode, depth, nested
 		return children(depth, above)
 	}
 	out := line{depth: depth, what: role, name: name, tail: said.String()}
-	if act && n.BackendNodeID != 0 && role != "option" {
-		out.gives = w.number(at, n.BackendNodeID)
-		out.what = fmt.Sprintf("[%d] %s", out.gives.n, role)
+	// An option of the browser's own list is not on the page: choose picks it.
+	if act && (role != "option" || !w.native) {
+		w.number(at, n.BackendNodeID, &out)
+	}
+	if role == "link" && value == "" {
+		out.run = w.run
 	}
 	switch {
 	case holds == secret && value == "":
@@ -500,9 +604,17 @@ func (w *walk) node(ctx context.Context, at *place, n *cdp.AXNode, depth, nested
 	if holds != ordinary || fieldRoles[role] {
 		return nil
 	}
-	// A name that is cut leaves its words to the texts below.
 	if len(name) > longestQuote {
+		// It is cut, and leaves its words to the texts below.
 		name = ""
+	} else if namedByWords[role] {
+		words, more := at.texts(n, nested)
+		if !more && !slices.ContainsFunc(words, func(s string) bool { return !strings.Contains(name, s) }) {
+			return nil
+		}
+	}
+	if role == "combobox" {
+		name = cmp.Or(value, name)
 	}
 	return children(depth+1, name)
 }
@@ -513,13 +625,22 @@ func (w *walk) skip(depth int, why string) {
 	w.lines = append(w.lines, line{depth: depth, what: why})
 }
 
-// holds says what an element holds, and learns it where that is a secret.
-func (w *walk) holds(ctx context.Context, at *place, id int, label, value string) (content, error) {
-	var node cdp.Node
-	err := w.call(ctx, len(at.hops), func(ctx context.Context) (err error) {
-		node, err = at.s.DescribeNode(ctx, id)
+func (w *walk) describe(ctx context.Context, at *place, id int) (node cdp.Node, err error) {
+	var got cdp.Node
+	err = w.call(ctx, len(at.hops), func(ctx context.Context) (err error) {
+		got, err = at.s.DescribeNode(ctx, id)
 		return err
 	})
+	if err != nil {
+		// The call may still be filling got.
+		return node, err
+	}
+	return got, nil
+}
+
+// holds says what an element holds, and learns it where that is a secret.
+func (w *walk) holds(ctx context.Context, at *place, id int, label, value string) (content, error) {
+	node, err := w.describe(ctx, at, id)
 	if err != nil {
 		return ordinary, err
 	}
@@ -564,9 +685,14 @@ func (w *walk) holds(ctx context.Context, at *place, id int, label, value string
 	return secret, nil
 }
 
-// number gives an element the same ref for as long as its document lives. It can
-// be acted on once its line is given out.
-func (w *walk) number(at *place, node int) *numbered {
+// number gives the line of an element its number, the same for as long as its
+// document lives. It can be acted on once its line is given out.
+func (w *walk) number(at *place, node int, out *line) {
+	sign, ok := at.signs[node]
+	if !ok {
+		return
+	}
+	_, clickable := at.clickable[node]
 	w.d.mu.Lock()
 	defer w.d.mu.Unlock()
 	key := refKey{at.s, at.Loader, node}
@@ -576,7 +702,8 @@ func (w *walk) number(at *place, node int) *numbered {
 		n = w.d.lastRef
 		w.d.refs[key] = n
 	}
-	return &numbered{n, ref{refKey: key, page: w.p.id, frame: at.ID, hops: at.hops, sign: at.signs[node], read: at.read}}
+	out.gives = &numbered{n, ref{refKey: key, page: w.p.id, frame: at.ID, hops: at.hops, sign: sign, read: at.read, clickable: clickable}}
+	out.what = fmt.Sprintf("[%d] %s", n, out.what)
 }
 
 // inside reads the frame that an element holds, or says that it cannot be read.
@@ -608,11 +735,7 @@ func (w *walk) inside(ctx context.Context, at *place, owner, depth int) error {
 
 // held reads the frame that an element holds.
 func (w *walk) held(ctx context.Context, at *place, owner, depth int) error {
-	var node cdp.Node
-	err := w.call(ctx, len(at.hops), func(ctx context.Context) (err error) {
-		node, err = at.s.DescribeNode(ctx, owner)
-		return err
-	})
+	node, err := w.describe(ctx, at, owner)
 	if err != nil {
 		return err
 	}

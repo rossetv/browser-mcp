@@ -476,6 +476,72 @@ func (s *Session) CallFunctionIn(ctx context.Context, frameID, function string, 
 	return s.callFunction(ctx, params{"executionContextId": world}, function, result, args)
 }
 
+// Picked is an element that a function of ours picked, with what it says of it,
+// and nodes inside it or, where there are none, around it from the inside out.
+type Picked struct {
+	BackendNodeID  int
+	Says           *bool
+	Inside, Around []int
+}
+
+// PickIn runs a function of ours as CallFunctionIn does. It returns a list with,
+// for each element, a list of it, of true, false or null, and of the lists of nodes
+// inside and around it.
+func (s *Session) PickIn(ctx context.Context, frameID, function string) ([]Picked, error) {
+	world, err := s.world(ctx, frameID)
+	if err != nil {
+		return nil, err
+	}
+	type value struct {
+		Type  string          `json:"type"`
+		Value json.RawMessage `json:"value"`
+	}
+	var r struct {
+		Result struct {
+			Deep value `json:"deepSerializedValue"`
+		} `json:"result"`
+	}
+	err = s.Call(ctx, "Runtime.callFunctionOn", params{
+		"executionContextId": world, "functionDeclaration": function,
+		// This alone tells which elements they are without a call for each.
+		"serializationOptions": params{"serialization": "deep", "maxDepth": 4, //nolint:misspell // the browser spells it so
+			"additionalParameters": params{"maxNodeDepth": 0, "includeShadowTree": "none"}},
+	}, &r)
+	if err != nil || r.Result.Deep.Type != "array" {
+		return nil, err
+	}
+	list := func(v value) (values []value) {
+		_ = json.Unmarshal(v.Value, &values)
+		return values
+	}
+	node := func(v value) int {
+		var n struct {
+			BackendNodeID int `json:"backendNodeId"`
+		}
+		_ = json.Unmarshal(v.Value, &n)
+		return n.BackendNodeID
+	}
+	var picked []Picked
+	for _, one := range list(r.Result.Deep) {
+		parts := list(one)
+		if len(parts) != 4 || node(parts[0]) == 0 {
+			continue
+		}
+		p := Picked{BackendNodeID: node(parts[0])}
+		if parts[1].Type == "boolean" {
+			_ = json.Unmarshal(parts[1].Value, &p.Says)
+		}
+		for _, n := range list(parts[2]) {
+			p.Inside = append(p.Inside, node(n))
+		}
+		for _, n := range list(parts[3]) {
+			p.Around = append(p.Around, node(n))
+		}
+		picked = append(picked, p)
+	}
+	return picked, nil
+}
+
 func (s *Session) callFunction(ctx context.Context, p params, function string, result any, args []any) error {
 	list := make([]params, len(args))
 	for i, a := range args {

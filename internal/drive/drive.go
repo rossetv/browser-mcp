@@ -6,6 +6,7 @@
 package drive
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -126,33 +127,53 @@ type Driver struct {
 // tab is what is remembered of a tab, by target id, for as long as it is there.
 type tab struct {
 	n int // 0 until it is listed
-	// opened says Claude, or a page of Claude's, opened it and the person has not
-	// had control since. Every tab that is found is theirs.
-	opened bool
-	// used says Claude filled something in or pressed more than a link, or that
-	// such a press opened it.
-	used bool
+	// earlier says it is of before the task at hand: another task left it, or
+	// Chrome brought it back with its window.
+	earlier bool
+	// theirs says the person had control while it was there.
+	theirs bool
+	// filled says Claude typed or chose something in it, and pressed that it
+	// pressed more than a link there, or that such a press opened it.
+	filled, pressed bool
+	// unfinished says the last answer told Claude to read the page again.
+	unfinished bool
 	known
 }
 
-// free says closing the tab loses nothing of the person's, and nothing filled in.
-func (t *tab) free() bool { return t.opened && !t.used }
+// free says closing the tab loses nothing that somebody did there.
+func (t *tab) free() bool { return !t.theirs && !t.filled && !t.pressed }
+
+// turn is when a tab is closed to make room, the lowest first: what earlier tasks
+// left goes before what this one opened, and what somebody did there last. false
+// is for one that is never closed by itself.
+func (t *tab) turn() (int, bool) {
+	switch {
+	case !t.earlier:
+		return 3, t.free()
+	case t.theirs:
+		return 2, true
+	case t.filled:
+		return 1, true
+	}
+	return 0, true
+}
 
 // tabOf is what is remembered of a tab. d.mu is held.
 func (d *Driver) tabOf(id string) *tab {
 	t := d.tabs[id]
 	if t == nil {
-		t = &tab{known: known{fields: map[secretKey]bool{}}}
+		t = &tab{earlier: true, known: known{fields: map[secretKey]bool{}}}
 		d.tabs[id] = t
 	}
 	return t
 }
 
-// use notes that something is about to be filled in or pressed.
-func (d *Driver) use(p *page) {
+// use notes that something is about to be pressed, or filled in.
+func (d *Driver) use(p *page, fills bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.tabOf(p.id).used = true
+	t := d.tabOf(p.id)
+	t.pressed, t.filled = true, t.filled || fills
 }
 
 // link is one connection to Chrome.
@@ -171,6 +192,7 @@ type page struct {
 	dialog      *dialog
 	opening     chan struct{} // closed while a dialog is open
 	closing     bool          // shown to nobody, until Chrome says it is gone
+	dead        bool          // it had crashed before this connection
 	refused     bool          // the first lock stopped a load since Open began
 	calls       int
 	idle        chan struct{} // closed when calls is 0 again
@@ -311,7 +333,7 @@ func (d *Driver) setup(ctx context.Context, l *link, s *cdp.Session) error {
 	l.pages[p.id] = p
 	if p.opener != "" && s.Waiting {
 		t := d.tabOf(p.id)
-		t.opened, t.used, d.grew = true, !d.following, true
+		t.earlier, t.pressed, d.grew = false, !d.following, true
 	}
 	if p.opener != "" && p.opener == d.current {
 		d.opened = p.id
@@ -326,6 +348,13 @@ func (d *Driver) setup(ctx context.Context, l *link, s *cdp.Session) error {
 	answered := func(wait time.Duration) (bool, error) {
 		select {
 		case err := <-enabled:
+			if errors.Is(err, cdp.ErrCrashed) {
+				// It is there to be told of, but none of its events would be heard.
+				d.mu.Lock()
+				p.dead = true
+				d.mu.Unlock()
+				err = nil
+			}
 			return true, err
 		case <-time.After(wait):
 			return false, nil
@@ -759,43 +788,55 @@ func (d *Driver) newTab(ctx context.Context, l *link, in string, window bool) (s
 	id, err := l.c.Browser().CreateTarget(ctx, "about:blank", in, window)
 	if err == nil {
 		d.mu.Lock()
-		d.tabOf(id).opened = true
+		d.tabOf(id).earlier = false
 		d.mu.Unlock()
 	}
 	return id, err
 }
 
-// spare are the tabs that may be closed to make room, the oldest first. One
-// signed-in tab stays, or Chrome would end with the clean window.
+// spare are the tabs that may be closed to make room, in turn. One signed-in tab
+// stays, or Chrome would end with the clean window.
 func (d *Driver) spare(web []cdp.TargetInfo, not ...string) []cdp.TargetInfo {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	signedIn := 0
+	var may []cdp.TargetInfo
 	for _, t := range web {
 		if !d.isClean(t.BrowserContextID) {
 			signedIn++
 		}
-	}
-	var spare []cdp.TargetInfo
-	for _, t := range web {
-		if !d.tabOf(t.TargetID).free() || slices.Contains(not, t.TargetID) {
-			continue
+		if _, ok := d.tabOf(t.TargetID).turn(); ok && !slices.Contains(not, t.TargetID) {
+			may = append(may, t)
 		}
-		if !d.isClean(t.BrowserContextID) {
-			if signedIn == 1 {
-				continue
-			}
-			signedIn--
-		}
-		spare = append(spare, t)
 	}
-	return spare
+	slices.SortStableFunc(may, func(a, b cdp.TargetInfo) int {
+		first, _ := d.tabOf(a.TargetID).turn()
+		second, _ := d.tabOf(b.TargetID).turn()
+		return first - second
+	})
+	return slices.DeleteFunc(may, func(t cdp.TargetInfo) bool {
+		if d.isClean(t.BrowserContextID) {
+			return false
+		}
+		if signedIn == 1 {
+			return true
+		}
+		signedIn--
+		return false
+	})
 }
 
 // closeSpare closes tabs to make room, and says which.
 func (d *Driver) closeSpare(ctx context.Context, l *link, tabs []cdp.TargetInfo) error {
 	for _, t := range tabs {
-		d.note(fmt.Sprintf("%s was closed to make room, as the browser has memory for %d tabs.", d.named(l, t, ""), maxTabs))
+		said := fmt.Sprintf("%s was closed to make room, as the browser has memory for %d tabs.", d.named(l, t, ""), maxTabs)
+		d.mu.Lock()
+		if k := d.tabOf(t.TargetID); k.theirs || k.filled {
+			said += " Tell the person."
+		}
+		// Not one of those that a page can bring about, of which some are left out.
+		d.notes = append(d.notes, said)
+		d.mu.Unlock()
 	}
 	return d.closeTabs(ctx, l, tabs)
 }
@@ -808,9 +849,9 @@ func (d *Driver) roomForOne(ctx context.Context, l *link, web []cdp.TargetInfo) 
 	}
 	spare := d.spare(web)
 	if over > len(spare) {
-		return fmt.Errorf("%d tabs are open, and the browser has memory for %d. Those left are the person's, or something was "+
-			"filled in or pressed there, so none was closed by itself. Close one with close_tab, once the person agrees, "+
-			"and open the address again.\n%s", len(web), maxTabs, d.list(l, web, ""))
+		return fmt.Errorf("%d tabs are open, and the browser has memory for %d. The person had control of them in this task, or you "+
+			"filled in or pressed something there, so none was closed by itself. Close one with close_tab, where it is the "+
+			"person's or filled in once they agree, and open the address again.\n%s", len(web), maxTabs, d.list(l, web, ""))
 	}
 	return d.closeSpare(ctx, l, spare[:over])
 }
@@ -899,7 +940,7 @@ func (d *Driver) web(ctx context.Context, l *link) ([]cdp.TargetInfo, error) {
 func (d *Driver) pageOf(ctx context.Context, l *link, id string) (*page, error) {
 	_, err := l.c.Session(ctx, id)
 	if ctx.Err() != nil || errors.Is(err, cdp.ErrClosed) {
-		return nil, err
+		return nil, cmp.Or(err, ctx.Err())
 	}
 	d.mu.Lock()
 	p := l.pages[id]
@@ -1097,15 +1138,17 @@ func (d *Driver) Tab() (address, target string) {
 
 // Attach connects anew, after a hand-back: it goes to the tab with this target
 // id, the one the person left, and closes the other signed-in tabs on sites not
-// added. Those that stay are the person's from then on. An address would not do
-// for an id: several tabs may be at one. Claude is told when the tab is not known.
+// added. That tab, and those that came meanwhile, are the person's from then on.
+// An address would not do for an id: several tabs may be at one. Claude is told
+// when the tab is not known.
 func (d *Driver) Attach(ctx context.Context, target string) error {
 	ctx, done := d.begin(ctx)
 	defer done()
 	d.Detach()
+	before := map[string]bool{}
 	d.mu.Lock()
-	for _, t := range d.tabs {
-		t.opened = false
+	for id, t := range d.tabs {
+		before[id] = t.n > 0
 	}
 	d.mu.Unlock()
 	l, err := d.connected(ctx)
@@ -1121,6 +1164,16 @@ func (d *Driver) Attach(ctx context.Context, target string) error {
 		defer d.mu.Unlock()
 		return d.isClean(t.BrowserContextID)
 	})
+	// Where none is known, Chrome was started again, and brought most of them back.
+	anew := len(before) > 0 && !slices.ContainsFunc(web, func(t cdp.TargetInfo) bool { return before[t.TargetID] })
+	d.mu.Lock()
+	for _, t := range web {
+		k := d.tabOf(t.TargetID)
+		if t.TargetID == target || !before[t.TargetID] || !k.earlier {
+			k.theirs, k.earlier = true, anew && t.TargetID != target
+		}
+	}
+	d.mu.Unlock()
 	left := ""
 	if slices.ContainsFunc(web, func(t cdp.TargetInfo) bool { return t.TargetID == target }) {
 		left = target
@@ -1129,17 +1182,9 @@ func (d *Driver) Attach(ctx context.Context, target string) error {
 			return err
 		}
 	}
-	var other []cdp.TargetInfo
-	var sites []string
-	for _, t := range web {
-		if t.TargetID == left || d.added(t.URL) || isBlank(t.URL) {
-			continue
-		}
-		other = append(other, t)
-		if site := quote(siteOf(t.URL)); !slices.Contains(sites, site) {
-			sites = append(sites, site)
-		}
-	}
+	other := slices.DeleteFunc(slices.Clone(web), func(t cdp.TargetInfo) bool {
+		return t.TargetID == left || d.added(t.URL) || isBlank(t.URL)
+	})
 	if len(other) == len(web) {
 		if left, err = d.newTab(ctx, l, "", false); err != nil {
 			return err
@@ -1153,7 +1198,8 @@ func (d *Driver) Attach(ctx context.Context, target string) error {
 	d.current = left
 	d.mu.Unlock()
 	if len(other) > 0 {
-		d.note("When the person gave the browser back, tabs on sites they did not add were closed: " + strings.Join(sites, ", ") + ".")
+		// Not where they were: that is the person's own.
+		d.note(fmt.Sprintf("When the person gave the browser back, %d tab(s) on sites they did not add were closed.", len(other)))
 	}
 	return d.closeTabs(ctx, l, other)
 }
@@ -1207,12 +1253,20 @@ func (d *Driver) disposeClean(ctx context.Context) error {
 	return nil
 }
 
-// Close ends the task: the clean window goes, and every tab that is free. It
-// lists the tabs that stay because they are the person's or hold something of
-// Claude's.
+// Close ends the task: the clean window goes, and every tab of the task that is
+// free. It lists the tabs that stay. They are there for the person to go on with,
+// until a later task needs the room.
 func (d *Driver) Close(ctx context.Context) (kept string, err error) {
 	ctx, done := d.begin(ctx)
 	defer done()
+	defer func() {
+		// Also where something above failed, or they would fill the browser for good.
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		for _, t := range d.tabs {
+			t.earlier = true
+		}
+	}()
 	if err := d.disposeClean(ctx); err != nil {
 		return "", err
 	}
@@ -1231,7 +1285,7 @@ func (d *Driver) Close(ctx context.Context) (kept string, err error) {
 	var free, stay []cdp.TargetInfo
 	d.mu.Lock()
 	for _, t := range web {
-		if d.tabOf(t.TargetID).free() {
+		if k := d.tabOf(t.TargetID); !k.earlier && k.free() {
 			free = append(free, t)
 		} else {
 			stay = append(stay, t)

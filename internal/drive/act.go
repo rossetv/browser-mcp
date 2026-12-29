@@ -67,7 +67,7 @@ func (d *Driver) tabFor(ctx context.Context, l *link, clean bool) (*page, error)
 		d.mu.Lock()
 		in, current := d.isClean(t.BrowserContextID), t.TargetID == d.current
 		p := l.pages[t.TargetID]
-		dialog, used := p != nil && p.dialog != nil, d.tabOf(t.TargetID).used
+		dialog, pressed := p != nil && p.dialog != nil, d.tabOf(t.TargetID).pressed
 		d.mu.Unlock()
 		// The person's own page on a site not added is left as it is, and a tab
 		// with a dialog open would load nothing.
@@ -76,7 +76,7 @@ func (d *Driver) tabFor(ctx context.Context, l *link, clean bool) (*page, error)
 		}
 		// In the signed-in window only an empty tab is taken over, or the one
 		// shown, and none that a press opened, where a page may be on its way.
-		empty := isBlank(t.URL) && !used
+		empty := isBlank(t.URL) && !pressed
 		if current || pick == "" && (clean || empty) {
 			pick, blank = t.TargetID, empty
 		}
@@ -88,20 +88,33 @@ func (d *Driver) tabFor(ctx context.Context, l *link, clean bool) (*page, error)
 		if blank {
 			// Whoever opened it, what is in it from here on is Claude's.
 			d.mu.Lock()
-			d.tabOf(pick).opened = true
+			d.tabOf(pick).theirs = false
 			d.mu.Unlock()
 		}
+		p, err := d.pageOf(ctx, l, pick)
+		if err != nil || !p.dead {
+			return p, err
+		}
+		// Another in its place.
+		in := ""
+		if clean {
+			in = p.context
+		}
+		if pick, err = d.newTab(ctx, l, in, false); err != nil {
+			return nil, err
+		}
+		d.closePage(ctx, l, p)
 		return d.pageOf(ctx, l, pick)
 	}
 	if err := d.roomForOne(ctx, l, web); err != nil {
 		return nil, err
 	}
-	in, made := "", false
+	in := ""
 	if clean {
 		d.mu.Lock()
 		in = d.clean
 		d.mu.Unlock()
-		if made = in == ""; made {
+		if in == "" {
 			if in, err = l.c.Browser().CreateBrowserContext(ctx); err != nil {
 				return nil, err
 			}
@@ -110,15 +123,18 @@ func (d *Driver) tabFor(ctx context.Context, l *link, clean bool) (*page, error)
 			d.mu.Unlock()
 		}
 	}
-	if pick, err = d.newTab(ctx, l, in, made); err != nil {
+	// The clean window has gone with its last tab, or was never there.
+	if pick, err = d.newTab(ctx, l, in, clean); err != nil {
 		return nil, err
 	}
 	return d.pageOf(ctx, l, pick)
 }
 
+// activate shows a tab, which is of the task at hand from then on.
 func (d *Driver) activate(ctx context.Context, l *link, p *page) error {
 	d.mu.Lock()
 	d.current = p.id
+	d.tabOf(p.id).earlier = false
 	d.mu.Unlock()
 	return l.c.Browser().ActivateTarget(ctx, p.id)
 }
@@ -148,9 +164,13 @@ func (d *Driver) act(ctx context.Context, do func(context.Context, *link, *page)
 	if err := d.activate(ctx, l, p); err != nil {
 		return "", err
 	}
-	// Changes count from before the act.
+	// Changes count from before the act, and what moves already is no sign of more to come.
 	d.quietFor(ctx, p)
-	err = do(ctx, l, p)
+	moved := d.unfinished(ctx, p)
+	err = sound(func() error { return do(ctx, l, p) })
+	if errors.Is(err, errFault) {
+		return "", &Sent{err} // it may have been
+	}
 	var sent *Sent
 	if err != nil && !errors.As(err, &sent) {
 		if p.s.Crashed() {
@@ -163,21 +183,24 @@ func (d *Driver) act(ctx context.Context, do func(context.Context, *link, *page)
 	if err != nil && !errors.Is(err, ErrDialog) && !errors.Is(err, cdp.ErrDetached) {
 		d.note("The page did not say whether that was done: look before doing it again.")
 	}
-	return d.outcome(ctx, l)
+	return d.outcome(ctx, l, !moved)
 }
 
 // outcome reads the page after an act that was sent to it.
-func (d *Driver) outcome(ctx context.Context, l *link) (string, error) {
-	text, err := d.after(ctx, l, false)
+func (d *Driver) outcome(ctx context.Context, l *link, finish bool) (text string, err error) {
+	err = sound(func() (err error) {
+		text, err = d.after(ctx, l, finish)
+		return err
+	})
 	if err != nil {
 		return "", &Sent{err}
 	}
 	return text, nil
 }
 
-// after waits for the page to settle, follows a pop-up, and reads. A page just
-// opened is waited for longer while it looks unfinished.
-func (d *Driver) after(ctx context.Context, l *link, opened bool) (string, error) {
+// after waits for the page to settle, follows a pop-up, and reads. With finish a
+// page is waited for longer while it looks unfinished.
+func (d *Driver) after(ctx context.Context, l *link, finish bool) (string, error) {
 	start := time.Now()
 	calm := start
 	var settled time.Time
@@ -204,7 +227,7 @@ func (d *Driver) after(ctx context.Context, l *link, opened bool) (string, error
 			settledNow = since >= quiet && time.Since(calm) >= quiet
 		}
 		if settledNow || time.Since(start) >= longest {
-			if !opened || !d.unfinished(ctx, p) {
+			if !finish || !d.unfinished(ctx, p) {
 				break
 			}
 			if settled.IsZero() {
@@ -212,6 +235,9 @@ func (d *Driver) after(ctx context.Context, l *link, opened bool) (string, error
 			}
 			if time.Since(settled) >= fill {
 				d.note("This page still looks unfinished: read it again in a moment.")
+				d.mu.Lock()
+				d.tabOf(p.id).unfinished = true
+				d.mu.Unlock()
 				break
 			}
 		}
@@ -231,7 +257,8 @@ func (d *Driver) after(ctx context.Context, l *link, opened bool) (string, error
 }
 
 // A skeleton is told from a page that is simply short by saying it is busy, by
-// an animation without end, or by showing nothing at all.
+// an animation without end, or by showing nothing at all. On a longer page it is
+// several things in sight that hold no words and move without end.
 const looksUnfinished = `function() {
 	if (this.readyState !== 'complete') return true
 	const roots = [this]
@@ -245,9 +272,13 @@ const looksUnfinished = `function() {
 			busy ||= el.matches('[aria-busy="true"], progress:not([value]), [role="progressbar"]:not([aria-valuenow])')
 		}
 	}
-	const endless = () => this.getAnimations().some(a =>
-		a.playState === 'running' && a.effect?.getComputedTiming().iterations === Infinity)
-	return length === 0 && !things || length < 500 && (busy || endless())
+	const endless = this.getAnimations().filter(a =>
+		a.playState === 'running' && a.effect?.getComputedTiming().iterations === Infinity).map(a => a.effect.target)
+	const empty = new Set(endless.filter(el => {
+		const b = el && !el.textContent.trim() && el.getBoundingClientRect()
+		return b && b.width > 0 && b.bottom > 0 && b.top < this.defaultView.innerHeight
+	}))
+	return length === 0 && !things || length < 500 && (busy || endless.length > 0) || empty.size >= 3
 }`
 
 // unfinished says the page has next to nothing on it yet. It is false where the
@@ -323,13 +354,6 @@ func (d *Driver) there(ctx context.Context, p *page, r ref) error {
 	return nil
 }
 
-// isLink is for a link that only leads to another page. One to the page itself
-// is a button by another look.
-const isLink = `function() {
-	const page = address => address.split('#')[0]
-	return this.matches('a[href]') && /^https?:$/.test(this.protocol) && page(this.href) !== page(this.ownerDocument.URL)
-}`
-
 // Click clicks the element of a ref.
 func (d *Driver) Click(ctx context.Context, n int) (string, error) {
 	return d.act(ctx, func(ctx context.Context, _ *link, p *page) error {
@@ -346,7 +370,7 @@ func (d *Driver) Click(ctx context.Context, n int) (string, error) {
 			return err
 		}
 		if !link {
-			d.use(p)
+			d.use(p, false)
 		}
 		d.mu.Lock()
 		d.following = link
@@ -371,22 +395,24 @@ func (d *Driver) on(ctx context.Context, p *page, r ref, function string, args .
 	return state, nil
 }
 
-// Dates cannot be typed, so their value is set.
+// Dates and sliders cannot be typed, so their value is set.
 const typing = `
+	const slider = this.tagName === 'INPUT' && this.type === 'range'
 	const dated = this.tagName === 'INPUT' && ['date', 'time', 'datetime-local', 'month', 'week'].includes(this.type)
 	const typed = this.tagName === 'TEXTAREA' || this.isContentEditable ||
 		(this.tagName === 'INPUT' && ['text', 'email', 'password', 'tel', 'number', 'search', 'url'].includes(this.type))
-	const field = (typed || dated) && !this.disabled && !this.readOnly
+	const field = (typed || dated || slider) && !this.disabled && !this.readOnly
 `
 
-const isField = `function() {` + typing + `return field }`
+const isField = `function() {` + typing + `return !field ? 'not' : slider ? 'slider' : 'ok' }`
 
 // takeText gets a field ready to be typed over.
 const takeText = `function(value) {` + typing + `
 	if (!field) return 'not'
+	if (slider && !(value.trim() && Number(value) >= Number(this.min || 0) && Number(value) <= Number(this.max || 100))) return 'beyond'
 	this.focus()
 	if (this.getRootNode().activeElement !== this) return 'lost'
-	if (dated) {
+	if (dated || slider) {
 		this.value = value
 		this.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
 		this.dispatchEvent(new Event('change', { bubbles: true }))
@@ -412,7 +438,7 @@ type Field struct {
 // Fill types over each field in turn, and presses Enter after them if submit.
 func (d *Driver) Fill(ctx context.Context, fields []Field, submit bool) (string, error) {
 	return d.act(ctx, func(ctx context.Context, _ *link, p *page) error {
-		refs := make([]ref, len(fields))
+		refs, slides := make([]ref, len(fields)), make([]bool, len(fields))
 		// All are looked at before any is touched.
 		for i, field := range fields {
 			r, err := d.element(ctx, p, field.Ref)
@@ -423,23 +449,23 @@ func (d *Driver) Fill(ctx context.Context, fields []Field, submit bool) (string,
 			if err != nil {
 				return err
 			}
-			var ok bool
-			if err := d.ask(ctx, p, h, isField, &ok); err != nil {
+			var kind string
+			if err := d.ask(ctx, p, h, isField, &kind); err != nil {
 				return err
 			}
-			if !ok {
+			if kind == "not" {
 				return notField(field.Ref)
 			}
-			refs[i] = r
+			refs[i], slides[i] = r, kind == "slider"
 		}
 		if err := d.same(ctx, p, refs...); err != nil {
 			return err
 		}
-		d.use(p)
+		d.use(p, true)
 		for i, field := range fields {
 			// What is typed in one field changes the words around the next.
 			refs[i].sign.around = words{}
-			err := d.fill(ctx, p, refs[i], field)
+			err := d.fill(ctx, p, refs[i], field, slides[i])
 			var sent *Sent
 			switch {
 			case errors.As(err, &sent):
@@ -478,14 +504,17 @@ func (d *Driver) Fill(ctx context.Context, fields []Field, submit bool) (string,
 
 func notField(n int) error { return fmt.Errorf("[%d] is not a field that can be typed in", n) }
 
-func (d *Driver) fill(ctx context.Context, p *page, r ref, field Field) error {
+func (d *Driver) fill(ctx context.Context, p *page, r ref, field Field, slider bool) error {
 	if err := d.there(ctx, p, r); err != nil {
 		return err
 	}
-	// Some pages lay words over a field: it takes the focus without a press.
+	// A press would move a slider. Some pages lay words over a field: it takes the
+	// focus without a press.
 	var c *covered
-	if err := d.press(ctx, p, r); err != nil && !errors.As(err, &c) {
-		return err
+	if !slider {
+		if err := d.press(ctx, p, r); err != nil && !errors.As(err, &c) {
+			return err
+		}
 	}
 	state, err := d.on(ctx, p, r, takeText, field.Value)
 	switch {
@@ -493,6 +522,8 @@ func (d *Driver) fill(ctx context.Context, p *page, r ref, field Field) error {
 		return err
 	case state == "not":
 		return notField(field.Ref)
+	case state == "beyond":
+		return fmt.Errorf("[%d] is a slider: give a number from its lowest to its highest", field.Ref)
 	case state == "lost":
 		return fmt.Errorf("[%d] did not take the focus", field.Ref)
 	case state == "ok" && field.Value == "":
@@ -526,7 +557,7 @@ func (d *Driver) Choose(ctx context.Context, n int, option string) (string, erro
 		if err := d.same(ctx, p, r); err != nil {
 			return err
 		}
-		d.use(p)
+		d.use(p, true)
 		switch state, err := d.on(ctx, p, r, pick, option); {
 		case err != nil:
 			return err
@@ -577,7 +608,7 @@ func (d *Driver) Press(ctx context.Context, key string) (string, error) {
 		return "", errors.New("no such key: Enter, Tab, Escape, Backspace, Delete, Space, the arrows, Home, End, PageUp or PageDown")
 	}
 	return d.act(ctx, func(ctx context.Context, _ *link, p *page) error {
-		d.use(p)
+		d.use(p, false)
 		return d.key(ctx, p, p.s, e)
 	})
 }
@@ -762,7 +793,7 @@ func (d *Driver) AnswerDialog(ctx context.Context, accept bool, text string) (st
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
-	d.use(p)
+	d.use(p, false)
 	if err := p.s.HandleDialog(ctx, accept, text); err != nil {
 		var refused *cdp.Error
 		if errors.As(err, &refused) {
@@ -776,7 +807,7 @@ func (d *Driver) AnswerDialog(ctx context.Context, accept bool, text string) (st
 		p.dialog, p.opening = nil, make(chan struct{})
 	}
 	d.mu.Unlock()
-	return d.outcome(ctx, l)
+	return d.outcome(ctx, l, true)
 }
 
 // Picture photographs what the page shows, as a JPEG at one pixel for each CSS px.

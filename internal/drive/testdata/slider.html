@@ -1,0 +1,8 @@
+<!doctype html><title>Slider</title>
+<div style="position:relative;width:200px;height:30px">
+<input type="range" aria-label="Highest price" min="10" max="300" step="10" value="300"
+	oninput="document.title += ' moved'" onchange="out.textContent = 'up to ' + this.value" style="width:200px;pointer-events:none">
+<div style="position:absolute;inset:0;background:#0008"></div>
+</div>
+<input type="range" aria-label="Rooms" max="10" value="1" oninput="document.title += ' again'">
+<p id="out">any price</p>

@@ -1,9 +1,12 @@
 package drive_test
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"browser-mcp/internal/drive"
 )
 
 func TestASecretIsHiddenWhereverThePageShowsIt(t *testing.T) {
@@ -153,4 +156,40 @@ func TestAttachingIsNotHeldUpByAPageThatNeverAnswers(t *testing.T) {
 	p.Close()
 	r.attach(r.tab(address))
 	r.has(r.ok(r.Read(r.ctx, 1)), "The page does not answer.")
+}
+
+func TestAPasswordIsToldFromTheCodesOfABooking(t *testing.T) {
+	for name, want := range map[string]bool{
+		// By what sites call their fields, in their labels and in their code.
+		"Password": true, "userPwd": true, "new-password": true, "loginPasswd": true, "Passwort": true, "passWord2": true,
+		"Pass phrase": true, "Passcode": true, "Enter your pass code": true, "PIN": true, "pin_1": true, "Card PIN number": true,
+		"one-time-code": true, "onetimecode": true, "smsCode": true, "SMS PIN code": true, "verificationCode": true,
+		"verificationcode": true, "auth_code": true, "Authentication code": true, "Login code": true, "signincode": true,
+		"otp": true, "TOTP": true, "mfa": true, "2FA code": true, "6-digit code": true, "4 digit code": true,
+		"6-digit confirmation code": true, "6-digit SMS code": true, "6-digit verification code": true, "digit-3": true,
+		"Booking.com verification code": true, "Two-factor code": true,
+
+		"Boarding pass with name": false, "Day pass weekday": false, "Boarding pass code": false, "Boarding pass number": false,
+		"5-digit ZIP code": false, "6 digit postal code": false, "6-digit PIN code": false, "PIN code": false, "pincode": false,
+		"postcode": false, "Post code": false, "3-digit area code": false, "6-digit booking code": false, "Booking code": false,
+		"Booking PIN": false, "bookingReference": false, "Reservation code": false, "Reference code": false,
+		"6-digit reference code": false, "Confirmation code": false, "Issuing authority code": false, "Sort code": false,
+		"Promo code": false, "Passport number": false, "Passengers": false, "Ski pass days": false, "Country code": false,
+		"Tracking code": false, "Shipping": false, "compassWidth": false, "Author code": false,
+	} {
+		if got := drive.NamesSecret(name); got != want {
+			t.Errorf("%q is taken for a secret: %v", name, got)
+		}
+	}
+}
+
+func TestASentenceStaysOnOneLineWithItsLinks(t *testing.T) {
+	r := newRig(t)
+	got := r.ok(r.Open(r.ctx, r.here+"/article"))
+	if !regexp.MustCompile(`(?m)^text "The town lies on" \[\d+\] link "the river" "," "north" "of" \[\d+\] link "the hills" "\."\n`).MatchString(got) ||
+		strings.Count(got, "the river") != 1 {
+		t.Errorf("%s", got)
+	}
+	r.has(got, "\ntext \"It has\"\n", "] button \"Two\"\n")
+	r.has(r.ok(r.Click(r.ctx, r.ref(got, `link "the hills"`))), "/other")
 }

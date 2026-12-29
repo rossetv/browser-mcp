@@ -1,10 +1,14 @@
 package drive
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
+	"log/slog"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -91,6 +95,19 @@ func ticked(read, first, second []int64, before, between time.Duration) bool {
 // where something unrelated changes all the time.
 const rowTexts = 40
 
+var errFault = errors.New("something on this page brought out a fault in these tools")
+
+// sound runs a part of the work so that a mistake of ours costs that part alone.
+func sound(run func() error) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("drive panic", "panic", fmt.Sprintf("%T", p), "stack", string(debug.Stack()))
+			err = errFault
+		}
+	}()
+	return run()
+}
+
 // acts says an element is one to act on.
 func acts(n *cdp.AXNode) bool {
 	role := plain(text(n.Role))
@@ -99,8 +116,9 @@ func acts(n *cdp.AXNode) bool {
 	})
 }
 
-// signs gives the sign of each element of a frame that can be acted on.
-func signs(nodes []cdp.AXNode) map[int]sign {
+// signs gives the sign of each element of a frame that can be acted on. clickable are
+// those that only a look at the page tells of.
+func signs(nodes []cdp.AXNode, clickable map[int]string) map[int]sign {
 	// place is where a node and all in it lie, in the page's order.
 	type place struct{ parent, end, firstText, lastText int }
 	byID := make(map[string]*cdp.AXNode, len(nodes))
@@ -122,11 +140,6 @@ func signs(nodes []cdp.AXNode) map[int]sign {
 			if (role == "StaticText" || role == "image") && name != "" {
 				texts = append(texts, name)
 			}
-			if acts(n) && n.BackendNodeID != 0 {
-				found[n.BackendNodeID] = sign{role: role, name: wordsOf(name)}
-				same[called{role, name}] = append(same[called{role, name}], i)
-				element[i] = n.BackendNodeID
-			}
 		}
 		for _, id := range n.ChildIDs {
 			if c, ok := byID[id]; ok {
@@ -134,6 +147,16 @@ func signs(nodes []cdp.AXNode) map[int]sign {
 			}
 		}
 		places[i].end, places[i].lastText = len(places), len(texts)
+		_, listed := clickable[n.BackendNodeID]
+		if n.BackendNodeID == 0 || !listed && (n.Ignored || !acts(n)) {
+			return
+		}
+		if n.Ignored || name == "" && listed {
+			name = strings.Join(texts[places[i].firstText:], " ")
+		}
+		found[n.BackendNodeID] = sign{role: role, name: wordsOf(name)}
+		same[called{role, name}] = append(same[called{role, name}], i)
+		element[i] = n.BackendNodeID
 	}
 	if len(nodes) > 0 {
 		visit(&nodes[0], -1)
@@ -142,28 +165,37 @@ func signs(nodes []cdp.AXNode) map[int]sign {
 		if len(twins) == 1 {
 			continue
 		}
+		slices.Sort(twins)
 		for k, i := range twins {
-			// The row is the largest thing around it with no other of its kind in it.
-			row := places[i]
-			for a := row.parent; a >= 0; a = places[a].parent {
-				p := places[a]
-				if k > 0 && twins[k-1] >= a || k+1 < len(twins) && twins[k+1] < p.end || p.lastText-p.firstText > rowTexts {
-					break
+			err := sound(func() error {
+				// The row is the largest thing around it with no other of its kind in it.
+				row := places[i]
+				for a := row.parent; a >= 0; a = places[a].parent {
+					p := places[a]
+					if k > 0 && twins[k-1] >= a || k+1 < len(twins) && twins[k+1] < p.end || p.lastText-p.firstText > rowTexts {
+						break
+					}
+					row = p
 				}
-				row = p
-			}
-			around := texts[row.firstText:row.lastText]
-			if len(around) == places[i].lastText-places[i].firstText {
-				// Not in a row: what stands before it is all there is.
-				from := row.firstText - 3
-				if k > 0 {
-					from = max(from, places[twins[k-1]].lastText)
+				around := texts[row.firstText:row.lastText]
+				if len(around) == places[i].lastText-places[i].firstText {
+					// Not in a row: what stands before it is all there is.
+					from := row.firstText - 3
+					// The one before may be around this one, and end after it.
+					if k > 0 {
+						from = max(from, min(places[twins[k-1]].lastText, row.firstText))
+					}
+					around = texts[max(from, 0):row.lastText]
 				}
-				around = texts[max(from, 0):row.lastText]
+				s := found[element[i]]
+				s.around = wordsOf(strings.Join(around, "\n"))
+				found[element[i]] = s
+				return nil
+			})
+			// One that cannot be told from its twins is given no number.
+			if err != nil {
+				delete(found, element[i])
 			}
-			s := found[element[i]]
-			s.around = wordsOf(strings.Join(around, "\n"))
-			found[element[i]] = s
 		}
 	}
 	return found
@@ -231,7 +263,13 @@ func (d *Driver) signsOf(ctx context.Context, p *page, refs []ref) ([]sign, erro
 			if err != nil {
 				return nil, err
 			}
-			now[in] = signs(nodes)
+			var clickable map[int]string
+			if slices.ContainsFunc(refs, func(r ref) bool { return r.clickable && in == document{r.s, r.frame} }) {
+				if clickable, nodes, err = d.clickable(ctx, p, r.s, r.frame, nodes); err != nil {
+					return nil, err
+				}
+			}
+			now[in] = signs(nodes, clickable)
 		}
 		list[i] = now[in][r.node]
 		if r.sign.around.whole == "" {
@@ -250,42 +288,128 @@ func gone(err error) error {
 	return err
 }
 
-// covered is the refusal of a press that something else would take.
-type covered struct{ by string }
+// covered is the refusal of a press that something else would take, which may be
+// a control inside the one meant.
+type covered struct {
+	by     string
+	inside bool
+}
 
 func (c *covered) Error() string {
-	if c.by == "" {
+	switch {
+	case c.by == "":
 		return "that cannot be brought into view, so nothing was pressed"
+	case c.inside:
+		return "a press there would be on " + c.by + " inside it, which is another thing, so nothing was pressed: " +
+			"act on the one meant in it, or use choose where it is a drop-down list"
 	}
 	return c.by + " covers that, so nothing was pressed: deal with what covers it first"
 }
 
-// reach has at, which says how a press at a point of el's own frame would reach
-// el: 2 is as
-// itself, or by its label, 1 is through another control in it, 0 is not at all.
-const reach = `
-	const control = 'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="checkbox"], [role="switch"], [role="tab"], [role="menuitem"]'
-	const under = (n, top) => {
+// controls is what acts by itself when it is pressed.
+const controls = `a[href], area[href], button, input, select, option, textarea, summary, iframe, audio[controls], ` +
+	`video[controls], [contenteditable=""], [contenteditable="true"], [role="button"], [role="link"], [role="checkbox"], ` +
+	`[role="radio"], [role="switch"], [role="tab"], [role="option"], [role="menuitem"], [role="menuitemcheckbox"], ` +
+	`[role="menuitemradio"], [role="treeitem"], [role="combobox"], [role="textbox"], [role="searchbox"], ` +
+	`[role="spinbutton"], [role="slider"]`
+
+// sees is how a page looks, whatever trees its elements are in.
+const sees = `
+	const controls = '` + controls + `'
+	const acts = n => n.nodeType === 1 && n.matches(controls)
+	const up = n => n.assignedSlot || n.parentNode || n.host
+	const kids = n => {
+		if (n.shadowRoot) return [...n.shadowRoot.childNodes]
+		const given = n.localName === 'slot' ? n.assignedNodes() : []
+		return given.length ? given : [...n.childNodes]
+	}
+	// shown gives the words that can be seen in a node, with a mark for a picture
+	// or a field, but for those of what is left out.
+	const shown = (n, out) => {
+		if (n.nodeType === 3) return n.data
+		if (n.nodeType === 1) {
+			if (out?.(n)) return ''
+			if (getComputedStyle(n).display !== 'contents') {
+				const b = n.getBoundingClientRect()
+				if (!n.checkVisibility() || b.width <= 1 && b.height <= 1 && getComputedStyle(n).overflow === 'hidden') return ''
+			}
+			if (n.matches('img, svg, canvas, video, iframe, input, select, textarea')) return '\u25a1'
+		}
+		return kids(n).map(k => shown(k, out)).join(' ')
+	}
+`
+
+// reach has at, which says what a press at a point of el's own frame does: ok is
+// 2 where it reaches el, or the label or the wrapping that stands for it, 1 where
+// it reaches something else that does the same, and 0 where it does another thing.
+const reach = sees + `
+	// The topmost element at a point, down into the open trees. What lies under
+	// words that were given to a component is of the component.
+	const topmost = (root, x, y) => {
+		let hit = root.elementFromPoint(x, y)
+		while (hit?.shadowRoot) {
+			const inner = hit.shadowRoot.elementsFromPoint(x, y).find(n => n.getRootNode() === hit.shadowRoot)
+			if (!inner) break
+			hit = inner
+		}
+		return hit
+	}
+	// The way from what was hit up to an element, null where it does not lead there.
+	const way = (hit, el) => {
 		const path = []
-		for (; n; n = n.assignedSlot || n.parentNode || n.host) {
-			if (n === top) return path
+		for (let n = hit; n; n = up(n)) {
+			if (n === el) return path
 			path.push(n)
+		}
+		// No way leads up into a closed tree, but its slots tell what they were given.
+		for (const slot of el.querySelectorAll('slot')) {
+			for (const given of slot.assignedNodes({ flatten: true })) {
+				if (given.nodeType === 3 && hit === el.getRootNode().host) return []
+				if (path.includes(given)) return path.slice(0, path.indexOf(given) + 1)
+			}
 		}
 		return null
 	}
-	const at = (el, x, y) => {
-		const root = el.getRootNode(), hit = root.elementFromPoint(x, y)
-		if (!hit) return { how: 0, by: null }
-		const others = path => path.some(n => n.nodeType === 1 && n.matches(control))
-		const inside = under(hit, el)
-		if (inside) return { how: others(inside) ? 1 : 2 }
-		for (const label of el.labels || []) {
-			const path = under(hit, label)
-			if (path && !others(path)) return { how: 2 }
+	const words = s => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+	const label = n => n.getAttribute('aria-label') || ''
+	// One control is only the wrapping of another where nothing else shows in it,
+	// and their names go together, as with a button in a link.
+	const wraps = (outer, inner) => {
+		if (kids(outer).map(n => shown(n, n => n === inner)).join('').trim()) return false
+		const a = words(label(outer)), b = words(label(inner) || kids(inner).map(n => shown(n)).join(' '))
+		return !a.length || !b.length || b.every(w => a.includes(w)) || a.every(w => b.includes(w))
+	}
+	// A link that does no more than lead to another page. One to the page itself is
+	// a button by another look.
+	const page = address => address.split('#')[0]
+	const leads = n => n.matches('a[href]') && /^https?:$/.test(n.protocol) && page(n.href) !== page(n.ownerDocument.URL)
+	const twins = (a, b) => [a, b].every(n => leads(n) &&
+		!n.matches('[onclick], [download], [data-method], [data-turbo-method], [data-remote]')) && a.href === b.href
+	// A box to tick that cannot be seen itself is drawn by what stands beside it,
+	// or around it alone.
+	const drawn = (el, hit) => {
+		if (!el.matches('input[type="checkbox"], input[type="radio"]') || el.checkVisibility({ opacityProperty: true })) return false
+		for (const next of ['nextElementSibling', 'previousElementSibling']) {
+			for (let n = el[next]; n && !acts(n) && !n.querySelector(controls); n = n[next]) {
+				if (n.contains(hit)) return getComputedStyle(n).position !== 'fixed'
+			}
 		}
-		// Words given to a component lie in it, though they are not of its tree.
-		if (hit === root.host && el.querySelector('slot')) return { how: 2 }
-		return { how: 0, by: { tag: hit.localName, words: (hit.getAttribute('aria-label') || hit.innerText || '').trim().slice(0, 2000) } }
+		return hit === el.parentElement && [...hit.querySelectorAll(controls)].every(n => n === el)
+	}
+	const at = (el, x, y) => {
+		const hit = topmost(el.getRootNode(), x, y)
+		if (!hit) return { ok: 0, by: null }
+		const by = (n, inside) => ({ inside, tag: n.localName, words: (label(n) || n.innerText || '').trim().slice(0, 2000) })
+		const inside = way(hit, el)
+		if (inside) {
+			const other = inside.findLast(acts)
+			return !other || wraps(el, other) ? { ok: 2 } : { ok: 0, by: by(other, true) }
+		}
+		if ([...el.labels || []].some(l => way(hit, l)?.some(acts) === false)) return { ok: 2 }
+		let over = hit
+		while (over && !acts(over)) over = up(over)
+		const same = !over ? drawn(el, hit) : way(el, over) ? wraps(over, el) : twins(el, over)
+		return same ? { ok: 1 } : { ok: 0, by: by(hit, false) }
 	}
 	const frame = () => new Promise(done => { requestAnimationFrame(done); setTimeout(done, 100) })
 	// Two frames in the same place are still. What never stops is pressed where it is.
@@ -295,35 +419,51 @@ const reach = `
 	}
 `
 
-// findPoints gives points of an element, or of its label, where a press reaches it.
+// findPoints gives points where a press reaches an element: in its own boxes and
+// those of its labels, or else in those of what it holds, as the content of a link
+// may lie outside the link's box, or be all there is to it.
 //
 //nolint:misspell // the browser spells behavior so
 const findPoints = `async function(middle) {` + reach + `
 	if (!this.isConnected) return { gone: true }
-	if (middle) this.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+	const boxes = n => {
+		let of = n
+		if (n.nodeType === 3) (of = document.createRange()).selectNodeContents(n)
+		return n.nodeType === 1 || n.nodeType === 3 ? [...of.getClientRects()].slice(0, 4).filter(b => b.width > 0 && b.height > 0) : []
+	}
+	const within = kids(this)
+	for (let i = 0; i < within.length && within.length < 200; i++) within.push(...kids(within[i]))
+	const own = [this, ...this.labels || []]
+	if (middle) {
+		const first = [...own, ...within].find(n => boxes(n).length)
+		const el = first?.nodeType === 3 ? first.parentElement : first
+		el?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+	}
 	await still(this)
-	const boxes = [this, ...this.labels || []].flatMap(el => [...el.getClientRects()].slice(0, 4))
-		.filter(b => b.width > 0 && b.height > 0)
-	if (!boxes.length) return { hidden: true }
 	const points = [[], []]
-	let by = null
-	for (const b of boxes) {
-		const left = Math.max(b.left, 0), right = Math.min(b.right, innerWidth)
-		const top = Math.max(b.top, 0), bottom = Math.min(b.bottom, innerHeight)
-		if (left >= right || top >= bottom) continue
-		for (const [fx, fy] of [[.5, .5], [.2, .5], [.8, .5], [.5, .2], [.5, .8]]) {
-			const x = left + fx * (right - left), y = top + fy * (bottom - top)
-			const a = at(this, x, y)
-			if (a.how) points[2 - a.how].push([x, y])
-			else by ||= a.by
+	let by = null, hidden = true
+	const look = n => {
+		for (const b of boxes(n)) {
+			hidden = false
+			const left = Math.max(b.left, 0), right = Math.min(b.right, innerWidth)
+			const top = Math.max(b.top, 0), bottom = Math.min(b.bottom, innerHeight)
+			if (left >= right || top >= bottom) continue
+			for (const [fx, fy] of [[.5, .5], [.2, .5], [.8, .5], [.5, .2], [.5, .8], [.05, .05], [.95, .05], [.05, .95], [.95, .95]]) {
+				const x = left + fx * (right - left), y = top + fy * (bottom - top)
+				const a = at(this, x, y)
+				if (a.ok) points[2 - a.ok].push([x, y])
+				else by ||= a.by
+			}
 		}
 	}
-	return { points: points.flat().slice(0, 6), by }
+	own.forEach(look)
+	for (const n of within.slice(0, 60)) if (!points[0].length) look(n)
+	return { hidden, points: points.flat().slice(0, 6), by }
 }`
 
 const reached = `function(x, y) {` + reach + `
 	const a = at(this, x, y)
-	return { ok: a.how > 0, x, y, by: a.by }
+	return { ok: a.ok > 0, x, y, by: a.by }
 }`
 
 // outward takes a point of the frame that this element holds to the frame it is in.
@@ -333,12 +473,125 @@ const outward = `async function(x, y, wait) {` + reach + `
 	x = b.x + (this.clientLeft + parseFloat(s.paddingLeft) + x) * (b.width / this.offsetWidth || 1)
 	y = b.y + (this.clientTop + parseFloat(s.paddingTop) + y) * (b.height / this.offsetHeight || 1)
 	const a = at(this, x, y)
-	return { ok: a.how > 0, x, y, by: a.by }
+	return { ok: a.ok > 0, x, y, by: a.by }
 }`
 
+const isLink = `function() {` + reach + `return leads(this) }`
+
+// findClickable gives the elements of a frame that a person would press though
+// nothing says so but a listener or the hand that the mouse turns into: each with
+// what is ticked where it is the label of a box that does not show. A listener
+// alone is not enough, as sites have them on whole regions, and one may be out of
+// sight for us.
+const findClickable = `function() {` + sees + `
+	const hand = n => n?.nodeType === 1 && getComputedStyle(n).cursor === 'pointer'
+	const parent = n => { let p = up(n); while (p && p.nodeType !== 1) p = up(p); return p }
+	const found = [], roots = [this.document]
+	for (let i = 0; i < roots.length; i++) {
+		for (const el of roots[i].querySelectorAll('*')) {
+			if (el.shadowRoot) roots.push(el.shadowRoot)
+			if (found.length >= 500) return found
+			if (el.matches('html, body') || acts(el)) continue
+			const box = el.localName === 'label' ? el.control : null
+			if (el.localName === 'label' ? !box || box.checkVisibility() :
+				!el.hasAttribute('onclick') && (!hand(el) || hand(parent(el)))) continue
+			if (!el.checkVisibility({ visibilityProperty: true }) || el.closest('[aria-hidden="true"]')) continue
+			let over = parent(el)
+			while (over && !acts(over) && !(over.localName === 'label' && over.control)) over = parent(over)
+			// What only wraps a control is pressed by that.
+			if (over || el.querySelector(controls) && !shown(el, acts).trim()) continue
+			const inside = [...el.querySelectorAll('*'), el].flatMap(n => [...n.childNodes]).filter(n => n.nodeType === 1 || n.data?.trim())
+			const around = []
+			for (let n = parent(el); n && !inside.length && around.length < 10; n = parent(n)) around.push(n)
+			found.push([el, box && ['checkbox', 'radio'].includes(box.type) ? box.checked : null,
+				inside.length > 8 ? [...inside.slice(0, 4), ...inside.slice(-4)] : inside, around])
+		}
+	}
+	return found
+}`
+
+// clickable are the elements that findClickable finds, with what is to be said of
+// each, and the frame's nodes with those elements among them. A page that it
+// cannot look through has none.
+func (d *Driver) clickable(ctx context.Context, p *page, s *cdp.Session, frame string, nodes []cdp.AXNode) (map[int]string, []cdp.AXNode, error) {
+	var picked []cdp.Picked
+	err := d.call(ctx, p, func(ctx context.Context) (err error) {
+		picked, err = s.PickIn(ctx, frame, findClickable)
+		return err
+	})
+	if ctx.Err() != nil || errors.Is(err, ErrDialog) || errors.Is(err, errGone) || errors.Is(err, cdp.ErrClosed) {
+		return nil, nil, cmp.Or(ctx.Err(), err)
+	}
+	said := make(map[int]string, len(picked))
+	for _, e := range picked {
+		said[e.BackendNodeID] = ""
+		if e.Says != nil {
+			said[e.BackendNodeID] = fmt.Sprintf(" checked=%v", *e.Says)
+		}
+	}
+	return said, graft(nodes, picked), nil
+}
+
+// graft puts picked elements into the tree that Chrome left out of it, as it does
+// with a span: each around the nodes in it, or else last in what is around it.
+func graft(nodes []cdp.AXNode, picked []cdp.Picked) []cdp.AXNode {
+	at, parent := map[int]int{}, map[string]int{}
+	for i, n := range nodes {
+		if n.BackendNodeID != 0 {
+			at[n.BackendNodeID] = i
+		}
+		for _, id := range n.ChildIDs {
+			parent[id] = i
+		}
+	}
+	for _, e := range picked {
+		if _, there := at[e.BackendNodeID]; there || len(nodes) == 0 {
+			continue
+		}
+		into, from, to := -1, 0, 0
+		for _, n := range e.Around {
+			if i, ok := at[n]; ok {
+				into, from, to = i, len(nodes[i].ChildIDs), len(nodes[i].ChildIDs)
+				break
+			}
+		}
+		for _, n := range e.Inside {
+			i, ok := at[n]
+			if !ok {
+				continue
+			}
+			up, ok := parent[nodes[i].NodeID]
+			if !ok {
+				continue
+			}
+			k := slices.Index(nodes[up].ChildIDs, nodes[i].NodeID)
+			switch into {
+			case -1:
+				into, from, to = up, k, k+1
+			case up:
+				from, to = min(from, k), max(to, k+1)
+			}
+		}
+		if into == -1 {
+			continue
+		}
+		added := cdp.AXNode{NodeID: fmt.Sprint("picked ", e.BackendNodeID), Ignored: true, BackendNodeID: e.BackendNodeID,
+			ChildIDs: slices.Clone(nodes[into].ChildIDs[from:to])}
+		for _, id := range added.ChildIDs {
+			parent[id] = len(nodes)
+		}
+		parent[added.NodeID] = into
+		at[e.BackendNodeID] = len(nodes)
+		nodes[into].ChildIDs = slices.Replace(slices.Clone(nodes[into].ChildIDs), from, to, added.NodeID)
+		nodes = append(nodes, added)
+	}
+	return nodes
+}
+
 type cover struct {
-	Tag   string `json:"tag"`
-	Words string `json:"words"`
+	Tag    string `json:"tag"`
+	Words  string `json:"words"`
+	Inside bool   `json:"inside"`
 }
 
 func (d *Driver) refusal(c *cover) *covered {
@@ -350,7 +603,7 @@ func (d *Driver) refusal(c *cover) *covered {
 	if words := []rune(d.veil().mask(c.Words)); len(words) > 0 {
 		what += " that says " + quote(string(words[:min(len(words), 60)]))
 	}
-	return &covered{what}
+	return &covered{what, c.Inside}
 }
 
 // held is an element of a page as a function of ours gets it.

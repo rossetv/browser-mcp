@@ -11,7 +11,8 @@ Do the steps in this order: what closes a door comes before what opens one. The 
   [28.0.0 added](https://docs.docker.com/engine/release-notes/28/).
 - 2 or more CPU cores. The browser may take up to 2 GB of memory, and its nightly update up to 1 GB.
   Where the machine has swap, Docker lets each take as much again from it.
-  That holds about 8 heavy tabs: Claude keeps to 8, while those you open yourself are not limited.
+  That holds about 8 heavy tabs. To keep to 8, Claude closes tabs left from earlier tasks, and tells you
+  when one held something filled in or was one you had used. Tabs you open yourself are not limited.
 - A domain on Cloudflare, with [Zero Trust](https://developers.cloudflare.com/cloudflare-one/setup/) set up and a way
   to sign in to it. Cloudflare's [one-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/)
   by email needs no other account.

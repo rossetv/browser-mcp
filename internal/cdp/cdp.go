@@ -335,6 +335,10 @@ func (s *Session) Call(ctx context.Context, method string, params, result any) e
 		switch raw, ok := result.(*json.RawMessage); {
 		case r.tooLarge:
 			return ErrTooLarge
+		case r.Error != nil && r.Error.Message == "Target crashed":
+			// It had when it was attached to, and is not told of again.
+			s.setCrashed(true)
+			return ErrCrashed
 		case r.Error != nil:
 			return r.Error
 		case result == nil:

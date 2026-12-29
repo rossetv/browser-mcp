@@ -1,8 +1,10 @@
 package drive_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -206,6 +208,7 @@ func TestANinthTabTakesTheOldestThatNobodyUsed(t *testing.T) {
 	// Not the one filled in.
 	got = r.opens(1, `link "Result"`)
 	r.has(got, `Tab 2, signed-in: "Next" was closed to make room`)
+	r.lacks(got, "Tell the person")
 	r.lists(got, "1 3 4 5 6 7 8 9")
 	r.allow()
 	got = r.ok(r.Open(r.ctx, r.here+"/next"))
@@ -253,7 +256,7 @@ func TestTheEndOfATaskLeavesWhatSomebodyUsed(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.lists(kept, "1 2 3 5 6")
-	r.has(kept, `Tab 3, signed-in, the person's: "Form"`, `Tab 5, signed-in, filled in or pressed: "Next"`)
+	r.has(kept, `Tab 3, signed-in, the person's: "Form"`, `Tab 5, signed-in, pressed: "Next"`)
 
 	// The next task leaves their pages as they are too.
 	got := r.ok(r.Open(r.ctx, r.here+"/home"))
@@ -349,12 +352,168 @@ func TestATabThatCannotBeToldIsNotTakenInSilence(t *testing.T) {
 	r.has(r.ok(r.Read(r.ctx, 1)), unknown)
 }
 
-func TestATabClosedAtTheHandBackIsNamedByItsSite(t *testing.T) {
+func TestWhereThePersonWentIsNotTold(t *testing.T) {
 	r := newRig(t)
 	r.theirs(r.here+"/next", r.there+"/other", r.here+"/next")
 	got := r.ok(r.Read(r.ctx, 1))
-	r.has(got, `were closed: "localhost"`)
-	r.lacks(got, "Title elsewhere", "/other")
+	r.has(got, "1 tab(s) on sites they did not add were closed")
+	r.lacks(got, "localhost", "Title elsewhere", "/other")
+}
+
+// ends finishes a task.
+func (r *rig) ends() string {
+	r.t.Helper()
+	return r.ok(r.Close(r.ctx))
+}
+
+func TestTheBrowserIsNeverFullForANewTask(t *testing.T) {
+	r := newRig(t)
+	opens := func(after string) {
+		t.Helper()
+		r.ends()
+		r.allow()
+		got := r.ok(r.Open(r.ctx, r.here+"/next"))
+		r.has(got, "Window: clean")
+		if tabs(got) > 8+strings.Count(got, "was closed") {
+			t.Errorf("after %s:\n%s", after, got)
+		}
+		r.ends()
+		r.allow("127.0.0.1")
+	}
+	for range 9 {
+		page := r.ok(r.Open(r.ctx, r.here+"/opens"))
+		r.ok(r.Click(r.ctx, r.ref(page, `button "Nothing"`)))
+		r.ends()
+	}
+	opens("a press in each task")
+
+	// Another gate knows of none of the tabs.
+	r.Detach()
+	r.Driver = r.another()
+	r.has(r.ok(r.Read(r.ctx, 1)), "(shown), signed-in, left from before")
+	opens("a new start")
+
+	for i := range 9 {
+		address := fmt.Sprintf("%s/next?%d", r.here, i)
+		r.theirs(address, address)
+		r.ends()
+	}
+	opens("a hand-back in each task")
+}
+
+func TestWhatEarlierTasksLeftIsClosedInTurn(t *testing.T) {
+	r := newRig(t)
+	next := r.here + "/next"
+	r.ok(r.Read(r.ctx, 1))
+	r.theirs(next, next) // 1 is Chrome's own, and 2 theirs
+	r.ends()
+	page := r.ok(r.Open(r.ctx, r.here+"/opens")) // in 1, which is empty
+	r.ok(r.Fill(r.ctx, []drive.Field{{Ref: r.ref(page, `textbox "Name"`), Value: "Sam"}}, false))
+	r.ends()
+	for range 2 { // 3 and 4
+		r.ok(r.Open(r.ctx, r.here+"/opens"))
+		r.ok(r.Press(r.ctx, "Escape"))
+		r.ends()
+	}
+	page = r.ok(r.Open(r.ctx, r.here+"/opens")) // 5, of this task
+	r.ok(r.Fill(r.ctx, []drive.Field{{Ref: r.ref(page, `textbox "Name"`), Value: "Sam"}}, false))
+	r.has(r.ok(r.Read(r.ctx, 1)), "Tab 1, signed-in, left from before, filled in", "Tab 2, signed-in, left from before, the person's",
+		"Tab 3, signed-in, left from before, pressed", "Tab 5 (shown), signed-in, filled in")
+	for range 3 {
+		r.lacks(r.opens(5, `link "Result"`), "was closed")
+	}
+	for _, closed := range []string{
+		`Tab 3, signed-in, left from before, pressed: "Opens" was closed to make room, as the browser has memory for 8 tabs.` + "\n",
+		`Tab 4, `,
+		`Tab 1, signed-in, left from before, filled in: "Opens" was closed to make room, as the browser has memory for 8 tabs. Tell the person.`,
+		`Tab 2, signed-in, left from before, the person's: "Next" was closed to make room, as the browser has memory for 8 tabs. Tell the person.`,
+		`Tab 6, signed-in: "Next" was closed`,
+	} {
+		r.has(r.opens(5, `link "Result"`), closed)
+	}
+}
+
+func TestATabThatWasActedOnIsNotClosedInItsTask(t *testing.T) {
+	r := newRig(t)
+	before := 0
+	for name, do := range map[string]func(page string){
+		"press_key": func(string) { r.ok(r.Press(r.ctx, "Tab")) },
+		"choose":    func(page string) { r.ok(r.Choose(r.ctx, r.ref(page, `combobox "Size"`), "Large")) },
+		"answer_dialog": func(page string) {
+			r.ok(r.Click(r.ctx, r.ref(page, `button "Ask"`)))
+			// That the press is forgotten leaves the answer alone to say so.
+			r.Forget()
+			r.ok(r.AnswerDialog(r.ctx, false, ""))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r.t = t
+			do(r.ok(r.Open(r.ctx, r.here+"/uses")))
+			kept := r.ends()
+			if tabs(kept) != before+1 {
+				t.Errorf("only these were kept:\n%s", kept)
+			}
+			before = tabs(kept)
+		})
+	}
+	r.t = t
+}
+
+func TestATabWithADialogOrWithNoAnswerIsNotClosed(t *testing.T) {
+	r := newRig(t)
+	address := r.here + "/uses"
+	page := r.ok(r.Open(r.ctx, address))
+	r.has(r.ok(r.Click(r.ctx, r.ref(page, `button "Ask"`))), "A dialog is open")
+	id := r.tab(address)
+	r.ok(r.Open(r.ctx, r.here+"/next"))
+	if _, err := r.CloseTab(r.ctx, 1); err == nil || !strings.Contains(err.Error(), "shows a dialog") {
+		t.Errorf("a tab with a dialog: %v", err)
+	}
+	r.ok(r.SwitchTab(r.ctx, 1))
+	r.ok(r.AnswerDialog(r.ctx, false, ""))
+
+	r.Detach()
+	var ok bool
+	r.onPage(id, `function() { setTimeout(() => { for (;;); }); return true }`, &ok)
+	r.attach(r.tab(r.here + "/next"))
+	if _, err := r.CloseTab(r.ctx, 1); err == nil || !strings.Contains(err.Error(), "does not answer") {
+		t.Errorf("a tab that hangs: %v", err)
+	}
+	r.lists(r.ok(r.Read(r.ctx, 1)), "1 2")
+}
+
+func TestTheCleanWindowOpensAgainAfterItsLastTab(t *testing.T) {
+	r := newRig(t)
+	r.ok(r.Open(r.ctx, r.here+"/home"))
+	r.allow()
+	r.lists(r.ok(r.Open(r.ctx, r.here+"/next")), "1 2")
+	r.ok(r.CloseTab(r.ctx, 2))
+	r.has(r.ok(r.Open(r.ctx, r.here+"/next")), "Window: clean", "The next page")
+}
+
+func TestAPageThatCrashedMeanwhileIsSaidToHaveCrashed(t *testing.T) {
+	r := newRig(t)
+	address := r.here + "/form"
+	r.ok(r.Open(r.ctx, address))
+	id := r.tab(address)
+	r.Detach()
+	r.crash(address)
+	r.attach(id)
+	r.has(r.ok(r.Read(r.ctx, 1)), "the page crashed", address)
+	page := r.ok(r.Open(r.ctx, r.here+"/uses"))
+	r.lists(page, "2")
+	// Its events are heard again too.
+	r.has(r.ok(r.Click(r.ctx, r.ref(page, `button "Ask"`))), "A dialog is open")
+}
+
+func TestACallThatIsCutOffFindsNoPageWithAnError(t *testing.T) {
+	r := newRig(t)
+	r.ok(r.Open(r.ctx, r.here+"/next"))
+	ctx, cancel := context.WithCancel(r.ctx)
+	cancel()
+	if found, err := r.PageShown(ctx); found || !errors.Is(err, context.Canceled) {
+		t.Errorf("found %v, %v", found, err)
+	}
 }
 
 func TestATabIsClosedByItsNumberUnlessItIsTheLast(t *testing.T) {

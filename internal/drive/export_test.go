@@ -17,3 +17,25 @@ func (d *Driver) SetClock(now func() time.Time, pass func(time.Duration)) {
 		return nil
 	}
 }
+
+// NamesSecret says what a field of this name is taken for.
+func NamesSecret(name string) bool { return contentOf(false, []string{name}) == secret }
+
+// PageShown looks for the page shown with a context of its own.
+func (d *Driver) PageShown(ctx context.Context) (found bool, err error) {
+	l, err := d.connected(context.Background())
+	if err != nil {
+		return false, err
+	}
+	p, err := d.pageOf(ctx, l, d.current)
+	return p != nil, err
+}
+
+// Forget has every tab be one that nobody acted on.
+func (d *Driver) Forget() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, t := range d.tabs {
+		t.theirs, t.filled, t.pressed = false, false, false
+	}
+}

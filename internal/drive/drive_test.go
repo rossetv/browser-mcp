@@ -1,7 +1,6 @@
 package drive_test
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"embed"
@@ -13,19 +12,18 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
 	"browser-mcp/internal/cdp"
 	"browser-mcp/internal/drive"
+	"browser-mcp/internal/testchrome"
 )
 
 //go:embed testdata
@@ -55,107 +53,24 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// chromeURL lends the test a headless Chrome with a throwaway profile and a port
-// of its own, once one is free.
+// chromeURL lends the test a Chrome, once one is free.
 func chromeURL(t *testing.T) string {
 	t.Helper()
-	var bin string
-	for _, name := range []string{
-		"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-		"google-chrome", "google-chrome-stable", "chromium",
-	} {
-		if path, err := exec.LookPath(name); err == nil {
-			bin = path
-			break
-		}
-	}
-	if bin == "" {
-		if os.Getenv("CI") != "" {
-			t.Fatal("no Chrome")
-		}
-		t.Skip("no Chrome")
-	}
 	c := <-chromes
 	t.Cleanup(func() { chromes <- c })
 	if c.stop == nil {
-		var err error
-		if c.url, c.stop, err = startChrome(bin); err != nil {
+		url, stop, err := testchrome.Start("--site-per-process", "--force-device-scale-factor=2",
+			"--window-size=500,900", "--disable-popup-blocking",
+			"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1")
+		if errors.Is(err, testchrome.ErrNone) && os.Getenv("CI") == "" {
+			t.Skip(err)
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
+		c.url, c.stop = url, stop
 	}
 	return c.url
-}
-
-func startChrome(bin string) (url string, stop func(), err error) {
-	dir, err := os.MkdirTemp("", "drive-chrome-")
-	if err != nil {
-		return "", nil, err
-	}
-	cmd := exec.Command(bin, "--headless=new", "--remote-debugging-port=0", "--user-data-dir="+dir,
-		"--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic",
-		"--disable-background-networking", "--disable-component-update", "--disable-sync",
-		"--disable-features=MacAppCodeSignClone", "--site-per-process", "--force-device-scale-factor=2",
-		"--window-size=500,900", "--disable-popup-blocking",
-		"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
-		"about:blank")
-	stderr, err := cmd.StderrPipe()
-	if err == nil {
-		err = cmd.Start()
-	}
-	if err != nil {
-		_ = os.RemoveAll(dir)
-		return "", nil, err
-	}
-	found := make(chan string, 1)
-	go func() {
-		lines := bufio.NewScanner(stderr)
-		for lines.Scan() {
-			if u, ok := strings.CutPrefix(lines.Text(), "DevTools listening on "); ok {
-				found <- u
-			}
-		}
-		_, _ = io.Copy(io.Discard, stderr)
-	}()
-	// The end of the output is no sign that it has gone: what Chrome started, such
-	// as its updater, holds that open for minutes.
-	exited := make(chan struct{})
-	go func() {
-		_ = cmd.Wait()
-		close(exited)
-	}()
-	stop = func() {
-		// Asked to close, Chrome takes its own temporary folder with it; a
-		// signal leaves it behind.
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if c, err := cdp.Dial(ctx, url, cdp.Options{}); err == nil {
-			_ = c.Browser().Call(ctx, "Browser.close", nil, nil)
-			defer c.Close()
-		}
-		select {
-		case <-exited:
-		case <-ctx.Done():
-			_ = cmd.Process.Signal(syscall.SIGTERM)
-		}
-		kill := time.AfterFunc(15*time.Second, func() { _ = cmd.Process.Kill() })
-		<-exited
-		kill.Stop()
-		// A helper process may still be writing as the browser leaves.
-		for range 50 {
-			if os.RemoveAll(dir) == nil {
-				return
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-	}
-	select {
-	case url = <-found:
-		return url, stop, nil
-	case <-exited:
-	case <-time.After(60 * time.Second):
-	}
-	stop()
-	return "", nil, errors.New("chrome did not say where it listens")
 }
 
 // rig is a Driver on the shared Chrome with two sites: here, which the owner
@@ -244,7 +159,18 @@ func newRig(t *testing.T) *rig {
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { close(release) })
 	r.here, r.there = srv.URL, strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
-	r.Driver = drive.New(drive.Options{URL: url, Added: func(site string) bool {
+	r.Driver = r.another()
+	// Cleanups run last first: the browser is emptied while the site still answers.
+	t.Cleanup(func() {
+		r.Detach()
+		empty(t, url)
+	})
+	return r
+}
+
+// another is a new Driver of the same Chrome.
+func (r *rig) another() *drive.Driver {
+	return drive.New(drive.Options{URL: r.url, Added: func(site string) bool {
 		r.mu.Lock()
 		added, asked := slices.Contains(r.added, site), r.asked
 		r.asked = nil
@@ -254,12 +180,6 @@ func newRig(t *testing.T) *rig {
 		}
 		return added
 	}})
-	// Cleanups run last first: the browser is emptied while the site still answers.
-	t.Cleanup(func() {
-		r.Detach()
-		empty(t, url)
-	})
-	return r
 }
 
 func (r *rig) allow(sites ...string) {
@@ -326,7 +246,7 @@ func (r *rig) lacks(text string, not ...string) {
 // ref is the number of the element that a line of the text shows so.
 func (r *rig) ref(text, element string) int {
 	r.t.Helper()
-	m := regexp.MustCompile(`(?m)^ *\[(\d+)\] ` + regexp.QuoteMeta(element)).FindStringSubmatch(text)
+	m := regexp.MustCompile(`\[(\d+)\] ` + regexp.QuoteMeta(element)).FindStringSubmatch(text)
 	if m == nil {
 		r.t.Fatalf("no %s in:\n%s", element, text)
 	}

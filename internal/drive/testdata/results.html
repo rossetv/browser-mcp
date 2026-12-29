@@ -1,0 +1,14 @@
+<!doctype html><title>Results</title>
+<style>@keyframes shimmer { to { opacity: .3 } } .wait span { display: block; height: 20px; background: #ddd; animation: shimmer 1s infinite }</style>
+<header id="words"></header>
+<form><input aria-label="Town"><button>Search</button></form><button onclick="out.textContent = 'turned'">Turn</button>
+<p id="out"></p><main id="list"></main>
+<script>
+	words.textContent = 'Words that stand on every page of the site. '.repeat(20)
+	document.forms[0].onsubmit = e => {
+		e.preventDefault()
+		history.pushState({}, '', '?town')
+		list.innerHTML = '<div class="wait" role="button" aria-label="Loading"><span></span></div>'.repeat(10)
+		if (document.forms[0][0].value !== 'Nowhere') fetch('/later').then(r => r.text()).then(t => { list.textContent = t })
+	}
+</script>

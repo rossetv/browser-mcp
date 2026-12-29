@@ -63,12 +63,16 @@ func (d *Driver) left(tab, loader string) {
 }
 
 var (
-	// secretRe is for the words of a name. A postcode, a promo code, a country
-	// code and a booking's confirmation code stay readable: a booking needs them.
-	secretRe = regexp.MustCompile(`pass ?w|pass ?code|pass ?phrase|\bpwd` +
-		`|\b(one ?time|sms|login|log in|sign in|verif[a-z]*|auth[a-z]*|2 ?fa|two factor|two step) (pass|pin|code)` +
-		`|\b[th]?otps?\b|\botc\b|\bm ?fa\b|\b2 ?fa\b|\bpin( \d+| number)?$` +
-		`|\b\d digit ([a-z]+ )?code|\bdigit \d`)
+	// secretRe is for the words of a name.
+	secretRe = regexp.MustCompile(`passw|\bpass (wo?r?d|phrase)|passphrase|\bpwd` +
+		`|\b(one ?time|sms|login|log ?in|sign ?in|verif(y|ication)|auth(enticat(e|ion|or)|ori[sz]ation)?|2 ?fa|two ?factor|two ?step) ?(pass|pin|code)` +
+		`|\b[th]?otps?\b|\botc\b|\bm ?fa\b|\b2 ?fa\b|\bdigit \d`)
+	// These are of a sign-in where nothing says what else they are for.
+	codeRe = regexp.MustCompile(`pass ?code|\bpin( \d+| number)?$|\b\d digit ([a-z]+ )?code`)
+	// otherRe is for the codes that a booking or an address needs, and so stay readable.
+	otherRe = regexp.MustCompile(`\b(\d digit )?(zip|post|postal|pin|area|region|country|city|station|airport|branch|sort|bank` +
+		`|booking|reservation|reference|ref|boarding|ticket|flight|trip|order|tracking|store|product|promo|discount|voucher|coupon|gift` +
+		`|(boarding|day|week|season|ski|travel|bus|rail|park|parking) pass) ?(code|pin)s?\b`)
 	// A code to sign in with may be called a security code too, so that alone is
 	// for a field that is not known to hold one.
 	cardCodeRe   = regexp.MustCompile(`cv[cv]|\bcvn\b|\bcsc\b|card (security|verification)|\b3 digit`)
@@ -89,7 +93,10 @@ func plainly(s string) string {
 
 // namesSecret says whether what a field is called is the name of a password or
 // of a code to sign in with.
-func namesSecret(s string) bool { return secretRe.MatchString(plainly(s)) }
+func namesSecret(s string) bool {
+	s = plainly(s)
+	return secretRe.MatchString(s) || codeRe.MatchString(otherRe.ReplaceAllString(s, ""))
+}
 
 // content is what a field holds that is not given as it stands.
 type content int
@@ -105,14 +112,16 @@ const (
 // not show what is typed in it.
 func contentOf(hides bool, names []string) content {
 	any := func(re *regexp.Regexp) bool {
-		return slices.ContainsFunc(names, func(name string) bool { return re.MatchString(plainly(name)) })
+		return slices.ContainsFunc(names, func(name string) bool {
+			return re.MatchString(otherRe.ReplaceAllString(plainly(name), ""))
+		})
 	}
 	switch {
 	case any(cardCodeRe):
 		return cardCode
 	case any(cardNumberRe):
 		return cardNumber
-	case hides || any(secretRe):
+	case hides || slices.ContainsFunc(names, namesSecret):
 		return secret
 	case any(securityRe):
 		return cardCode
@@ -300,37 +309,52 @@ func (d *Driver) blocked(address string) *Blocked {
 }
 
 // render makes the lines what is read, with the secrets in them hidden, each
-// beside the element it numbers, if any.
-func (v veil) render(lines []line) iter.Seq2[string, *numbered] {
-	return func(yield func(string, *numbered) bool) {
-		for _, l := range lines {
+// beside the elements it numbers. The texts and links of a sentence stay on one.
+func (v veil) render(lines []line) iter.Seq2[string, []*numbered] {
+	const longest = 2000 // where a sentence is broken off
+	return func(yield func(string, []*numbered) bool) {
+		var s string // not given yet, as more may follow on it
+		var gives []*numbered
+		for i, l := range lines {
 			indent := strings.Repeat("  ", min(l.depth, 12))
-			s, long := indent+l.what, l.value
+			what, long := l.what, l.value
 			if l.what == "text" {
 				long = l.name
 			} else if l.name != "" || l.what == "frame" {
-				s += " " + quote(v.mask(l.name))
+				what += " " + quote(v.mask(l.name))
 			}
 			if l.value != "" {
-				s += " value"
+				what += " value"
 			}
-			if long == "" {
-				if !yield(s+l.tail, l.gives) {
+			p := []string{""}
+			if long != "" {
+				p = pieces(v.mask(long))
+			}
+			for j, piece := range p {
+				if long != "" {
+					what += " " + quote(piece)
+				}
+				if j == 0 {
+					what += l.tail
+				}
+				follows := j == 0 && i > 0 && l.run != 0 && l.run == lines[i-1].run && len(s)+len(what) < longest &&
+					(l.what == "text" || lines[i-1].what == "text")
+				switch {
+				case follows:
+					s += " " + strings.TrimPrefix(what, "text ")
+				case s != "" && !yield(s, gives):
 					return
+				default:
+					s, gives = indent+what, nil
 				}
-				continue
+				if j == 0 && l.gives != nil {
+					gives = append(gives, l.gives)
+				}
+				what = "text"
 			}
-			gives := l.gives
-			for i, piece := range pieces(v.mask(long)) {
-				if i == 0 {
-					s += " " + quote(piece) + l.tail
-				} else {
-					s, gives = indent+"text "+quote(piece), nil
-				}
-				if !yield(s, gives) {
-					return
-				}
-			}
+		}
+		if s != "" {
+			yield(s, gives)
 		}
 	}
 }
