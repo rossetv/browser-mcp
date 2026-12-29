@@ -57,6 +57,8 @@ type browser struct {
 	at   string
 	kept string // the tabs that the end of a task leaves
 	fail error
+	// lost is what the next Resume says.
+	lost error
 	// during runs inside each call that reads or acts, with that call's context.
 	during func(context.Context)
 }
@@ -117,6 +119,13 @@ func (b *browser) Picture(ctx context.Context) ([]byte, error) {
 func (b *browser) Close(ctx context.Context) (string, error) {
 	_, err := b.note(ctx, "close")
 	return b.kept, err
+}
+func (b *browser) Resume(context.Context) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	lost := b.lost
+	b.lost = nil
+	return lost
 }
 func (b *browser) Where() (string, bool) {
 	b.mu.Lock()
@@ -540,6 +549,28 @@ func TestTheLinkHandsOverAndTheWaitEndsWithThePageTheyLeft(t *testing.T) {
 	a := r.call("wait_for_person", args)
 	if a.failed || !strings.Contains(a.text, "gave the browser back") || !strings.Contains(a.text, "secret-page") {
 		t.Errorf("after the hand-back: %+v", a)
+	}
+}
+
+func TestALinkIsGivenWithWhatWentWhenChromeWasStartedAgain(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	args := map[string]any{"task": r.open(), "site": "harbourstays.example"}
+	r.browser.lost = &drive.Restarted{Gone: "The clean window is gone."}
+	if a := r.call("ask_person", map[string]any{"task": args["task"], "site": "nowhere"}); !a.failed || !strings.Contains(a.text, "The clean window is gone.") {
+		t.Errorf("lost with a link that was refused: %+v", a)
+	}
+	r.browser.lost = &drive.Restarted{Gone: "The clean window is gone."}
+	a := r.call("ask_person", args)
+	if link(t, a); a.failed || !strings.Contains(a.text, "The clean window is gone.") {
+		t.Errorf("%+v", a)
+	}
+	if a := r.call("ask_person", args); strings.Contains(a.text, "clean window") {
+		t.Errorf("said again: %+v", a)
+	}
+	r.browser.lost = drive.ErrStarting
+	if a := r.call("ask_person", args); !a.failed || strings.Contains(a.text, "?ask=") {
+		t.Errorf("a link to no page: %+v", a)
 	}
 }
 

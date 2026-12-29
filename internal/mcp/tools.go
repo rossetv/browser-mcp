@@ -252,15 +252,34 @@ func (s *server) open(ctx context.Context, in openIn) *sdk.CallToolResult {
 }
 
 func (s *server) ask(ctx context.Context, in askIn) *sdk.CallToolResult {
+	var restarted *drive.Restarted
+	// The person sees what there is then, so a restart that is not told now never is.
+	res := s.use(ctx, in.Task, reads, func(ctx context.Context) (*sdk.CallToolResult, error) {
+		if err := s.Browser.Resume(ctx); !errors.As(err, &restarted) {
+			return nil, err
+		}
+		return nil, nil
+	})
+	if res != nil {
+		return res
+	}
 	id, err := s.Wheel.Ask(ctx, in.Task, in.Site)
 	if err != nil {
-		return s.refused(err, in.Task)
+		res := s.refused(err, in.Task)
+		if restarted != nil {
+			res.Content = append(res.Content, &sdk.TextContent{Text: restarted.Gone})
+		}
+		return res
 	}
 	s.mu.Lock()
 	s.waitTask, s.waits = in.Task, 0
 	s.mu.Unlock()
 	address := s.link + "?ask=" + url.QueryEscape(id)
-	return say("Write this link in the chat, exactly:\n" + address + "\n" +
+	said := ""
+	if restarted != nil {
+		said = restarted.ForLink() + "\n"
+	}
+	return say(said + "Write this link in the chat, exactly:\n" + address + "\n" +
 		"With it, tell the person what the page needs from them, for example: \"Open this link on your phone, " +
 		"sign in on the page you see, then press Give back to Claude. If I have stopped waiting by then, write " +
 		"done here.\"\nThen call wait_for_person. The link works once, for an hour.")

@@ -52,7 +52,7 @@ func (d *Driver) Read(ctx context.Context, part int) (string, error) {
 	l, err := d.resume(ctx)
 	var restarted *Restarted
 	if errors.As(err, &restarted) && restarted.back {
-		d.note(restarted.gone)
+		d.note(restarted.Gone)
 	} else if err != nil {
 		return "", err
 	}

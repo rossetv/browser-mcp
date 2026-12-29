@@ -50,6 +50,8 @@ type Browser interface {
 	Picture(ctx context.Context) ([]byte, error)
 	// Close ends the task, and lists the tabs that it leaves open.
 	Close(ctx context.Context) (kept string, err error)
+	// Resume gives a *drive.Restarted if Chrome was started again and nothing has said so yet.
+	Resume(ctx context.Context) error
 	Where() (address string, clean bool)
 	Tab(ctx context.Context) (address, target string, err error)
 	Attach(ctx context.Context, target string) error

@@ -148,6 +148,7 @@ type Driver struct {
 	following bool
 	grew      bool // a page opened a tab since makeRoom last looked
 	lost      *lost
+	went      map[string]tab // the tabs of a Chrome that is gone, by address
 	refs      map[refKey]int
 	byRef     map[int]ref // as last given to Claude
 	lastRef   int         // never goes back, so that no number comes to mean another thing
@@ -1033,6 +1034,9 @@ func (d *Driver) web(ctx context.Context, l *link) ([]cdp.TargetInfo, error) {
 		if known := d.tabOf(t.TargetID); known.n == 0 {
 			d.lastTab++
 			known.n = d.lastTab
+			if was, ok := d.went[t.URL]; ok && known.earlier {
+				known.earlier, known.theirs, known.filled, known.pressed = was.earlier, was.theirs, was.filled, was.pressed
+			}
 		}
 		web = append(web, t)
 	}
@@ -1112,7 +1116,7 @@ func (d *Driver) pick(ctx context.Context, l *link) (*page, error) {
 		}
 	}
 	d.mu.Lock()
-	d.current = pick
+	d.current, d.lost = pick, nil
 	d.mu.Unlock()
 	return d.pageOf(ctx, l, pick)
 }
@@ -1294,11 +1298,12 @@ func (d *Driver) Opened(target string) bool {
 }
 
 // Tab is the address of the page Claude is on, and the target id of its tab,
-// which is "" in the clean window: that is no tab for the person. It waits only
+// which is "" in the clean window: that is no tab for the person. After a new
+// start of Chrome it is the address of the page that went. It waits only
 // where the connection was cut since, and must be made again to know.
 func (d *Driver) Tab(ctx context.Context) (address, target string, err error) {
 	d.mu.Lock()
-	cut := d.current != "" && d.live() == nil
+	cut := (d.current != "" || d.lost != nil) && d.live() == nil
 	d.mu.Unlock()
 	if cut {
 		ctx, done := d.begin(ctx)
@@ -1315,6 +1320,8 @@ func (d *Driver) Tab(ctx context.Context) (address, target string, err error) {
 	}
 	p := l.pages[d.current]
 	switch {
+	case p == nil && d.lost != nil:
+		return d.lost.address, "", nil
 	case p == nil:
 		return "", "", nil
 	case d.isClean(p.context):
@@ -1456,6 +1463,10 @@ func (d *Driver) Close(ctx context.Context) (kept string, err error) {
 		defer d.mu.Unlock()
 		for _, t := range d.tabs {
 			t.earlier = true
+		}
+		for address, t := range d.went {
+			t.earlier = true
+			d.went[address] = t
 		}
 		// The next task has lost nothing.
 		d.lost = nil

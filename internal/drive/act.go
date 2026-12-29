@@ -29,7 +29,7 @@ func (d *Driver) Open(ctx context.Context, address string) (string, error) {
 	l, err := d.resume(ctx)
 	var restarted *Restarted
 	if errors.As(err, &restarted) {
-		d.note(restarted.gone)
+		d.note(restarted.Gone)
 	} else if err != nil {
 		return "", err
 	}
@@ -140,7 +140,7 @@ func (d *Driver) tabFor(ctx context.Context, l *link, clean bool) (*page, error)
 // activate shows a tab, which is of the task at hand from then on.
 func (d *Driver) activate(ctx context.Context, l *link, p *page) error {
 	d.mu.Lock()
-	d.current = p.id
+	d.current, d.lost = p.id, nil
 	d.tabOf(p.id).earlier = false
 	d.mu.Unlock()
 	return d.raise(ctx, l, p.id)
