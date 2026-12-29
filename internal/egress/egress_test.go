@@ -281,6 +281,26 @@ func TestANameThatChangesItsAnswerCannotPass(t *testing.T) {
 	}
 }
 
+func TestTheProxysOwnAnswersAloneAreMarked(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(Own, "1")
+		_, _ = io.WriteString(w, Refused)
+	}))
+	defer site.Close()
+	_, dns := startDNS(t, map[string][]string{"home.example": {"10.11.12.13"}, "down.example": {public}})
+	h := start(t, Options{Resolvers: []string{dns}, Map: map[string]string{"site.example": site.Listener.Addr().String()}})
+	for address, own := range map[string]bool{"http://10.11.12.13/": true, "http://home.example/": true, "http://down.example/": true, "http://site.example/": false} {
+		res, err := h.client.Get(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if got := res.Header.Get(Own) != ""; got != own {
+			t.Errorf("%s: marked %v, want %v", address, got, own)
+		}
+	}
+}
+
 func TestARedirectHomeIsRefused(t *testing.T) {
 	site := httptest.NewServer(http.RedirectHandler("http://10.11.12.13/admin", http.StatusFound))
 	defer site.Close()
@@ -288,7 +308,7 @@ func TestARedirectHomeIsRefused(t *testing.T) {
 
 	status, body := h.get(t, "http://site.example/")
 
-	if status != http.StatusForbidden || !strings.Contains(body, refusal) {
+	if status != http.StatusForbidden || !strings.Contains(body, Refused) {
 		t.Errorf("status %d, body %q", status, body)
 	}
 	if got := h.addresses(); !slices.Equal(got, []string{"10.11.12.13:80"}) {
@@ -501,7 +521,7 @@ func TestARefusalIsCountedAndNamesNoSite(t *testing.T) {
 	status, body := h.get(t, "http://secret.example/path")
 	h.connect(t, "secret.example:443")
 
-	if status != http.StatusForbidden || strings.TrimSpace(body) != refusal {
+	if status != http.StatusForbidden || strings.TrimSpace(body) != Refused {
 		t.Errorf("status %d, body %q", status, body)
 	}
 	if got := h.logs.String(); got != "" {

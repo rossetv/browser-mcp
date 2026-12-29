@@ -225,6 +225,11 @@ def main():
     shows("a page again", SITE, True)
     shows("a site that is not found gives a page of Chrome's own", "https://nowhere.example/", False)
 
+    shows("a page once more", SITE, True)
+    shows("what the proxy says itself is no page of the site", "http://refused.example/", False)
+    go("'#part'")
+    extension.wait("nor is a part of it", lambda s: s["page"] and s["page"]["url"] == "http://refused.example/#part" and not s["page"]["loaded"])
+
     def in_front(what, target):
         return extension.wait(what, lambda s: s["page"] and s["page"]["target"] == target)
 

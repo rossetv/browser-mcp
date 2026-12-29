@@ -24,6 +24,7 @@ import (
 
 	"browser-mcp/internal/cdp"
 	"browser-mcp/internal/drive"
+	"browser-mcp/internal/egress"
 	"browser-mcp/internal/testchrome"
 )
 
@@ -118,6 +119,12 @@ func newRig(t *testing.T) *rig {
 				_, _ = io.WriteString(w, "forty rooms found, from the first of March to the last")
 			case <-release:
 			}
+			return
+		case "/refused":
+			http.Error(w, egress.Refused, http.StatusForbidden)
+			return
+		case "/unreached":
+			http.Error(w, egress.Unreached, http.StatusBadGateway)
 			return
 		case "/nothing":
 			w.WriteHeader(http.StatusNoContent)

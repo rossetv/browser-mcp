@@ -720,6 +720,23 @@ func (r *rig) leaves(address string) {
 	r.attach(tab)
 }
 
+func TestAPageOfTheProxysOwnIsNotTheSites(t *testing.T) {
+	for _, path := range []string{"/refused", "/unreached"} {
+		t.Run(path, func(t *testing.T) {
+			r := newRig(t)
+			got := r.ok(r.Open(r.ctx, r.here+path))
+			r.has(got, "did not load", strconv.Quote(r.here+path), "private network")
+			r.lacks(got, "Page, part")
+
+			// Nor where the person left it, on a site not added.
+			r.leaves(r.there + path + "?who=sam")
+			got = r.ok(r.Read(r.ctx, 1))
+			r.has(got, "did not load", `"localhost"`)
+			r.lacks(got, "ask_person", "open_page to see it", "who=sam")
+		})
+	}
+}
+
 func TestAPageThatDidNotLoadIsToldByWhereItWasToGo(t *testing.T) {
 	r := newRig(t)
 	r.ok(r.Open(r.ctx, r.here+"/next"))

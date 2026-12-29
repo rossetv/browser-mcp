@@ -24,7 +24,13 @@ import (
 const Port = "3128"
 
 const (
-	refusal    = "The browser may not open this address."
+	// Refused and Unreached are what a page says that the proxy answers in a site's place.
+	Refused   = "The browser may not open this address."
+	Unreached = "The address could not be reached."
+	// Own is the header of such an answer, which none from a site gets through with.
+	// The extension looks for it.
+	Own = "Browser-Mcp-Own"
+
 	homesEvery = 5 * time.Minute
 	homesRetry = 5 * time.Second // while a home has never been looked up
 	countEvery = time.Minute
@@ -213,6 +219,10 @@ func (p *proxy) handler(transport http.RoundTripper) http.Handler {
 			r.Out.Host = r.In.URL.Host
 			r.Out.URL.RawQuery = r.In.URL.RawQuery
 		},
+		ModifyResponse: func(r *http.Response) error {
+			r.Header.Del(Own)
+			return nil
+		},
 		Transport:     transport,
 		FlushInterval: -1,
 		ErrorLog:      quiet,
@@ -231,12 +241,13 @@ func (p *proxy) handler(transport http.RoundTripper) http.Handler {
 }
 
 func (p *proxy) fail(w http.ResponseWriter, err error) {
+	w.Header().Set(Own, "1")
 	if !errors.Is(err, errRefused) {
-		http.Error(w, "The address could not be reached.", http.StatusBadGateway)
+		http.Error(w, Unreached, http.StatusBadGateway)
 		return
 	}
 	p.refusals.Add(1)
-	http.Error(w, refusal, http.StatusForbidden)
+	http.Error(w, Refused, http.StatusForbidden)
 }
 
 func (p *proxy) tunnel(w http.ResponseWriter, r *http.Request) {

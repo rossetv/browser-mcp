@@ -1192,7 +1192,7 @@ func (d *Driver) frames(ctx context.Context, p *page, s *cdp.Session) (frameTree
 	return r.FrameTree, nil
 }
 
-// notLoaded is for a page of Chrome's own in place of the one asked for.
+// notLoaded is for a page of Chrome's or the proxy's own in place of the one asked for.
 type notLoaded struct{ address string }
 
 func (n *notLoaded) Error() string {
@@ -1202,6 +1202,12 @@ func (n *notLoaded) Error() string {
 	return "this page did not load: " + quote(n.address) + " could not be reached, or gave no page. The address may be wrong, " +
 		"its site may be down, or it is inside a private network, which this browser does not open."
 }
+
+// proxysOwn says that the document is an answer of the proxy's in a site's place.
+const proxysOwn = `function() {
+	return this.contentType === 'text/plain' &&
+		['` + egress.Refused + `', '` + egress.Unreached + `'].includes(this.body?.textContent.trim())
+}`
 
 // check is the second lock: before anything of a signed-in page is given or
 // touched, its top document must be of an added site. It returns that document.
@@ -1221,6 +1227,16 @@ func (d *Driver) check(ctx context.Context, p *page) (frame, error) {
 		f.URL += f.Fragment
 	}
 	crash := p.s.Crashed()
+	// Over https the proxy can put nothing in a site's place.
+	if !open && !crash && strings.HasPrefix(f.URL, "http://") {
+		var own bool
+		if err := d.onDocument(ctx, p, proxysOwn, &own); errors.Is(err, ErrDialog) {
+			return f, err
+		}
+		if own {
+			f.Failed = f.URL
+		}
+	}
 	if f.Failed != "" {
 		d.mu.Lock()
 		p.failed, p.loaded = f.Failed, false
