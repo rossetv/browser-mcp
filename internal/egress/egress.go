@@ -37,7 +37,8 @@ type Options struct {
 	Resolvers []string
 	// BlockedSites are names that are refused together with their sub-domains.
 	BlockedSites []string
-	// BlockedHomes are names whose addresses are refused.
+	// BlockedHomes are names whose addresses are refused, and addresses or prefixes as
+	// HomeAddress reads them.
 	BlockedHomes []string
 	// Map sends a made-up name, in lower case, to a test "host:port", unjudged.
 	// It is for tests and the sample site: no setting may ever fill it.
@@ -56,13 +57,38 @@ var refusedRanges = func() (ranges []netip.Prefix) {
 	return ranges
 }()
 
+// NeverHome says that no site sees a home at this address, and that it is not connected to in any
+// case: it is private, or otherwise not the public internet's.
+func NeverHome(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if ip.Is4() {
+		return slices.ContainsFunc(refusedRanges, func(r netip.Prefix) bool { return r.Contains(ip) })
+	}
+	return !ip.IsGlobalUnicast() || ip.IsPrivate()
+}
+
+// HomeAddress reads a blocked home written as an IPv4 or IPv6 address, or as an IPv6 prefix.
+func HomeAddress(s string) (netip.Prefix, bool) {
+	if ip, err := netip.ParseAddr(s); err == nil && ip.Zone() == "" {
+		ip = ip.Unmap()
+		return netip.PrefixFrom(ip, ip.BitLen()), true
+	}
+	prefix, err := netip.ParsePrefix(s)
+	if err != nil || !prefix.Addr().Is6() || prefix.Addr().Is4In6() {
+		return netip.Prefix{}, false
+	}
+	return prefix.Masked(), true
+}
+
 var errRefused = errors.New("refused")
 
 type proxy struct {
 	resolvers []*net.Resolver
 	sites     []string
-	homes     []string
+	homes     []string // the names to look up
+	addresses []netip.Addr
 	mapped    map[string]string
+	problem   string // what was last logged about the homes
 
 	mu    sync.RWMutex
 	known map[string][]netip.Addr // a home's addresses, once it has been looked up
@@ -133,10 +159,21 @@ func newProxy(o Options) (*proxy, error) {
 		})
 	}
 
+	var homes []string
+	for _, entry := range o.BlockedHomes {
+		address, ok := HomeAddress(strings.TrimSpace(entry))
+		switch {
+		case !ok:
+			homes = append(homes, entry)
+		case address.Addr().Is4():
+			p.addresses = append(p.addresses, address.Addr())
+		}
+		// An IPv6 one needs nothing kept: no IPv6 address is ever connected to.
+	}
 	for _, list := range []struct {
 		from []string
 		to   *[]string
-	}{{o.BlockedSites, &p.sites}, {o.BlockedHomes, &p.homes}} {
+	}{{o.BlockedSites, &p.sites}, {homes, &p.homes}} {
 		for _, entry := range list.from {
 			name, ok := normalise(strings.TrimSpace(entry))
 			if !ok {
@@ -174,6 +211,9 @@ func (p *proxy) serve(ctx context.Context, ln net.Listener) error {
 		ReadHeaderTimeout: p.headerTimeout,
 		IdleTimeout:       2 * time.Minute,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+	if len(p.homes) == 0 && len(p.addresses) == 0 {
+		p.log.Print("egress: the home's own public address is not blocked: if this server is at home, set BROWSER_MCP_BLOCKED_HOMES")
 	}
 	go p.watchHomes(ctx)
 	go p.countRefusals(ctx)
@@ -293,7 +333,7 @@ func (p *proxy) judge(_, address string, _ syscall.RawConn) error {
 	if err != nil || !ip.Is4() {
 		return errRefused
 	}
-	if slices.ContainsFunc(refusedRanges, func(r netip.Prefix) bool { return r.Contains(ip) }) {
+	if NeverHome(ip) || slices.Contains(p.addresses, ip) {
 		return errRefused
 	}
 	p.mu.RLock()
@@ -330,21 +370,38 @@ func (p *proxy) lookup(ctx context.Context, name string) (addresses []netip.Addr
 	return addresses, err
 }
 
-// lookHomes looks every blocked home up once. One that fails keeps what it had.
+// lookHomes looks every blocked home up once. One that fails keeps what it had, and an answer that
+// is not a public address is a failure: a DNS server at home gives the address inside.
 func (p *proxy) lookHomes(ctx context.Context) {
-	failed := 0
+	failed, private := 0, 0
 	for _, home := range p.homes {
 		addresses, err := p.lookup(ctx, home)
 		if err != nil {
 			failed++
 			continue
 		}
+		if addresses = slices.DeleteFunc(addresses, NeverHome); len(addresses) == 0 {
+			private++
+			continue
+		}
 		p.mu.Lock()
 		p.known[home] = addresses
 		p.mu.Unlock()
 	}
-	if failed > 0 && ctx.Err() == nil {
-		p.log.Printf("egress: %d of %d blocked homes could not be looked up", failed, len(p.homes))
+	var problems []string
+	if failed > 0 {
+		problems = append(problems, fmt.Sprintf("%d of %d blocked homes could not be looked up", failed, len(p.homes)))
+	}
+	if private > 0 {
+		problems = append(problems, fmt.Sprintf("%d of %d blocked homes gave only a private address, not the one sites see: "+
+			"set the address itself, or a BROWSER_MCP_RESOLVER that gives it", private, len(p.homes)))
+	}
+	// Said when it changes, not at every look.
+	if problem := strings.Join(problems, "; "); problem != p.problem && ctx.Err() == nil {
+		p.problem = problem
+		if problem != "" {
+			p.log.Print("egress: " + problem)
+		}
 	}
 }
 

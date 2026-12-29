@@ -26,7 +26,8 @@ const public = "93.184.216.34"
 
 var errStop = errors.New("judged public, and stopped before a packet left")
 
-// fakeDNS answers A queries from answers, one entry a query, the last one for ever.
+// fakeDNS answers A queries from answers, one entry a query, the last one for ever. An entry may
+// hold several addresses, separated by spaces.
 type fakeDNS struct {
 	mu      sync.Mutex
 	answers map[string][]string
@@ -67,10 +68,12 @@ func startDNS(t *testing.T, answers map[string][]string) (*fakeDNS, string) {
 			if len(ips) == 0 {
 				m.RCode = dnsmessage.RCodeNameError
 			} else if q.Type == dnsmessage.TypeA {
-				m.Answers = []dnsmessage.Resource{{
-					Header: dnsmessage.ResourceHeader{Name: q.Name, Type: q.Type, Class: q.Class},
-					Body:   &dnsmessage.AResource{A: netip.MustParseAddr(ips[0]).As4()},
-				}}
+				for _, ip := range strings.Fields(ips[0]) {
+					m.Answers = append(m.Answers, dnsmessage.Resource{
+						Header: dnsmessage.ResourceHeader{Name: q.Name, Type: q.Type, Class: q.Class},
+						Body:   &dnsmessage.AResource{A: netip.MustParseAddr(ip).As4()},
+					})
+				}
 				if len(ips) > 1 {
 					f.answers[name] = ips[1:]
 				}
@@ -415,6 +418,67 @@ func TestEverythingIsRefusedUntilEachHomeIsKnownAndThenItsAddressToo(t *testing.
 	}
 }
 
+func TestABlockedHomesAddressIsRefusedWithoutALookup(t *testing.T) {
+	const home = "198.41.0.4"
+	_, dns := startDNS(t, map[string][]string{"back.example": {home}, "site.example": {public}})
+	h := start(t, Options{Resolvers: []string{dns}, BlockedHomes: []string{home, "2001:db8::1", "2001:db8:1::/56"}})
+
+	for _, authority := range []string{home + ":443", "back.example:443", "[::ffff:" + home + "]:443", "[2001:db8:1::5]:443"} {
+		if _, _, status := h.connect(t, authority); status != http.StatusForbidden {
+			t.Errorf("%s: status %d", authority, status)
+		}
+	}
+	// Anything else is open at once.
+	h.connect(t, "site.example:443")
+	if got := h.addresses(); !slices.Contains(got, public+":443") {
+		t.Errorf("judged %v", got)
+	}
+}
+
+func TestAPrivateAnswerForAHomeKeepsTheWayShutAndSaysSoOnce(t *testing.T) {
+	const home = "198.41.0.4"
+	f, dns := startDNS(t, map[string][]string{"home.example": {"10.11.12.13"}})
+	p, err := newProxy(Options{Resolvers: []string{dns}, BlockedHomes: []string{"home.example"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := &lockedBuffer{}
+	p.log = log.New(logs, "", 0)
+
+	p.lookHomes(context.Background())
+	p.lookHomes(context.Background())
+	if p.homesKnown() {
+		t.Error("a private answer counted as the home's address")
+	}
+	if got := logs.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "private") {
+		t.Errorf("logged %q", got)
+	}
+
+	f.set("home.example", "10.11.12.13 "+home)
+	p.lookHomes(context.Background())
+	if !p.homesKnown() || p.judge("tcp4", home+":443", nil) == nil {
+		t.Error("the public one of two answers was not blocked")
+	}
+}
+
+// A home with only an IPv6 entry still has its IPv4 address open.
+func TestTheStartSaysWhenNoIPv4AddressOfAHomeIsBlocked(t *testing.T) {
+	for name, c := range map[string]struct {
+		homes []string
+		said  bool
+	}{
+		"nothing set":     {nil, true},
+		"only IPv6":       {[]string{"2001:db8:1::/56"}, true},
+		"an IPv4 address": {[]string{"198.41.0.4"}, false},
+	} {
+		h := start(t, Options{BlockedHomes: c.homes})
+		h.connect(t, "10.11.12.13:443") // once it answers, it has started
+		if got := h.logs.String(); strings.Contains(got, "not blocked") != c.said {
+			t.Errorf("%s: logged %q", name, got)
+		}
+	}
+}
+
 func TestTheNextResolverIsAskedWhenOneDoesNotAnswer(t *testing.T) {
 	gone, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
@@ -433,7 +497,8 @@ func TestTheNextResolverIsAskedWhenOneDoesNotAnswer(t *testing.T) {
 }
 
 func TestARefusalIsCountedAndNamesNoSite(t *testing.T) {
-	h := start(t, Options{BlockedSites: []string{"secret.example"}})
+	// The home keeps the start from having anything to say.
+	h := start(t, Options{BlockedSites: []string{"secret.example"}, BlockedHomes: []string{"198.41.0.4"}})
 
 	status, body := h.get(t, "http://secret.example/path")
 	h.connect(t, "secret.example:443")

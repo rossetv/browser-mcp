@@ -37,6 +37,8 @@ var (
 	nameForm     = regexp.MustCompile(`^[a-z0-9_-]+(\.[a-z0-9_-]+)*$`)
 	// A name whose last label has a letter, so that an IP address is not taken for one.
 	hostForm = regexp.MustCompile(`^([a-z0-9_-]+\.)+[a-z0-9_-]*[a-z][a-z0-9_-]*$`)
+	// An IPv4 address written as fewer or other numbers, as a browser would read it.
+	numberForm = regexp.MustCompile(`(^|\.)([0-9]+|0x[0-9a-f]*)$`)
 )
 
 // Gate is what the gate needs.
@@ -87,13 +89,16 @@ func (r *reader) required(name string, good func(string) bool, want string) stri
 	return ""
 }
 
-// list gives the entries, split at commas and spaces, each made by clean, which refuses one with "".
-func (r *reader) list(name string, clean func(string) string, want string) []string {
+// list gives the entries, split at commas and spaces, each made by clean, which refuses one with ""
+// and may say what is wrong with it beyond not being what is wanted.
+func (r *reader) list(name string, clean func(string) (entry, why string), want string) []string {
 	var entries []string
 	for _, field := range strings.FieldsFunc(r.get(name), func(c rune) bool {
 		return c == ',' || c == ' ' || c == '\t' || c == '\n' || c == '\r'
 	}) {
-		switch entry := clean(field); {
+		switch entry, why := clean(field); {
+		case why != "":
+			r.bad(name, "is wrong: "+why)
 		case entry == "":
 			r.bad(name, "is wrong: each entry must be "+want)
 		case isExample(entry):
@@ -146,18 +151,9 @@ func loadGate(getenv func(string) string) (Gate, error) {
 func loadEgress(getenv func(string) string) (egress.Options, error) {
 	r := &reader{getenv: getenv}
 	site := r.site()
-	name := func(form *regexp.Regexp) func(string) string {
-		return func(v string) string {
-			v = strings.TrimRight(strings.ToLower(v), ".")
-			if !form.MatchString(v) {
-				return ""
-			}
-			return v
-		}
-	}
 	o := egress.Options{
-		BlockedSites: r.list("BLOCKED_SITES", name(nameForm), "a bare host name, in punycode if it is not ASCII"),
-		BlockedHomes: r.list("BLOCKED_HOMES", name(hostForm), "a host name that can be looked up, not an address"),
+		BlockedSites: r.list("BLOCKED_SITES", blockedSite, "a bare host name, in punycode if it is not ASCII"),
+		BlockedHomes: r.list("BLOCKED_HOMES", blockedHome, "a host name that can be looked up, an IP address, or an IPv6 prefix"),
 		Resolvers:    r.list("RESOLVER", resolver, "the IPv4 address of a DNS server, with a port if it is not 53"),
 	}
 	if err := r.err(); err != nil {
@@ -178,15 +174,44 @@ func loadEgress(getenv func(string) string) (egress.Options, error) {
 	return o, nil
 }
 
+// blockedSite refuses an address however it is written: a name that leads to it would pass.
+func blockedSite(v string) (string, string) {
+	v = strings.TrimRight(strings.ToLower(v), ".")
+	if _, ok := egress.HomeAddress(v); ok || numberForm.MatchString(v) {
+		return "", "an entry is an IP address, which a name leading there would pass: put it in " + prefix + "BLOCKED_HOMES"
+	}
+	if !nameForm.MatchString(v) {
+		return "", ""
+	}
+	return v, ""
+}
+
+func blockedHome(v string) (string, string) {
+	v = strings.TrimRight(strings.ToLower(v), ".")
+	if address, ok := egress.HomeAddress(v); ok {
+		switch {
+		case egress.NeverHome(address.Addr()):
+			return "", "an entry is a private or reserved address, which is refused anyway: give the public address that sites see for your home"
+		case address.IsSingleIP():
+			return address.Addr().String(), ""
+		}
+		return address.String(), ""
+	}
+	if !hostForm.MatchString(v) {
+		return "", ""
+	}
+	return v, ""
+}
+
 // resolver refuses a name, which would be looked up by Docker's resolver, that knows the other containers.
-func resolver(v string) string {
+func resolver(v string) (string, string) {
 	if a, err := netip.ParseAddr(v); err == nil && a.Is4() {
-		return v
+		return v, ""
 	}
 	if a, err := netip.ParseAddrPort(v); err == nil && a.Addr().Is4() && a.Port() != 0 {
-		return v
+		return v, ""
 	}
-	return ""
+	return "", ""
 }
 
 func loadUpdateHour(getenv func(string) string) (int, error) {
