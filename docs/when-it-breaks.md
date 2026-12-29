@@ -20,7 +20,7 @@ Run `docker compose` commands in `deploy/`. `docker compose ps` shows which serv
 | A link from Claude does not give you control | It is older than an hour, already used or replaced: press **Take control** |
 | "Claude still has control. Try again." | Press the button again |
 | "In use on your other page." | Press **Take control** here |
-| "Chrome has not been updated for a week." | `docker compose logs updater` |
+| "Chrome has not been updated for a week." | `docker compose logs updater`. If the new Chrome failed its trial, [update the program](hosting.md#update), then `docker compose exec updater rm /chrome/failed && docker compose restart updater` to try it again |
 | "Connection lost" | It reconnects by itself; if not, press **Reload**, to sign in to Cloudflare again. Still lost: `docker compose ps` |
 | "Hold the field and choose Paste" | Your phone did not let the page read the clipboard: paste in the field |
 

@@ -174,7 +174,8 @@ func writeLine(path, s string) error {
 	return os.Rename(tmp, path)
 }
 
-// check brings Chrome up to date and records that it did.
+// check brings Chrome up to date and records that it did. It records nothing where
+// the version on offer is left out for having failed, so that Health tells in the end.
 func (o Options) check(ctx context.Context) error {
 	work := filepath.Join(o.Dir, ".work")
 	if err := os.RemoveAll(work); err != nil {
@@ -226,6 +227,7 @@ func (o Options) check(ctx context.Context) error {
 	// It is tried again when a newer one is offered.
 	case missing == nil && strings.TrimSpace(string(failed)) == offered:
 		slog.Warn("kept Chrome, as the version on offer failed its trial", "current", current, "offered", offered)
+		return nil
 	default:
 		if _, err := apt("download", pkg); err != nil {
 			return err

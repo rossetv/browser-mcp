@@ -452,6 +452,14 @@ func TestAVersionThatFailedItsTrialIsNotFetchedAgain(t *testing.T) {
 	f.mustCheck()
 
 	f.want("100.0.0.1-1 checked current", "100.0.0.1-1")
+	// Chrome is behind what is on offer, so this is no check that worked.
+	if got := f.checked(); got != "2027-01-10T12:00:00Z\n" {
+		t.Errorf("checked holds %q", got)
+	}
+
+	// With nothing newer than the Chrome in use on offer, it is.
+	f.offer("100.0.0.1-1")
+	f.mustCheck()
 	if got := f.checked(); got != "2027-01-11T12:00:00Z\n" {
 		t.Errorf("checked holds %q", got)
 	}
@@ -478,4 +486,30 @@ func TestWithoutAChromeAVersionThatFailedIsFetchedAgain(t *testing.T) {
 	f.mustCheck()
 
 	f.want("100.0.0.1-1 checked current", "100.0.0.1-1")
+}
+
+func TestATrialCutShortByAStopIsNotAFailedOne(t *testing.T) {
+	f := newFake(t)
+	trying := filepath.Join(f.ctl, "trying")
+	f.chrome(": >'" + trying + "'; exec sleep 60")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- f.o.withDefaults().check(ctx) }()
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(trying); err == nil {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the trial never began")
+		}
+	}
+	cancel()
+
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.o.Dir, "failed")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the version was recorded as failed: %v", err)
+	}
 }
