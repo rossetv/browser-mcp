@@ -398,6 +398,10 @@ func TestAResultReadWhileControlWasTakenIsNotGivenOut(t *testing.T) {
 			strings.Contains(a.text, "secret-page") || a.images != 0 {
 			t.Errorf("%s: %+v", tool, a)
 		}
+		// That it was done is no secret, and a second time could pay twice.
+		if strings.Contains(a.text, "Do not do it again") != (tool == "click") {
+			t.Errorf("%s: %+v", tool, a)
+		}
 	}
 }
 
@@ -414,7 +418,7 @@ func TestOneConversationAtATimeAndAFailedOpenKeepsItsTaskWord(t *testing.T) {
 	r.browser.fail = nil
 
 	second := r.call("open_page", map[string]any{"url": "https://other.example/"})
-	if !second.failed || !strings.HasPrefix(second.text, "Another conversation") {
+	if !second.failed || !strings.HasPrefix(second.text, "Another conversation") || !strings.Contains(second.text, "pass the task word") {
 		t.Errorf("a second conversation: %+v", second)
 	}
 	if got := r.call("read_page", map[string]any{"task": "made-up"}); !strings.HasPrefix(got.text, "Another conversation") {

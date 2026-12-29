@@ -14,7 +14,7 @@ import (
 const instructions = `These tools use a real Chrome on the person's own server. It stays signed in to the sites they signed in to.
 
 How to work:
-- Start with open_page. It gives a task word: pass it as "task" in every other call, and in later open_page calls of the same task.
+- Start with open_page. It gives a task word: pass it as "task" in every other call, later open_page calls too, until you have called finish.
 - A page comes back as text, with [n] beside each thing you can act on. Act with click, fill, choose, press_key and scroll, which give the new page. screenshot shows what the page looks like.
 - When the request is done, call finish. Until then, or until you have not used the browser for 20 minutes, other conversations cannot use it.
 
@@ -66,8 +66,9 @@ func (s *server) refused(why error, task string) *sdk.CallToolResult {
 		return problem("locked", "The browser is locked: you cannot see or use it. Only the person can unlock it, "+
 			`with "Unlock" on their page, `+s.link+" . Tell them, and try again once they write that they have.")
 	case errors.Is(why, wheel.ErrBusy):
-		return problem("busy", "Another conversation is using the browser. It is free once that one calls finish, "+
-			"or has left it alone for 20 minutes. Tell the person, and try again when they ask.")
+		return problem("busy", "Another conversation is using the browser. If it was this one that opened it, pass the "+
+			"task word you were given. If not, it is free once that one calls finish, "+
+			"or has left it alone for 20 minutes: tell the person, and try again when they ask.")
 	case errors.Is(why, wheel.ErrEnded):
 		return problem("ended", "This task has ended, finished or left alone too long, and its clean window is "+
 			"forgotten. Call open_page without a task to start again.")
@@ -94,8 +95,9 @@ func (s *server) failed(err error) *sdk.CallToolResult {
 	return problem("failed", "That did not work: "+err.Error()+"\nCall read_page to see where the page is now.")
 }
 
-// use runs a call as the task's, and gives out what it returned only if Claude kept control all through it.
-func (s *server) use(ctx context.Context, task string, run func(context.Context) (*sdk.CallToolResult, error)) *sdk.CallToolResult {
+// use runs a call as the task's, and gives out what it returned only if Claude kept control all through it. That
+// something was sent before is always said, or it could be sent again.
+func (s *server) use(ctx context.Context, task string, k kind, run func(context.Context) (*sdk.CallToolResult, error)) *sdk.CallToolResult {
 	ctx, done, err := s.Wheel.Use(ctx, task)
 	if err != nil {
 		return s.refused(err, task)
@@ -103,7 +105,13 @@ func (s *server) use(ctx context.Context, task string, run func(context.Context)
 	defer func() { _ = done() }()
 	res, err := run(ctx)
 	if why := done(); why != nil {
-		return s.refused(why, task)
+		refusal := s.refused(why, task)
+		var sent *drive.Sent
+		if k == acts && err == nil || errors.As(err, &sent) {
+			refusal.Content = append(refusal.Content, &sdk.TextContent{Text: "Before that, your last act was sent to the " +
+				"page and most likely done. Do not do it again: once you have control, call read_page to see what came of it."})
+		}
+		return refusal
 	}
 	if err != nil {
 		return s.failed(err)
@@ -112,8 +120,8 @@ func (s *server) use(ctx context.Context, task string, run func(context.Context)
 }
 
 // page runs a call that gives the page back as text.
-func (s *server) page(ctx context.Context, task string, run func(context.Context) (string, error)) *sdk.CallToolResult {
-	return s.use(ctx, task, func(ctx context.Context) (*sdk.CallToolResult, error) {
+func (s *server) page(ctx context.Context, task string, k kind, run func(context.Context) (string, error)) *sdk.CallToolResult {
+	return s.use(ctx, task, k, func(ctx context.Context) (*sdk.CallToolResult, error) {
 		text, err := run(ctx)
 		if err != nil {
 			return nil, err

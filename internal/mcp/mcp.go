@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -198,8 +199,10 @@ func logged(log *slog.Logger, tools map[string]bool) sdk.Middleware {
 			start := time.Now()
 			defer func() {
 				if p := recover(); p != nil {
-					log.Error("mcp panic", "tool", name, "panic", fmt.Sprintf("%T", p))
-					res, err = nil, errors.New("internal error")
+					log.Error("mcp panic", "tool", name, "panic", fmt.Sprintf("%T", p), "stack", string(debug.Stack()))
+					// Nobody knows how far it came.
+					res, err = problem("panic", "Something broke in these tools in the middle of that call. If it was to press, "+
+						"fill or send something, it may be done: call read_page to see before you do it again."), nil
 				}
 			}()
 			res, err = next(ctx, method, req)
