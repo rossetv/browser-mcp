@@ -54,11 +54,11 @@ func (c *Client) ClosePage(ctx context.Context) error { return c.order(ctx, "/cl
 
 // Open opens an address in the signed-in window. Just after a start of Chrome
 // the extension is not there yet, so it is asked again until it is.
-func (c *Client) Open(ctx context.Context, url string) error {
+func (c *Client) Open(ctx context.Context, o wire.OpenRequest) error {
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
 	for {
-		err := c.order(ctx, "/open", wire.OpenRequest{URL: url})
+		err := c.order(ctx, "/open", o)
 		// Only "no extension" says that nothing was sent to it.
 		var refused *refusal
 		if !errors.As(err, &refused) || refused.said != "no extension" {

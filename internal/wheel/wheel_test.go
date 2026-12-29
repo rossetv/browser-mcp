@@ -39,6 +39,7 @@ type fake struct {
 	fails  map[string]error
 	on     map[string]func()
 	url    string // Claude's page
+	target string // and its tab
 	screen string // the page in front
 }
 
@@ -68,8 +69,11 @@ func (f *fake) Claude(_ context.Context, in bool) error {
 }
 func (f *fake) Restart(context.Context) error { return f.do("restart", "restart") }
 func (f *fake) Up(context.Context) error      { return f.do("up", "up") }
-func (f *fake) Open(_ context.Context, url string) error {
-	return f.do("open", "open "+url)
+func (f *fake) Open(_ context.Context, o wire.OpenRequest) error {
+	if o.Target != "" {
+		return f.do("open", "open "+o.URL+" or "+o.Target+" on "+o.Site)
+	}
+	return f.do("open", "open "+o.URL)
 }
 func (f *fake) State(context.Context) (wire.State, error) {
 	f.mu.Lock()
@@ -80,10 +84,10 @@ func (f *fake) State(context.Context) (wire.State, error) {
 	}
 	return s, f.fails["state"]
 }
-func (f *fake) URL(context.Context) (string, error) {
+func (f *fake) Page(context.Context) (string, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.url, f.fails["url"]
+	return f.url, f.target, f.fails["url"]
 }
 func (f *fake) DismissDialog(context.Context) error { return f.do("dismiss", "dismiss") }
 func (f *fake) CloseClean(context.Context) error    { return f.do("closeClean", "closeClean") }
@@ -333,21 +337,21 @@ func TestLockStopsClaude(t *testing.T) {
 	}
 }
 
-func TestTheAddressTaken(t *testing.T) {
+func TestThePageTaken(t *testing.T) {
 	for name, x := range map[string]struct {
 		byLink       bool
 		typed, opens string
 	}{
-		"the page that needs the person":       {byLink: true, opens: "https://asked.example/"},
+		"the page that needs the person":       {byLink: true, opens: "https://asked.example/ or T1 on asked.example"},
 		"the one they typed, without a scheme": {typed: "typed.example/in", opens: "https://typed.example/in"},
-		"the one on screen":                    {opens: "https://later.example/"},
+		"the one on screen":                    {opens: "https://later.example/ or T2 on later.example"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
 			r.begin()
-			r.f.url = "https://asked.example/"
+			r.f.url, r.f.target = "https://asked.example/", "T1"
 			r.ask()
-			r.f.url = "https://later.example/"
+			r.f.url, r.f.target = "https://later.example/", "T2"
 			if x.byLink {
 				r.must(r.Hello(ctx, "p1", r.asked))
 			} else {

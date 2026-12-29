@@ -34,10 +34,11 @@ function shorten (address) {
   return url.origin.length > longest ? url.protocol + '//' : url.href.slice(0, longest)
 }
 
-// DevTools' name for a tab. Asking for it attaches to nothing, so no page can tell.
-async function targetOf (tab) {
-  const targets = await chrome.debugger.getTargets().catch(() => [])
-  return targets.find(t => t.type === 'page' && t.tabId === tab.id)?.id ?? ''
+// DevTools' names for the tabs. The permission is there for this list alone, which
+// attaches to nothing, so no page can tell.
+async function targets () {
+  const all = await chrome.debugger.getTargets().catch(() => [])
+  return all.filter(t => t.type === 'page')
 }
 
 async function state () {
@@ -47,7 +48,7 @@ async function state () {
     ? {
         url: shorten(found.tab.url),
         popup: found.window.type === 'popup' || found.tab.openerTabId !== undefined,
-        target: await targetOf(found.tab)
+        target: (await targets()).find(t => t.tabId === found.tab.id)?.id ?? ''
       }
     : null
   if (found?.tab.height) bars = found.window.height - found.tab.height
@@ -80,8 +81,17 @@ async function report () {
   }
 }
 
-// The tab Claude was on is in front. Failing that, it was in front last of those at its address.
-async function tabAt (url) {
+function isOn (site, address) {
+  const { protocol, hostname } = new URL(address)
+  return /^https?:$/.test(protocol) && `.${hostname.replace(/\.$/, '')}`.endsWith(`.${site}`)
+}
+
+// The tab named, unless it is gone or has left the site. Then the one in front, if
+// it is at the address, or else the one there that was in front last.
+async function tabFor ({ url, target, site }) {
+  const id = target && (await targets()).find(t => t.id === target)?.tabId
+  const named = id && await chrome.tabs.get(id).catch(() => null)
+  if (named?.url && isOn(site, named.url)) return named
   const tabs = (await chrome.tabs.query({})).filter(t => t.url === url)
   const window = await chrome.windows.getLastFocused().catch(() => null)
   return tabs.find(t => t.active && t.windowId === window?.id) ??
@@ -89,9 +99,10 @@ async function tabAt (url) {
 }
 
 const orders = {
-  async open ({ url }) {
+  async open (wanted) {
+    const { url } = wanted
     if (!/^https?:\/\//i.test(url)) return false
-    const there = await tabAt(url)
+    const there = await tabFor(wanted)
     if (there) {
       await chrome.tabs.update(there.id, { active: true })
       await chrome.windows.update(there.windowId, { focused: true })

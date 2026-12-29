@@ -50,7 +50,8 @@ type Browser interface {
 	// Close ends the task, and lists the tabs that it leaves open.
 	Close(ctx context.Context) (kept string, err error)
 	Where() (address string, clean bool)
-	Attach(ctx context.Context, address string) error
+	Tab() (address, target string)
+	Attach(ctx context.Context, target string) error
 	DismissDialog(ctx context.Context) error
 	DisposeClean(ctx context.Context) error
 }
@@ -62,9 +63,9 @@ func ForWheel(b Browser) wheel.Drive { return wheelDrive{b} }
 
 type wheelDrive struct{ Browser }
 
-func (d wheelDrive) URL(context.Context) (string, error) {
-	address, _ := d.Where()
-	return address, nil
+func (d wheelDrive) Page(context.Context) (address, target string, err error) {
+	address, target = d.Tab()
+	return address, target, nil
 }
 
 func (d wheelDrive) CloseClean(ctx context.Context) error { return d.DisposeClean(ctx) }

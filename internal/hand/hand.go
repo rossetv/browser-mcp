@@ -325,7 +325,7 @@ func (h *hand) postOpen(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no url", http.StatusBadRequest)
 		return
 	}
-	h.order(w, r, wire.ToExtension{T: wire.NativeOpen, URL: req.URL})
+	h.order(w, r, wire.ToExtension{T: wire.NativeOpen, URL: req.URL, Target: req.Target, Site: req.Site})
 }
 
 func (h *hand) postInsert(w http.ResponseWriter, r *http.Request) {

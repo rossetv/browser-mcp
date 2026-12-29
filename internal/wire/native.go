@@ -33,8 +33,10 @@ type FromExtension struct {
 
 // ToExtension is an order. Ids go up by one.
 type ToExtension struct {
-	T   string `json:"t"`
-	ID  int    `json:"id"`
-	URL string `json:"url,omitempty"` // open
-	S   string `json:"s,omitempty"`   // insert
+	T      string `json:"t"`
+	ID     int    `json:"id"`
+	URL    string `json:"url,omitempty"`    // open
+	Target string `json:"target,omitempty"` // open
+	Site   string `json:"site,omitempty"`   // open
+	S      string `json:"s,omitempty"`      // insert
 }

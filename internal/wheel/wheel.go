@@ -25,15 +25,16 @@ type Hand interface {
 	Restart(ctx context.Context) error
 	// Up returns when Chrome is up.
 	Up(ctx context.Context) error
-	// Open opens an address in the signed-in window.
-	Open(ctx context.Context, url string) error
+	// Open opens an address in the signed-in window, or shows the tab named.
+	Open(ctx context.Context, o wire.OpenRequest) error
 	State(ctx context.Context) (wire.State, error)
 }
 
 // Drive is what the wheel needs of Claude's control.
 type Drive interface {
-	// URL is the address of the page Claude is on, empty when there is none.
-	URL(ctx context.Context) (string, error)
+	// Page is the address of the page Claude is on, and DevTools' name for its
+	// tab. Each is empty when there is none, the tab in the clean window too.
+	Page(ctx context.Context) (address, target string, err error)
 	// DismissDialog dismisses a page's open dialog, never accepting it.
 	DismissDialog(ctx context.Context) error
 	// CloseClean disposes of the clean window, and does nothing when there is none.
@@ -83,8 +84,8 @@ type call struct {
 }
 
 type link struct {
-	id, url string
-	at      time.Time
+	id, url, target string
+	at              time.Time
 }
 
 // Wheel is who has control. Its methods are safe to use at once.
@@ -433,7 +434,7 @@ func (w *Wheel) Ask(ctx context.Context, task string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	address := w.url(ctx) // with none, the link opens the page on what is there
+	address, target := w.claudes(ctx) // with none, the link opens the page on what is there
 	if err := done(); err != nil {
 		return "", err
 	}
@@ -445,7 +446,7 @@ func (w *Wheel) Ask(ctx context.Context, task string) (string, error) {
 	if err := w.whose(task); err != nil {
 		return "", err
 	}
-	w.link, w.handed = link{id: rand.Text(), url: address, at: w.now()}, false
+	w.link, w.handed = link{id: rand.Text(), url: address, target: target, at: w.now()}, false
 	return w.link.id, nil
 }
 
@@ -556,7 +557,7 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 		w.mu.Unlock()
 		return nil
 	}
-	address, opened := w.link.url, w.opened
+	address, target, opened := w.link.url, w.link.target, w.opened
 	w.mu.Unlock()
 
 	if typed != "" {
@@ -564,10 +565,11 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 		if address, err = typedAddress(typed); err != nil {
 			return w.fail(err)
 		}
+		target = ""
 	}
 	w.tidy(ctx, w.leave(wire.HolderPerson))
 	if typed == "" && !byLink {
-		address = w.url(ctx)
+		address, target = w.claudes(ctx)
 	}
 	if err := w.closeClean(ctx); err != nil {
 		return w.fail(err)
@@ -596,7 +598,11 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 	if err := w.hand.Up(ctx); err != nil {
 		return err
 	}
-	return w.hand.Open(ctx, address)
+	o := wire.OpenRequest{URL: address}
+	if target != "" {
+		o.Target, o.Site = target, site
+	}
+	return w.hand.Open(ctx, o)
 }
 
 // leave starts taking control from Claude: no new call gets in, and those
@@ -626,15 +632,15 @@ func (w *Wheel) tidy(ctx context.Context, running []chan struct{}) {
 	_ = w.drive.DismissDialog(ctx) // the cut ends the dialog either way
 }
 
-// url is the address of Claude's page, empty when it cannot be had.
-func (w *Wheel) url(ctx context.Context) string {
+// claudes is the page Claude is on, empty when it cannot be had.
+func (w *Wheel) claudes(ctx context.Context) (address, target string) {
 	ctx, cancel := context.WithTimeout(ctx, w.settle)
 	defer cancel()
-	address, err := w.drive.URL(ctx)
+	address, target, err := w.drive.Page(ctx)
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	return address
+	return address, target
 }
 
 // whole is for a change that a page or a call that drops half way must not

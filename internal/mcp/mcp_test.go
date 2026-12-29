@@ -123,6 +123,7 @@ func (b *browser) Where() (string, bool) {
 	defer b.mu.Unlock()
 	return cmp.Or(b.at, "https://harbourstays.example/sign-in"), b.clean
 }
+func (b *browser) Tab() (string, string) { address, _ := b.Where(); return address, "" }
 func (b *browser) goTo(address string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -134,10 +135,10 @@ func (b *browser) DisposeClean(context.Context) error   { return nil }
 
 type hand struct{}
 
-func (hand) Claude(context.Context, bool) error { return nil }
-func (hand) Restart(context.Context) error      { return nil }
-func (hand) Up(context.Context) error           { return nil }
-func (hand) Open(context.Context, string) error { return nil }
+func (hand) Claude(context.Context, bool) error           { return nil }
+func (hand) Restart(context.Context) error                { return nil }
+func (hand) Up(context.Context) error                     { return nil }
+func (hand) Open(context.Context, wire.OpenRequest) error { return nil }
 func (hand) State(context.Context) (wire.State, error) {
 	return wire.State{Page: &wire.Page{URL: "https://harbourstays.example/"}}, nil
 }

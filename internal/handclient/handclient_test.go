@@ -49,7 +49,7 @@ func TestOrdersAreHandsOwnCalls(t *testing.T) {
 	c, calls := server(t, done)
 	ctx := context.Background()
 	for _, err := range []error{
-		c.Claude(ctx, false), c.Claude(ctx, true), c.Restart(ctx), c.ClosePage(ctx), c.Open(ctx, "https://example.com/"),
+		c.Claude(ctx, false), c.Claude(ctx, true), c.Restart(ctx), c.ClosePage(ctx), c.Open(ctx, wire.OpenRequest{URL: "https://example.com/", Target: "T1", Site: "example.com"}),
 	} {
 		if err != nil {
 			t.Fatal(err)
@@ -57,7 +57,7 @@ func TestOrdersAreHandsOwnCalls(t *testing.T) {
 	}
 	want := []string{
 		`POST /claude {"in":false}`, `POST /claude {"in":true}`, "POST /restart", "POST /close",
-		`POST /open {"url":"https://example.com/"}`,
+		`POST /open {"url":"https://example.com/","target":"T1","site":"example.com"}`,
 	}
 	if got := calls(); !slices.Equal(got, want) {
 		t.Errorf("got %q", got)
@@ -82,7 +82,7 @@ func TestOpenAsksAgainOnlyWhileTheExtensionIsNotThere(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusNoContent)
 		})
-		err := c.Open(context.Background(), "https://example.com/")
+		err := c.Open(context.Background(), wire.OpenRequest{URL: "https://example.com/"})
 		if len(calls()) != want || (err == nil) != (want == 3) {
 			t.Errorf("%s: %d calls, %v", said, len(calls()), err)
 		}

@@ -467,7 +467,8 @@ func TestOrdersAnswerByWhatTheExtensionDoes(t *testing.T) {
 		path, body, order, ok string
 		status                int
 	}{
-		{"/open", `{"url":"https://secret.example/a"}`, `{"t":"open","id":1,"url":"https://secret.example/a"}`, "true", 204},
+		{"/open", `{"url":"https://secret.example/a","target":"T1","site":"secret.example"}`,
+			`{"t":"open","id":1,"url":"https://secret.example/a","target":"T1","site":"secret.example"}`, "true", 204},
 		{"/close", ``, `{"t":"close","id":2}`, "false", 409},
 		{"/insert", `{"s":"hunter2é"}`, `{"t":"insert","id":3,"s":"hunter2é"}`, "true", 204},
 	} {

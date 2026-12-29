@@ -82,6 +82,10 @@ type ClaudeRequest struct {
 // OpenRequest is the body of POST /open.
 type OpenRequest struct {
 	URL string `json:"url"`
+	// Target is the tab to show in place of URL, by DevTools' name, if it is
+	// still there and on Site, a registrable domain. Both may be "".
+	Target string `json:"target,omitempty"`
+	Site   string `json:"site,omitempty"`
 }
 
 // InsertRequest is the body of POST /insert: text for the focused field.

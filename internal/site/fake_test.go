@@ -292,10 +292,10 @@ func (f *fakeHand) screen(w http.ResponseWriter, r *http.Request) {
 
 type fakeDrive struct{}
 
-func (fakeDrive) URL(context.Context) (string, error)  { return "", nil }
-func (fakeDrive) DismissDialog(context.Context) error  { return nil }
-func (fakeDrive) CloseClean(context.Context) error     { return nil }
-func (fakeDrive) Attach(context.Context, string) error { return nil }
+func (fakeDrive) Page(context.Context) (string, string, error) { return "", "", nil }
+func (fakeDrive) DismissDialog(context.Context) error          { return nil }
+func (fakeDrive) CloseClean(context.Context) error             { return nil }
+func (fakeDrive) Attach(context.Context, string) error         { return nil }
 
 type stack struct {
 	t     *testing.T

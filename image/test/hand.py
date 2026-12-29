@@ -236,6 +236,25 @@ def main():
     check("open is done from another tab", extension.order("open", url=at) is True)
     in_front("open goes back to the tab that was in front last", second)
 
+    def ask(target):
+        return extension.order("open", url=at, target=target, site="page.example")
+
+    check("open is done with a tab named", ask(third) is True)
+    in_front("open shows the tab named, not the last in front at its address", third)
+    check("open is done with a tab that went on", ask(other) is True)
+    in_front("a tab that went on within its site is shown", other)
+    left = devtools.call("Target.createTarget", url="http://frame.example/")["targetId"]
+    in_front("a tab on another site", left)
+    check("open is done with a tab that left the site", ask(left) is True)
+    in_front("one that left its site is not shown", third)
+    devtools.call("Target.closeTarget", targetId=left)
+    show(other)
+    in_front("another tab again", other)
+    check("open is done with a tab that is gone", ask(left) is True)
+    in_front("one that is gone is looked for by its address", third)
+    show(second)
+    in_front("the second again", second)
+
     before = {t["targetId"] for t in devtools.call("Target.getTargets")["targetInfos"]}
     devtools.evaluate(second, "void open(location.href, '_blank', 'popup,width=400,height=300')", userGesture=True)
     popup = extension.wait("a pop-up at its opener's address",

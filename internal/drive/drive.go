@@ -1063,6 +1063,24 @@ func (d *Driver) Where() (address string, clean bool) {
 	return p.url, d.isClean(p.context)
 }
 
+// Tab is the address of the page Claude is on, and the target id of its tab,
+// which is "" in the clean window: that is no tab for the person. It never waits.
+func (d *Driver) Tab() (address, target string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.link == nil {
+		return "", ""
+	}
+	p := d.link.pages[d.current]
+	if p == nil {
+		return "", ""
+	}
+	if d.isClean(p.context) {
+		return p.url, ""
+	}
+	return p.url, p.id
+}
+
 // Attach connects anew, after a hand-back: it goes to the tab with this target
 // id, the one the person left, and closes the other signed-in tabs on sites not
 // added. Those that stay are the person's from then on. An address would not do

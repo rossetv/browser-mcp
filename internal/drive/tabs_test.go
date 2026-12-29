@@ -296,6 +296,9 @@ func TestClaudeGoesOnInTheVeryTabThatWasLeft(t *testing.T) {
 	r.attach(ids[1])
 	got := r.ok(r.Read(r.ctx, 1))
 	r.shows(got, "Later")
+	if address, target := r.Tab(); address != next || target != ids[1] {
+		t.Errorf("Tab = %q, %q, want %q", address, target, ids[1])
+	}
 	r.lists(got, "1 2 3")
 	r.lacks(got, "could not be told")
 }
