@@ -1,0 +1,10 @@
+<!doctype html><title>Loading</title><script></script>
+<p id="words"></p><h2><a href="/next">Loading and unloading at the quay</a></h2><p id="now"></p>
+<script>
+	// What of a page says that it is still loading, and what only looks like that.
+	const [length, now] = decodeURIComponent(location.search.slice(1)).split('|')
+	words.textContent = 'Words that stand there from the start. '.repeat(length === 'long' ? 20 : 1)
+	document.getElementById('now').innerHTML = now
+	if (length === 'bare') words.parentNode.replaceChildren('Harbour Rail 100%')
+	fetch('/later').then(r => r.text()).then(t => { document.body.textContent = t })
+</script>

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -114,7 +115,7 @@ func newRig(t *testing.T) *rig {
 			// Longer than a page is given to stop changing.
 			select {
 			case <-time.After(2 * time.Second):
-				_, _ = io.WriteString(w, "forty rooms found")
+				_, _ = io.WriteString(w, "forty rooms found, from the first of March to the last")
 			case <-release:
 			}
 			return
@@ -761,12 +762,16 @@ func TestAPageThatWasOnlyBusyIsReadOnceItAnswers(t *testing.T) {
 func TestOpeningWaitsForAPageThatIsNotFinished(t *testing.T) {
 	r := newRig(t)
 	const unfinished = "still looks unfinished"
-	for _, path := range []string{"/skeleton", "/blank"} {
+	for _, path := range []string{"/skeleton", "/blank",
+		"/loading?long|Loading search results", "/loading?bare",
+		"/loading?long|" + url.PathEscape(`<b aria-busy="true">Rooms</b>`)} {
 		got := r.ok(r.Open(r.ctx, r.here+path))
 		r.has(got, "forty rooms found")
 		r.lacks(got, unfinished)
 	}
 	r.has(r.ok(r.Open(r.ctx, r.here+"/endless")), "Harbour Stays", unfinished)
-	// A page that is simply short is not waited for, or it would be called unfinished.
-	r.lacks(r.ok(r.Open(r.ctx, r.here+"/next")), unfinished)
+	// Nor is a page waited for that is simply short, or has small things that move, or it would be called unfinished.
+	for _, path := range []string{"/next", "/live"} {
+		r.lacks(r.ok(r.Open(r.ctx, r.here+path)), unfinished)
+	}
 }

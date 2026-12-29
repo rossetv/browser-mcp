@@ -256,32 +256,38 @@ func (d *Driver) after(ctx context.Context, l *link, finish bool) (string, error
 	return d.read(ctx, l, p, 1)
 }
 
-// A skeleton is told from a page that is simply short by saying it is busy, by
-// an animation without end, or by showing nothing at all. On a longer page it is
-// several things in sight that hold no words and move without end.
+// looksUnfinished says that a page is still loading: it says so itself, as busy
+// or in a line of its own, or it has next to nothing on it, or something without
+// words moves in it without end. On a long page that is several of the size of a
+// line, as placeholders are, where a dot or an icon that moves is only decoration.
 const looksUnfinished = `function() {
 	if (this.readyState !== 'complete') return true
+	const loading = /^(loading|searching|please wait)(( \S+){0,3}|.{0,60}(\.\.\.|\u2026))$/i
+	const box = el => {
+		const b = el.getBoundingClientRect()
+		return b.width > 0 && b.height > 0 && b.bottom > 0 && b.top < this.defaultView.innerHeight ? b : null
+	}
 	const roots = [this]
 	let length = 0, things = false, busy = false
 	for (let i = 0; i < roots.length; i++) {
 		for (const el of roots[i].querySelectorAll('*')) {
 			if (el.shadowRoot) roots.push(el.shadowRoot)
 			if (!el.checkVisibility({ visibilityProperty: true })) continue
-			for (const n of el.childNodes) if (n.nodeType === 3) length += n.data.trim().length
-			things ||= el.matches('input, textarea, select, iframe, video, canvas, img[alt]:not([alt=""])')
-			busy ||= el.matches('[aria-busy="true"], progress:not([value]), [role="progressbar"]:not([aria-valuenow])')
+			const own = [...el.childNodes].map(n => n.nodeType === 3 ? n.data : '').join('').trim()
+			length += own.length
+			things ||= el.matches('a[href], button, input, textarea, select, iframe, video, canvas')
+			busy ||= (el.matches('[aria-busy="true"], progress:not([value]), [role="progressbar"]:not([aria-valuenow])') ||
+				loading.test(own) && !el.closest('a, button')) && !!box(el)
 		}
 	}
-	const endless = this.getAnimations().filter(a =>
-		a.playState === 'running' && a.effect?.getComputedTiming().iterations === Infinity).map(a => a.effect.target)
-	const empty = new Set(endless.filter(el => {
-		const b = el && !el.textContent.trim() && el.getBoundingClientRect()
-		return b && b.width > 0 && b.bottom > 0 && b.top < this.defaultView.innerHeight
-	}))
-	return length === 0 && !things || length < 500 && (busy || endless.length > 0) || empty.size >= 3
+	if (busy || !things && (this.scripts.length ? length < 40 : !length && !this.images.length)) return true
+	const [wide, enough] = length < 500 ? [24, 1] : [80, 3]
+	const moving = this.getAnimations().filter(a => a.playState === 'running' && a.effect?.getComputedTiming().iterations === Infinity)
+	const empty = new Set(moving.map(a => a.effect.target).filter(el => el && !el.textContent.trim() && box(el)?.width >= wide))
+	return empty.size >= enough
 }`
 
-// unfinished says the page has next to nothing on it yet. It is false where the
+// unfinished says the page still loads, by the look of it. It is false where the
 // page may not be read.
 func (d *Driver) unfinished(ctx context.Context, p *page) bool {
 	if _, err := d.check(ctx, p); err != nil {
