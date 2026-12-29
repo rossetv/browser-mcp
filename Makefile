@@ -1,11 +1,15 @@
-.PHONY: check secrets test build dev e2e hooks
+.PHONY: check verify secrets test build dev e2e hooks
 
 # A proxy that refuses, loopback excepted: a test that forgets to replace a host fails instead of reaching it.
-OFFLINE = HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 NO_PROXY=127.0.0.1,localhost
+OFFLINE = HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 NO_PROXY=127.0.0.1,localhost NODE_USE_ENV_PROXY=1
 
-# The secret scan, formatting, vet, lint and tests.
-check: secrets
-	@test -z "$$(gofmt -l .)" || { echo "run gofmt on:"; gofmt -l .; exit 1; }
+# The secret scan of all history, then the other checks.
+check: secrets verify
+
+# Formatting, vet, lint and tests: what the hook runs, beside its scan of what is pushed.
+verify:
+	@out="$$(git ls-files -z '*.go' | xargs -0 gofmt -l)" || exit 1; \
+	test -z "$$out" || { echo "run gofmt on:"; echo "$$out"; exit 1; }
 	go vet ./...
 	golangci-lint run ./...
 	$(MAKE) test
@@ -32,6 +36,6 @@ e2e:
 hooks:
 	@hook="$$(git rev-parse --git-path hooks/pre-push)"; \
 	if [ -e "$$hook" ] || [ -L "$$hook" ]; then \
-		echo "$$hook exists; call $(CURDIR)/scripts/hooks/pre-push from it"; exit 1; \
+		echo "$$hook exists; remove it and run make hooks again, or call scripts/hooks/installed from it"; exit 1; \
 	fi; \
-	mkdir -p "$$(dirname "$$hook")" && ln -s "$(CURDIR)/scripts/hooks/pre-push" "$$hook" && echo "installed $$hook"
+	mkdir -p "$$(dirname "$$hook")" && cp scripts/hooks/installed "$$hook" && echo "installed $$hook"

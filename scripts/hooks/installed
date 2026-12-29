@@ -1,0 +1,9 @@
+#!/bin/sh
+# What "make hooks" installs: it runs the hook of the worktree being pushed from, so it never
+# depends on the worktree it was installed from.
+hook="$(git rev-parse --show-toplevel)/scripts/hooks/pre-push"
+if [ ! -x "$hook" ]; then
+	echo "no $hook, so this worktree cannot be scanned: push refused" >&2
+	exit 1
+fi
+exec "$hook" "$@"

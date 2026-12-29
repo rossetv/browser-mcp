@@ -1,50 +1,138 @@
 #!/bin/sh
-# Looks for secrets, IBANs and real email addresses in the commits of a git range (all history
-# when none is given): in the files they change, in their messages, and in their author and
-# committer fields, which gitleaks does not read. Identity fields skip the email-address rule,
-# since public git identity is not a secret; messages and files still check it.
-# Then looks in messages, added lines and file names for the words of private-words.
+# Looks for secrets, IBANs, real email addresses and the words of private-words in the commits of
+# a git range (all history when none is given): in the lines they add, in their messages and in
+# their author and committer fields, and refuses an address that names a machine. With the name of
+# a pushed ref and its object, looks in the name and in an annotated tag too.
 set -eu
 set -f
 cd "$(git rev-parse --show-toplevel)"
 range="${1:-}"
-flags="--redact --no-banner --log-level warn --verbose"
-config="--config .gitleaks.toml"
+name="${2:-}"
+object="${3:-}"
+all="--full-history --all"
+found=0
 
-# Naming a range replaces gitleaks' default of all history, so that is spelled out here.
-all="--full-history --all --diff-filter=tuxdb"
-# gitleaks and the pipes below can pass when git fails, so first read all they will read.
-git log -p --diff-merges=first-parent ${range:-$all} -- >/dev/null
-# A merge's own lines show only when it is diffed against its first parent.
-gitleaks git $flags $config --log-opts "--diff-merges=first-parent ${range:-$all}"
-git log --format='%B' ${range:---all} | gitleaks stdin $flags $config
-git log --format='%an%n%ae%n%cn%n%ce' ${range:---all} | gitleaks stdin $flags --config .gitleaks-metadata.toml
+# Its authors' addresses stay, so the email-address rule is off for this one file.
+vendored=internal/site/static/novnc/core/crypto/des.js
 
 # Words that must not leave this machine, one a line, in a file every worktree shares and none
-# commits. A word is never printed, only the commit that holds one.
+# commits. Neither a word nor a secret is ever printed.
 words="$(git rev-parse --git-common-dir)/private-words"
-[ -f "$words" ] || exit 0
 list="$(mktemp)"
 trap 'rm -f "$list"' EXIT
-# An empty pattern would match every line.
-sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$words" >"$list"
-[ -s "$list" ] || exit 0
-found=0
-for commit in $(git log --format=%H ${range:---all}); do
-	one="git -c core.quotePath=false log -1 --no-renames --diff-merges=first-parent"
+if [ -f "$words" ]; then
+	# An empty pattern would match every line.
+	sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$words" >"$list"
+fi
+
+# leaks CONFIG: looks for secrets in stdin.
+leaks() {
 	status=0
-	{
-		git log -1 --format=%B "$commit"
-		$one --format= --name-only --diff-filter=d "$commit"
-		$one --format= -p --text --no-ext-diff --no-textconv --no-color "$commit" | grep -a '^+'
-	} | grep -aqiF -f "$list" || status=$?
+	out="$(gitleaks stdin --config "$1" --redact --no-banner --no-color --log-level warn --verbose 2>&1)" || status=$?
+	[ "$status" = 0 ] && return 0
+	# The text around a finding can hold another secret or a private word, so only its rule is shown.
+	printf '%s\n' "$out" | grep -a '^RuleID:' >&2 || printf '%s\n' "$out" >&2
+	return 1
+}
+
+# machine: succeeds when an address on stdin names a machine rather than a mail domain.
+machine() {
+	grep -aqiE '^[^@]*$|@[^.]*\.?$|\.(local|localdomain|lan|internal|home|home\.arpa)\.?$'
+}
+
+# added ARGS: the lines those commits add, of every file, whatever git or gitleaks would skip.
+added() {
+	# A merge's own lines show only when it is diffed against its first parent.
+	git -c core.quotePath=false log -p -U0 --text --no-renames --no-ext-diff --no-textconv \
+		--no-color --diff-merges=first-parent --format= "$@" | LC_ALL=C sed -n 's/^+//p'
+}
+
+# history ARGS: everything but the private words.
+history() {
+	bad=0
+	added "$@" -- . ":(exclude)$vendored" | leaks .gitleaks.toml || bad=1
+	added "$@" -- "$vendored" | leaks .gitleaks-metadata.toml || bad=1
+	git log --format='%B' "$@" | leaks .gitleaks.toml || bad=1
+	git log --format='%an%n%ae%n%cn%n%ce' "$@" | leaks .gitleaks-metadata.toml || bad=1
+	if git log --format='%ae%n%ce' "$@" | machine; then
+		echo "an author or committer address names a machine" >&2
+		bad=1
+	fi
+	return "$bad"
+}
+
+# word WHAT: fails, naming WHAT, when stdin holds a private word.
+word() {
+	[ -s "$list" ] || return 0
+	status=0
+	grep -aqiF -f "$list" || status=$?
 	case $status in
 	0)
-		echo "commit $commit holds a word from private-words" >&2
-		found=1
+		echo "$1 holds a word from private-words" >&2
+		return 1
 		;;
 	1) ;;
 	*) exit "$status" ;;
 	esac
+}
+
+if [ -n "$object" ] && ! git cat-file -e "$object^{commit}" 2>/dev/null; then
+	echo "a pushed ref leads to no commit, so it cannot be scanned" >&2
+	exit 1
+fi
+
+# The pipes below can pass when git fails, so first read all they will read.
+git log -p --diff-merges=first-parent ${range:-$all} -- >/dev/null
+
+if ! history ${range:-$all} 2>/dev/null; then
+	found=1
+	# Once more, one commit at a time, to say which.
+	for commit in $(git log --format=%H ${range:-$all}); do
+		history --no-walk "$commit" || echo "  in commit $commit" >&2
+	done
+	echo "the scan found something in the commits" >&2
+fi
+
+for commit in $(git log --format=%H ${range:-$all}); do
+	{
+		git log -1 --format=%B "$commit"
+		git -c core.quotePath=false log -1 --no-renames --diff-merges=first-parent --format= \
+			--name-only --diff-filter=d "$commit"
+		added --no-walk "$commit"
+	} | word "commit $commit" || found=1
+done
+
+if [ -n "$name" ]; then
+	printf '%s\n' "$name" | leaks .gitleaks.toml || {
+		echo "  in the name of a pushed ref" >&2
+		found=1
+	}
+	word "the name of a pushed ref" <<EOF || found=1
+$name
+EOF
+fi
+
+# An annotated tag, or a tag of one, carries its own name, message and tagger.
+while [ -n "$object" ] && [ "$(git cat-file -t "$object")" = tag ]; do
+	tag="$(git cat-file tag "$object")"
+	said="$(printf '%s\n' "$tag" | sed -n 's/^tag //p'
+		printf '%s\n' "$tag" | sed -e '1,/^$/d' -e '/^-----BEGIN [A-Z]* SIGNATURE-----$/,/^-----END [A-Z]* SIGNATURE-----$/d')"
+	tagger="$(printf '%s\n' "$tag" | sed -e '/^$/q' | sed -n 's/^tagger //p')"
+	printf '%s\n' "$said" | leaks .gitleaks.toml || {
+		echo "  in the annotated tag $object" >&2
+		found=1
+	}
+	word "the annotated tag $object" <<EOF || found=1
+$said
+EOF
+	printf '%s\n' "$tagger" | leaks .gitleaks-metadata.toml || {
+		echo "  in the tagger of $object" >&2
+		found=1
+	}
+	if [ -n "$tagger" ] && printf '%s\n' "$tagger" | sed 's/.*<\(.*\)>.*/\1/' | machine; then
+		echo "the tagger address of $object names a machine" >&2
+		found=1
+	fi
+	object="$(printf '%s\n' "$tag" | sed -n '1s/^object //p')"
 done
 exit "$found"
