@@ -100,12 +100,12 @@ func (s *server) register(m *sdk.Server) map[string]bool {
 		moves, nil, s.open)
 	add(m, names, "read_page", "Gives the page as text, with [n] beside each thing you can act on.", reads, nil,
 		func(ctx context.Context, in readIn) *sdk.CallToolResult {
-			return s.page(ctx, in.Task, func(ctx context.Context) (string, error) { return b.Read(ctx, in.Part) })
+			return s.act(ctx, in.Task, func(ctx context.Context) (string, error) { return b.Read(ctx, in.Part) })
 		})
 	add(m, names, "click", "Clicks a thing on the page. This may send, book or pay: do that only when the "+
 		"person asked for it.", acts, nil,
 		func(ctx context.Context, in clickIn) *sdk.CallToolResult {
-			return s.page(ctx, in.Task, func(ctx context.Context) (string, error) { return b.Click(ctx, in.Ref) })
+			return s.act(ctx, in.Task, func(ctx context.Context) (string, error) { return b.Click(ctx, in.Ref) })
 		})
 	add(m, names, "fill", "Types over one or more fields, and submits if asked. Never a password or a one-time "+
 		"code: call ask_person for those.", acts, nil,
@@ -114,39 +114,40 @@ func (s *server) register(m *sdk.Server) map[string]bool {
 			for i, f := range in.Fields {
 				fields[i] = drive.Field{Ref: f.Ref, Value: f.Value}
 			}
-			return s.page(ctx, in.Task, func(ctx context.Context) (string, error) { return b.Fill(ctx, fields, in.Submit) })
+			return s.act(ctx, in.Task, func(ctx context.Context) (string, error) { return b.Fill(ctx, fields, in.Submit) })
 		})
 	add(m, names, "choose", "Picks an option of a drop-down list.", acts, nil,
 		func(ctx context.Context, in chooseIn) *sdk.CallToolResult {
-			return s.page(ctx, in.Task, func(ctx context.Context) (string, error) { return b.Choose(ctx, in.Ref, in.Option) })
+			return s.act(ctx, in.Task, func(ctx context.Context) (string, error) { return b.Choose(ctx, in.Ref, in.Option) })
 		})
 	add(m, names, "press_key", "Presses one key.", acts,
 		enum[keyIn]("key", "Enter", "Tab", "Escape", "Backspace", "Delete", "Space", "ArrowUp", "ArrowDown",
 			"ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"),
 		func(ctx context.Context, in keyIn) *sdk.CallToolResult {
-			return s.page(ctx, in.Task, func(ctx context.Context) (string, error) { return b.Press(ctx, in.Key) })
+			return s.act(ctx, in.Task, func(ctx context.Context) (string, error) { return b.Press(ctx, in.Key) })
 		})
 	add(m, names, "scroll", "Scrolls the page, or what is under one thing on it.", moves,
 		enum[scrollIn]("direction", "up", "down", "left", "right"),
 		func(ctx context.Context, in scrollIn) *sdk.CallToolResult {
-			return s.page(ctx, in.Task, func(ctx context.Context) (string, error) { return b.Scroll(ctx, in.Ref, in.Direction) })
+			return s.act(ctx, in.Task, func(ctx context.Context) (string, error) { return b.Scroll(ctx, in.Ref, in.Direction) })
 		})
 	add(m, names, "go_back", "Goes to the page before.", moves, nil,
 		func(ctx context.Context, in taskIn) *sdk.CallToolResult {
-			return s.page(ctx, in.Task, b.Back)
+			return s.act(ctx, in.Task, b.Back)
 		})
 	add(m, names, "switch_tab", "Shows another tab.", moves, nil,
 		func(ctx context.Context, in tabIn) *sdk.CallToolResult {
-			return s.page(ctx, in.Task, func(ctx context.Context) (string, error) { return b.SwitchTab(ctx, in.Tab) })
+			return s.act(ctx, in.Task, func(ctx context.Context) (string, error) { return b.SwitchTab(ctx, in.Tab) })
 		})
 	add(m, names, "answer_dialog", "Answers the dialog a page shows. Accepting may send, book or pay: do that only "+
 		"when the person asked for it.", acts, nil,
 		func(ctx context.Context, in dialogIn) *sdk.CallToolResult {
-			return s.page(ctx, in.Task, func(ctx context.Context) (string, error) { return b.AnswerDialog(ctx, in.Accept, in.Text) })
+			return s.act(ctx, in.Task, func(ctx context.Context) (string, error) { return b.AnswerDialog(ctx, in.Accept, in.Text) })
 		})
 	add(m, names, "screenshot", "Gives a picture of what the page shows.", reads, nil,
 		func(ctx context.Context, in taskIn) *sdk.CallToolResult {
 			return s.use(ctx, in.Task, func(ctx context.Context) (*sdk.CallToolResult, error) {
+				defer s.visited(in.Task)
 				jpeg, err := b.Picture(ctx)
 				if err != nil {
 					return nil, err
@@ -165,6 +166,20 @@ func (s *server) register(m *sdk.Server) map[string]bool {
 	add(m, names, "finish", "Ends the task: the clean window is forgotten and another conversation can use the "+
 		"browser. Call it when the request is done.", forgot, nil, s.finish)
 	return names
+}
+
+// visited has the wheel note where Claude's page is, before a call of the task's ends.
+func (s *server) visited(task string) {
+	address, _ := s.Browser.Where()
+	s.Wheel.Visited(task, address)
+}
+
+// act is page for a call that may leave Claude's page somewhere else, even when it fails.
+func (s *server) act(ctx context.Context, task string, run func(context.Context) (string, error)) *sdk.CallToolResult {
+	return s.page(ctx, task, func(ctx context.Context) (string, error) {
+		defer s.visited(task)
+		return run(ctx)
+	})
 }
 
 // add registers a tool. It answers in content alone, so that a picture is shown as one.
@@ -219,6 +234,7 @@ func (s *server) open(ctx context.Context, in openIn) *sdk.CallToolResult {
 		}
 	}
 	res := s.use(ctx, task, func(ctx context.Context) (*sdk.CallToolResult, error) {
+		defer s.visited(task)
 		if fresh {
 			// Tabs left by a task that never called finish; Open says if the browser is out of reach.
 			_ = s.Browser.Close(ctx)
@@ -264,6 +280,7 @@ func (s *server) wait(ctx context.Context, in taskIn) *sdk.CallToolResult {
 		ctx, cancel := context.WithTimeout(ctx, readLimit)
 		defer cancel()
 		return s.use(ctx, in.Task, func(ctx context.Context) (*sdk.CallToolResult, error) {
+			defer s.visited(in.Task)
 			text, err := s.Browser.Read(ctx, 1)
 			if err != nil {
 				return nil, err

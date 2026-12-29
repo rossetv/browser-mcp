@@ -25,11 +25,19 @@ const (
 	maxPageID    = 64
 )
 
+// message is a page's message. Adds goes with give: the sites the page was last
+// told a hand-back would add.
+type message struct {
+	wire.PageMessage
+	Adds []string `json:"adds"`
+}
+
 // client is one connection of a page's messages.
 type client struct {
 	ws    *websocket.Conn
 	ctx   context.Context
 	page  string
+	box   [2]int // the picture's box its hello gave
 	until time.Time
 
 	mu   sync.Mutex // held over a write, and what decides it
@@ -45,15 +53,15 @@ func (s *Site) messages(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	ws.SetReadLimit(maxMessage)
 
-	var hello wire.PageMessage
+	var hello message
 	if !read(ctx, ws, &hello) || hello.T != wire.Hello || hello.Page == "" || len(hello.Page) > maxPageID {
 		return
 	}
-	c := &client{ws: ws, ctx: ctx, page: hello.Page, until: until}
+	c := &client{ws: ws, ctx: ctx, page: hello.Page, box: [2]int{hello.W, hello.H}, until: until}
 
 	// The messages are carried out apart from the reading, which must go on for
 	// the pings to be answered while control changes hands.
-	queue := make(chan wire.PageMessage, 256)
+	queue := make(chan message, 256)
 	done := make(chan struct{})
 	ready := make(chan struct{})
 	go func() {
@@ -81,7 +89,7 @@ func (s *Site) messages(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	for {
-		var m wire.PageMessage
+		var m message
 		if !read(ctx, ws, &m) {
 			break
 		}
@@ -100,7 +108,7 @@ func (s *Site) messages(w http.ResponseWriter, r *http.Request) {
 	s.release(c)
 }
 
-func read(ctx context.Context, ws *websocket.Conn, m *wire.PageMessage) bool {
+func read(ctx context.Context, ws *websocket.Conn, m *message) bool {
 	_, b, err := ws.Read(ctx)
 	return err == nil && json.Unmarshal(b, m) == nil
 }
@@ -119,7 +127,7 @@ func (s *Site) live(c *client) bool { return c.ctx.Err() == nil && s.now().Befor
 func (s *Site) allowed(c *client) bool { return s.live(c) && s.Wheel.Mine(c.page) }
 
 // hello takes control if the page came by a live link, and sets the screen.
-func (s *Site) hello(c *client, m wire.PageMessage, ready chan<- struct{}) {
+func (s *Site) hello(c *client, m message, ready chan<- struct{}) {
 	defer close(ready)
 	// Gone follows whatever happens here.
 	if err := s.Wheel.Hello(c.ctx, c.page, m.Ask); err != nil {
@@ -127,13 +135,20 @@ func (s *Site) hello(c *client, m wire.PageMessage, ready chan<- struct{}) {
 	}
 	v := s.Wheel.View(c.page, nil)
 	// The screen is not reshaped under another page that has control.
-	if m.W <= 0 || m.H <= 0 || v.Holder == wire.HolderLocked || (v.Holder == wire.HolderPerson && !v.Mine) {
+	if v.Holder == wire.HolderLocked || (v.Holder == wire.HolderPerson && !v.Mine) {
 		return
 	}
 	s.ctl.Lock()
 	defer s.ctl.Unlock()
-	s.box = [2]int{m.W, m.H}
-	s.size(c.ctx)
+	s.fit(c)
+}
+
+// fit sets the screen to the page's box, if it gave one; ctl is held.
+func (s *Site) fit(c *client) {
+	if c.box[0] > 0 && c.box[1] > 0 {
+		s.box = c.box
+		s.size(c.ctx)
+	}
 }
 
 // size sets the screen from the box; ctl is held.
@@ -188,7 +203,7 @@ func (s *Site) release(c *client) {
 	}
 }
 
-func (s *Site) carryOut(c *client, m wire.PageMessage) {
+func (s *Site) carryOut(c *client, m message) {
 	if !s.live(c) {
 		return
 	}
@@ -202,9 +217,9 @@ func (s *Site) carryOut(c *client, m wire.PageMessage) {
 			s.Log.Warn("the browser was not unlocked")
 		}
 	case wire.Give:
-		s.give(c)
+		s.give(c, m.Adds)
 	case wire.Close, wire.Tap, wire.Scroll, wire.Down, wire.Move, wire.Up, wire.Text, wire.Key:
-		s.touch(c, m)
+		s.touch(c, m.PageMessage)
 	}
 }
 
@@ -216,12 +231,19 @@ func (s *Site) take(c *client, address string) {
 	}
 	take := func() error { return s.Wheel.Take(c.ctx, c.page, address) }
 	// Between pages it is instant, and no touch may come between.
-	if s.Wheel.Holder() == wire.HolderPerson {
-		defer s.ctl.Unlock()
-	} else {
+	between := s.Wheel.Holder() == wire.HolderPerson
+	if !between {
 		s.ctl.Unlock()
 	}
 	s.attempt(c, take)
+	if !between {
+		s.ctl.Lock()
+	}
+	defer s.ctl.Unlock()
+	if s.Wheel.Mine(c.page) {
+		s.fit(c)
+		s.send(c, false)
+	}
 }
 
 // attempt runs a take or a lock. The page is first told that nothing has failed
@@ -272,7 +294,7 @@ func (s *Site) touch(c *client, m wire.PageMessage) {
 	}
 }
 
-func (s *Site) give(c *client) {
+func (s *Site) give(c *client, shown []string) {
 	s.ctl.Lock()
 	defer s.ctl.Unlock()
 	if !s.allowed(c) {
@@ -285,7 +307,7 @@ func (s *Site) give(c *client) {
 		left = view.Address(state.Page.URL)
 	}
 	s.drop()
-	if err := s.Wheel.Give(c.ctx, c.page); err != nil {
+	if err := s.Wheel.GiveShown(c.ctx, c.page, shown); err != nil {
 		s.Log.Warn("control was not handed back")
 		// The page has switched its button off until it hears.
 		s.send(c, true)

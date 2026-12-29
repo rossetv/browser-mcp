@@ -388,16 +388,17 @@ func TestAFailedStepLeavesControlWhereItWas(t *testing.T) {
 		holder       wire.Holder
 		failed       bool
 	}{
-		"take, the clean window stays": {spoil: fails("closeClean"), do: take, holder: c, failed: true},
+		"take, the clean window stays": {spoil: func(r *rig) { fails("closeClean")(r); fails("restart")(r) },
+			do: take, holder: c, failed: true},
 		"take, the cut fails":          {spoil: fails("cut"), do: take, holder: c, failed: true},
 		"take, nothing is saved":       {spoil: unsaved, do: take, holder: c, failed: true},
 		"lock, the cut fails":          {spoil: fails("cut"), do: lock, holder: c, failed: true},
 		"lock, nothing is saved":       {spoil: unsaved, do: lock, holder: c, failed: true},
-		"give, Claude is not let in":   {setup: toPerson, spoil: fails("letIn"), do: give, holder: p},
-		"give, the tab is not found":   {setup: toPerson, spoil: fails("attach"), do: give, holder: p},
-		"give, nothing is saved":       {setup: toPerson, spoil: unsaved, do: give, holder: p},
-		"unlock, Claude is not let in": {setup: toLocked, spoil: fails("letIn"), do: unlock, holder: l},
-		"unlock, nothing is saved":     {setup: toLocked, spoil: unsaved, do: unlock, holder: l},
+		"give, Claude is not let in":   {setup: toPerson, spoil: fails("letIn"), do: give, holder: p, failed: true},
+		"give, the tab is not found":   {setup: toPerson, spoil: fails("attach"), do: give, holder: p, failed: true},
+		"give, nothing is saved":       {setup: toPerson, spoil: unsaved, do: give, holder: p, failed: true},
+		"unlock, Claude is not let in": {setup: toLocked, spoil: fails("letIn"), do: unlock, holder: l, failed: true},
+		"unlock, nothing is saved":     {setup: toLocked, spoil: unsaved, do: unlock, holder: l, failed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
@@ -678,11 +679,14 @@ func TestALinkAndThePersonKeepATaskAlive(t *testing.T) {
 func TestANewTaskWaitsForTheOldCleanWindowToGo(t *testing.T) {
 	r := newRig(t)
 	r.f.fails["closeClean"] = errNot
-	if _, err := r.Begin(ctx); !errors.Is(err, errNot) {
-		t.Fatalf("Begin = %v", err)
-	}
+	r.begin() // the restart of Chrome ends the window
 	if got := r.f.took(); !slices.Contains(got, "restart") {
 		t.Errorf("steps = %q", got)
+	}
+	r.k.pass(20 * time.Minute)
+	r.f.fails["restart"] = errNot
+	if _, err := r.Begin(ctx); !errors.Is(err, errNot) {
+		t.Fatalf("Begin = %v", err)
 	}
 }
 

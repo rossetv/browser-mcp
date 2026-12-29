@@ -236,6 +236,9 @@ function draw() {
   live.hidden = v.screen === 'locked' || v.screen === 'starting'
   $('locked').hidden = v.screen !== 'locked'
   $('starting').hidden = v.screen !== 'starting'
+  const locked = v.screen === 'locked'
+  $('still').hidden = !(locked && v.who)
+  $('still').textContent = locked ? v.who : ''
   live.classList.toggle('lost', v.lost)
   live.classList.toggle('watch', v.watch)
   const nothing = v.screen === 'nothing'
@@ -246,9 +249,10 @@ function draw() {
   $('who').hidden = !v.who
   $('who').textContent = v.who
   $('who').classList.toggle('bad', v.bad)
-  $('give').hidden = !v.give
+  $('give').hidden = !v.give || v.lost
   $('give').disabled = !v.control
-  $('take').hidden = v.give
+  $('take').hidden = v.give || v.lost
+  $('reload').hidden = !v.lost
   $('take').disabled = $('lock').disabled = v.off
   $('entry').hidden = !v.entry
   // A field switched off while it has the focus does not everywhere say that it lost it.
@@ -341,11 +345,13 @@ $('entry').addEventListener('submit', e => {
 })
 $('take').addEventListener('click', () => request('take'))
 $('lock').addEventListener('click', () => request('lock'))
+// A sign-in that has run out is asked for again only by loading the page: the connection cannot follow to it.
+$('reload').addEventListener('click', () => location.reload())
 $('unlock').addEventListener('click', () => link.send({ t: 'unlock' }))
 
 $('give').addEventListener('click', () => {
   $('give').disabled = true
-  link.send({ t: 'give' })
+  link.send({ t: 'give', adds: state.adds })
 })
 $('close').addEventListener('click', () => {
   $('close').disabled = true

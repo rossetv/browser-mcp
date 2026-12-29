@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -52,7 +53,9 @@ type browser struct {
 	mu    sync.Mutex
 	did   []string
 	clean bool
-	fail  error
+	// at is the address of Claude's page, when a test sets one.
+	at   string
+	fail error
 	// during runs inside each call that reads or acts, with that call's context.
 	during func(context.Context)
 }
@@ -111,7 +114,16 @@ func (b *browser) Close(ctx context.Context) error {
 	_, err := b.note(ctx, "close")
 	return err
 }
-func (b *browser) Where() (string, bool)                { return "https://harbourstays.example/sign-in", b.clean }
+func (b *browser) Where() (string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return cmp.Or(b.at, "https://harbourstays.example/sign-in"), b.clean
+}
+func (b *browser) goTo(address string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.at = address
+}
 func (b *browser) Attach(context.Context, string) error { return nil }
 func (b *browser) DismissDialog(context.Context) error  { return nil }
 func (b *browser) DisposeClean(context.Context) error   { return nil }
@@ -537,5 +549,39 @@ func TestTheLogNamesTheToolAndNothingItWasGiven(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("the log has no %q:\n%s", want, got)
 		}
+	}
+}
+
+// Claude must not get the account behind a sign-in provider it only went through.
+func TestAProviderIsAddedOnlyWhenItWasTheSiteAskedFor(t *testing.T) {
+	t.Parallel()
+	const provider, shop = "https://accounts.google.com/o/auth", "https://harbourstays.example/"
+	for name, x := range map[string]struct {
+		pages []string // where Claude is after each call that follows the opening
+		adds  []string
+	}{
+		"opened, redirected to its sign-in": {adds: []string{"google.com"}},
+		"left for a shop and come back to":  {pages: []string{shop, provider}, adds: []string{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			r.browser.goTo(provider)
+			a := r.call("open_page", map[string]any{"url": "https://google.com/"})
+			_, rest, _ := strings.Cut(a.text, `task word is "`)
+			task, _, _ := strings.Cut(rest, `"`)
+			for _, at := range x.pages {
+				r.browser.goTo(at)
+				r.call("click", map[string]any{"task": task, "ref": 1})
+			}
+			_, rest, _ = strings.Cut(r.call("ask_person", map[string]any{"task": task}).text, "?ask=")
+			id, _, _ := strings.Cut(rest, "\n")
+			if err := r.wheel.Hello(context.Background(), "page", id); err != nil || !r.wheel.Mine("page") {
+				t.Fatalf("the link did not give control: %v", err)
+			}
+			if got := r.wheel.View("page", &wire.Page{URL: provider}).Adds; !slices.Equal(got, x.adds) {
+				t.Errorf("Adds = %q, want %q", got, x.adds)
+			}
+		})
 	}
 }

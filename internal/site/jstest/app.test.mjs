@@ -356,3 +356,34 @@ test('the link goes in hello, and leaves the address so that a reload does not a
   assert.equal(app.sockets[0].sent[0].ask, 'abc')
   assert.equal(location.search, '')
 })
+
+test('giving back carries the sites the page was told of', async t => {
+  const app = await open(t)
+  app.state({ adds: ['harbourstays.example'] })
+  app.el('give').fire('click')
+  assert.deepEqual(app.sent(), [{ t: 'give', adds: ['harbourstays.example'] }])
+})
+
+test('a lost connection offers a reload, which can follow a sign-in', async t => {
+  const app = await open(t)
+  let reloaded = false
+  location.reload = () => { reloaded = true }
+  app.state()
+  assert.ok(app.el('reload').hidden)
+  app.pass(25_000)
+  assert.ok(!app.el('reload').hidden && app.el('give').hidden && app.el('take').hidden)
+  app.el('reload').fire('click')
+  assert.ok(reloaded)
+  app.pass(500)
+  app.connect()
+  app.state()
+  assert.ok(app.el('reload').hidden && !app.el('give').hidden)
+})
+
+test('the locked screen says when an unlock did not work', async t => {
+  const app = await open(t)
+  app.state(claude({ holder: 'locked', failed: true }))
+  assert.ok(!app.el('still').hidden && app.el('still').textContent.includes('still locked'))
+  app.state(claude({ holder: 'locked' }))
+  assert.ok(app.el('still').hidden)
+})

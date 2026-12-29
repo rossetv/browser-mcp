@@ -21,7 +21,7 @@ Run `docker compose` commands in `deploy/`. `docker compose ps` shows which serv
 | "Claude still has control. Try again." | Press the button again |
 | "In use on your other page." | Press **Take control** here |
 | "Chrome has not been updated for a week." | `docker compose logs updater` |
-| "Connection lost" | It reconnects by itself; if not, `docker compose ps` |
+| "Connection lost" | It reconnects by itself; if not, press **Reload**, to sign in to Cloudflare again. Still lost: `docker compose ps` |
 | "Hold the field and choose Paste" | Your phone did not let the page read the clipboard: paste in the field |
 
 ## Claude

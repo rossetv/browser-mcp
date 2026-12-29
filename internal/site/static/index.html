@@ -20,6 +20,7 @@
       </div>
       <button type="button" class="btn p" id="give" disabled hidden>Give back to Claude</button>
       <button type="button" class="btn p" id="take" disabled>Take control</button>
+      <button type="button" class="btn p" id="reload" hidden>Reload</button>
     </div>
     <div class="strip second" id="second" hidden><p class="cap">A second page is open.</p><button type="button" class="btn" id="close">Close it</button></div>
     <div class="strip second" id="first" hidden><p class="cap" id="adds" aria-live="polite"></p></div>
@@ -52,6 +53,7 @@
       <p>Claude can't see or use it until you unlock it here. You stay signed in to your sites.</p>
       <p><button type="button" class="btn p" id="unlock">Unlock</button></p>
       <p class="cap">Unlock gives control back to Claude.</p>
+      <p class="bad" id="still" aria-live="polite" hidden></p>
     </div>
   </section>
   <section class="back" id="starting" hidden>

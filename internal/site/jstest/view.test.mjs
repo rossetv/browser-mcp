@@ -50,3 +50,10 @@ test('a page whose control another has taken offers to take it, with no strip', 
   const v = view(state({ mine: false }), true)
   assert.ok(!v.give && !v.off && !v.entry)
 })
+
+test('a hand-back or unlock that did not work is said where the person still is', () => {
+  const theirs = view(state({ failed: true }), true)
+  assert.ok(theirs.who.includes('still have control') && theirs.bad && theirs.give && theirs.control)
+  assert.ok(view(state({ holder: 'locked', mine: false, failed: true }), true).who.includes('still locked'))
+  assert.equal(view(state({ holder: 'locked', mine: false }), true).who, '')
+})

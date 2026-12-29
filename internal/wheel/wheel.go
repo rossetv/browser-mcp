@@ -71,6 +71,8 @@ const (
 	// settleLimit bounds the wait for Claude's calls to end and for what is
 	// tidied before a cut, which goes ahead without them.
 	settleLimit = 5 * time.Second
+	// cutLimit is how long hand may take to cut Claude off.
+	cutLimit = 25 * time.Second
 )
 
 type call struct {
@@ -178,7 +180,7 @@ type View struct {
 func (w *Wheel) View(page string, screen *wire.Page) View {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	v := View{Holder: w.holder, Mine: w.mine(page), Failed: w.failed, Adds: []string{}}
+	v := View{Holder: w.holder, Mine: w.inControl(page), Failed: w.failed, Adds: []string{}}
 	if w.holder == wire.HolderPerson {
 		v.Adds = w.adds(screen)
 	}
@@ -192,8 +194,11 @@ func (w *Wheel) Mine(page string) bool {
 	return w.mine(page)
 }
 
-func (w *Wheel) mine(page string) bool {
-	return w.holder == wire.HolderPerson && w.moving == "" && page != "" && w.page == page
+// Touches stop counting as soon as control starts to move, before the page stops being named.
+func (w *Wheel) mine(page string) bool { return w.moving == "" && w.inControl(page) }
+
+func (w *Wheel) inControl(page string) bool {
+	return w.holder == wire.HolderPerson && page != "" && w.page == page
 }
 
 // Added says the site, a registrable domain, is one Claude may use signed in.
@@ -211,7 +216,8 @@ func (w *Wheel) adds(screen *wire.Page) []string {
 		}
 	}
 	add(w.asked)
-	if screen != nil {
+	// The page says nothing of the sites while a second page is in front.
+	if screen != nil && !screen.Popup {
 		if site := siteOf(screen.URL); !signIn[site] || site == w.asked {
 			add(site)
 		}
@@ -342,6 +348,14 @@ func (w *Wheel) Opened(task, address string) {
 	}
 }
 
+// Visited notes where Claude's page is after a call of the task's. A sign-in
+// provider it only went on to was not asked for.
+func (w *Wheel) Visited(task, address string) {
+	if site := siteOf(address); site != "" && !signIn[site] {
+		w.Opened(task, address)
+	}
+}
+
 // stopCalls ends every call of Claude's and returns those still to finish.
 func (w *Wheel) stopCalls(why error) []chan struct{} {
 	var running []chan struct{}
@@ -362,9 +376,8 @@ func (w *Wheel) endTask() {
 func (w *Wheel) closeClean(ctx context.Context) error {
 	tidy, cancel := context.WithTimeout(ctx, w.settle)
 	defer cancel()
-	err := w.drive.CloseClean(tidy)
-	if err != nil {
-		return errors.Join(err, w.hand.Restart(ctx))
+	if err := w.drive.CloseClean(tidy); err != nil {
+		return w.hand.Restart(ctx)
 	}
 	return nil
 }
@@ -478,6 +491,10 @@ func (w *Wheel) Wait(ctx context.Context, task string, d time.Duration) (Waited,
 func (w *Wheel) Hello(ctx context.Context, page, ask string) error {
 	w.mu.Lock()
 	w.connected[page]++
+	if w.failed {
+		w.failed = false
+		w.signal()
+	}
 	if w.holder == wire.HolderPerson && w.connected[w.page] == 0 {
 		w.page, w.touched = page, w.now()
 		w.signal()
@@ -533,7 +550,7 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 		w.mu.Unlock()
 		return ErrLocked
 	case w.holder == wire.HolderPerson:
-		w.page, w.touched = page, w.now()
+		w.page, w.failed, w.touched = page, false, w.now()
 		w.signal()
 		w.mu.Unlock()
 		return nil
@@ -637,14 +654,14 @@ func (w *Wheel) cut(ctx context.Context, to wire.Holder, asked string) error {
 	}
 	if err := w.hand.Claude(ctx, false); err != nil {
 		// The cut may have happened all the same, and Claude has control still.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.settle)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cutLimit)
 		defer cancel()
 		return errors.Join(err, store(w.path, before), w.hand.Claude(ctx, true))
 	}
 	return nil
 }
 
-// fail leaves Claude in control and has the page say so.
+// fail leaves control where it was and has the page say so.
 func (w *Wheel) fail(err error) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -690,7 +707,7 @@ func (w *Wheel) Unlock(ctx context.Context) error {
 	before := saved{Holder: wire.HolderLocked, Sites: w.sites}
 	w.mu.Unlock()
 	if err := w.letIn(ctx, before, before.Sites, nil); err != nil {
-		return err
+		return w.fail(err)
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -699,8 +716,17 @@ func (w *Wheel) Unlock(ctx context.Context) error {
 	return nil
 }
 
-// Give hands control back to Claude, adding the sites View named.
+// Give hands control back to Claude, adding the sites View would name now.
 func (w *Wheel) Give(ctx context.Context, page string) error {
+	return w.give(ctx, page, func(string) bool { return true })
+}
+
+// GiveShown is Give, adding no site that is not among those the page was told of.
+func (w *Wheel) GiveShown(ctx context.Context, page string, shown []string) error {
+	return w.give(ctx, page, func(site string) bool { return slices.Contains(shown, site) })
+}
+
+func (w *Wheel) give(ctx context.Context, page string, shown func(string) bool) error {
 	w.act.Lock()
 	defer w.act.Unlock()
 	if !w.Mine(page) {
@@ -715,22 +741,21 @@ func (w *Wheel) Give(ctx context.Context, page string) error {
 	w.mu.Lock()
 	w.moving = wire.HolderClaude
 	before := saved{Holder: wire.HolderPerson, Asked: w.asked, Sites: w.sites}
-	sites := append(slices.Clone(w.sites), w.adds(screen)...)
+	adds := slices.DeleteFunc(w.adds(screen), func(site string) bool { return !shown(site) })
+	sites := append(slices.Clone(w.sites), adds...)
 	w.mu.Unlock()
 
 	var front string
 	if screen != nil {
 		front = screen.URL
 	}
-	err := w.letIn(ctx, before, sites, func() error { return w.drive.Attach(ctx, front) })
+	if err := w.letIn(ctx, before, sites, func() error { return w.drive.Attach(ctx, front) }); err != nil {
+		return w.fail(err)
+	}
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.moving = ""
-	if err != nil {
-		return err
-	}
-	w.holder, w.asked, w.page, w.failed = wire.HolderClaude, "", "", false
+	w.holder, w.moving, w.asked, w.page, w.failed = wire.HolderClaude, "", "", "", false
 	w.handed = true
 	w.called, w.touched = w.now(), w.now()
 	w.signal()
@@ -757,7 +782,7 @@ func (w *Wheel) letIn(ctx context.Context, before saved, sites []string, then fu
 	w.mu.Lock()
 	w.sites = before.Sites
 	w.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.settle)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cutLimit)
 	defer cancel()
 	return errors.Join(err, w.hand.Claude(ctx, false), store(w.path, before))
 }

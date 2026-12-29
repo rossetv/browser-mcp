@@ -8,14 +8,18 @@ export function view(state, connected, pending) {
   if (!connected) {
     return { ...bare, lost: true, address: 'Connection lost', who: 'Trying again by itself.', give: mine, entry: state.holder !== 'person' }
   }
-  if (state.holder === 'locked') return { ...bare, screen: 'locked' }
+  if (state.holder === 'locked') {
+    return { ...bare, screen: 'locked', who: state.failed ? 'The browser is still locked. Try again.' : '', bad: !!state.failed }
+  }
   if (['getting', 'starting', 'down'].includes(state.chrome)) return { ...bare, screen: 'starting' }
   const claude = state.holder === 'claude'
   const taking = pending === 'take'
   const bad = claude && state.failed ? 'Claude still has control. Try again.'
     : claude && state.outdated ? 'Chrome has not been updated for a week.' : ''
   // "Claude can't see this" only once the gate has said this page is in control.
-  const who = mine ? "Live. Claude can't see this."
+  const stuck = mine && state.failed
+  const who = stuck ? 'You still have control. Try again.'
+    : mine ? "Live. Claude can't see this."
     : taking ? 'Taking control.'
     : state.holder === 'person' ? 'In use on your other page.'
     : bad || (claude ? 'Live. Claude has control.' : '')
@@ -29,7 +33,7 @@ export function view(state, connected, pending) {
     watch: !mine,
     address: state.address || 'Checking the address',
     who,
-    bad: !taking && !!bad,
+    bad: stuck || (!taking && !!bad),
     give: mine,
     second,
     adds: mine && !second ? state.adds || [] : [],

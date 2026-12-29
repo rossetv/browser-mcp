@@ -409,6 +409,21 @@ func (s *stack) socket(path string, o *websocket.DialOptions) *websocket.Conn {
 
 func (s *stack) open(id, ask string) *page {
 	s.t.Helper()
+	p := s.dial()
+	p.send(wire.PageMessage{T: wire.Hello, Page: id, Ask: ask, W: 390, H: 700})
+	return p
+}
+
+func (s *stack) openSized(id string, w, h int) *page {
+	s.t.Helper()
+	p := s.dial()
+	p.send(wire.PageMessage{T: wire.Hello, Page: id, W: w, H: h})
+	return p
+}
+
+// dial opens the page's socket, with no hello yet.
+func (s *stack) dial() *page {
+	s.t.Helper()
 	p := &page{s: s, got: make(chan map[string]any, 100), pings: make(chan struct{}, 10)}
 	p.ws = s.socket("/ws", &websocket.DialOptions{HTTPHeader: s.header(), OnPingReceived: func(context.Context, []byte) bool {
 		p.pings <- struct{}{}
@@ -428,8 +443,14 @@ func (s *stack) open(id, ask string) *page {
 			p.got <- m
 		}
 	}()
-	p.send(wire.PageMessage{T: wire.Hello, Page: id, Ask: ask, W: 390, H: 700})
 	return p
+}
+
+func (p *page) sendRaw(m string) {
+	p.s.t.Helper()
+	if err := p.ws.Write(context.Background(), websocket.MessageText, []byte(m)); err != nil {
+		p.s.t.Fatal(err)
+	}
 }
 
 func (p *page) send(m wire.PageMessage) {

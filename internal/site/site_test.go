@@ -279,7 +279,7 @@ func TestLockingClosesThePictureAndKeepsItClosed(t *testing.T) {
 	}
 	// An unlock still queued when the proof runs out does nothing.
 	old := &client{ctx: context.Background(), page: "phone", until: s.clock.Now()}
-	s.site.carryOut(old, wire.PageMessage{T: wire.Unlock})
+	s.site.carryOut(old, message{PageMessage: wire.PageMessage{T: wire.Unlock}})
 	if s.wheel.Holder() != wire.HolderLocked {
 		t.Fatal("unlocked without a proof")
 	}
@@ -355,20 +355,21 @@ func TestAQuietPageStillHearsFromTheGate(t *testing.T) {
 	}
 }
 
-func TestTheScreenTakesThePhonesShapeUnlessAnotherPageHasControl(t *testing.T) {
+func TestTheScreenTakesTheShapeOfThePageInControl(t *testing.T) {
 	s := newStack(t)
 	sizes := func() []string {
 		return slices.DeleteFunc(s.hand.seen(&s.hand.input), func(l string) bool { return !strings.HasPrefix(l, "size") })
 	}
 	s.controlling("a")
-	b := s.open("b", "")
+	b := s.openSized("b", 600, 900)
 	b.until("the first state", first)
+	// (700/390*500 = 897 px of page, 87 of Chrome's bars) x 2
+	if got := sizes(); !slices.Equal(slices.Compact(got), []string{"size 1000x1968"}) {
+		t.Errorf("sizes while another page has control: %v", got)
+	}
 	b.send(wire.PageMessage{T: wire.Take})
 	b.until("control", mine)
-	// (700/390*500 = 897 px of page, 87 of Chrome's bars) x 2
-	if got := sizes(); !slices.Equal(got, []string{"size 1000x1968"}) {
-		t.Errorf("sizes: %v", got)
-	}
+	s.eventually("the size of the page that took control", func() bool { return slices.Contains(sizes(), "size 1000x1674") })
 }
 
 func TestChromeIsRestartedForANewerOneOnlyWhenNobodyUsesIt(t *testing.T) {
@@ -393,4 +394,33 @@ func TestChromeIsRestartedForANewerOneOnlyWhenNobodyUsesIt(t *testing.T) {
 		s.clock.advance(time.Minute)
 		return restarted()
 	})
+}
+
+func TestAHandBackAddsOnlyWhatThePageShowed(t *testing.T) {
+	s := newStack(t)
+	p := s.controlling("phone")
+	// The site moved between the last state and the press.
+	s.hand.set(func(st *wire.State) { st.Page = &wire.Page{URL: "https://bayrooms.example/"} })
+	p.sendRaw(`{"t":"give","adds":["harbourstays.example"]}`)
+	p.until("given", func(m map[string]any) bool { return m["t"] == wire.GivenType })
+	if s.wheel.Added("bayrooms.example") {
+		t.Error("a site the page never showed was added")
+	}
+}
+
+func TestAHandBackOrUnlockThatFailsIsTold(t *testing.T) {
+	s := newStack(t)
+	p := s.controlling("phone")
+	failed := func(m map[string]any) bool { return m["failed"] == true }
+	s.hand.fail("/claude", true)
+	p.send(wire.PageMessage{T: wire.Give})
+	p.until("the failure", failed)
+	s.hand.fail("/claude", false)
+	p.send(wire.PageMessage{T: wire.Give})
+	p.until("given", func(m map[string]any) bool { return m["t"] == wire.GivenType })
+	p.send(wire.PageMessage{T: wire.Lock})
+	p.until("locked", func(m map[string]any) bool { return m["holder"] == "locked" })
+	s.hand.fail("/claude", true)
+	p.send(wire.PageMessage{T: wire.Unlock})
+	p.until("the failure", func(m map[string]any) bool { return failed(m) && m["holder"] == "locked" })
 }
