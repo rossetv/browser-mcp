@@ -117,7 +117,8 @@ func (f *fake) read(path string) string {
 	return string(b)
 }
 
-// files is what is in the Chrome folder, and where current leads.
+// files is what is in the Chrome folder, the record of a failed trial aside, and
+// where current leads.
 func (f *fake) files() (names, current string) {
 	f.t.Helper()
 	entries, err := os.ReadDir(f.o.Dir)
@@ -126,7 +127,9 @@ func (f *fake) files() (names, current string) {
 	}
 	var all []string
 	for _, e := range entries {
-		all = append(all, e.Name())
+		if e.Name() != "failed" {
+			all = append(all, e.Name())
+		}
 	}
 	current, _ = os.Readlink(filepath.Join(f.o.Dir, "current"))
 	return strings.Join(all, " "), current
@@ -432,4 +435,47 @@ func TestHealthFailsAfterSevenDaysWithoutACheck(t *testing.T) {
 	worked := f.now
 	at(worked, week-time.Second, true)
 	at(worked, week, false)
+}
+
+func TestAVersionThatFailedItsTrialIsNotFetchedAgain(t *testing.T) {
+	f := newFake(t)
+	f.mustCheck()
+	f.offer("101.0.0.0-1")
+	f.set("libs", "libnss3.so => not found")
+	if err := f.check(); err == nil {
+		t.Fatal("the trial passed")
+	}
+
+	// A check after a restart knows only what is on disk.
+	f.set("download", "exit 1")
+	f.now = f.now.Add(24 * time.Hour)
+	f.mustCheck()
+
+	f.want("100.0.0.1-1 checked current", "100.0.0.1-1")
+	if got := f.checked(); got != "2027-01-11T12:00:00Z\n" {
+		t.Errorf("checked holds %q", got)
+	}
+
+	for _, broken := range []string{"download", "libs"} {
+		if err := os.Remove(filepath.Join(f.ctl, broken)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.offer("101.0.0.1-1")
+	f.mustCheck()
+	f.want("100.0.0.1-1 101.0.0.1-1 checked current", "101.0.0.1-1")
+}
+
+func TestWithoutAChromeAVersionThatFailedIsFetchedAgain(t *testing.T) {
+	f := newFake(t)
+	f.set("libs", "libnss3.so => not found")
+	if err := f.check(); err == nil {
+		t.Fatal("the trial passed")
+	}
+	if err := os.Remove(filepath.Join(f.ctl, "libs")); err != nil {
+		t.Fatal(err)
+	}
+	f.mustCheck()
+
+	f.want("100.0.0.1-1 checked current", "100.0.0.1-1")
 }

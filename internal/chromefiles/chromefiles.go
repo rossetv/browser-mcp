@@ -1,7 +1,8 @@
 // Package chromefiles fetches Chrome from Google, tries it, and keeps it up to date.
 //
-// Under Options.Dir, "current" links to the folder of the version in use and
-// "checked" holds when the last check that worked was made.
+// Under Options.Dir, "current" links to the folder of the version in use,
+// "checked" holds when the last check that worked was made and "failed" the
+// version that last failed its trial.
 package chromefiles
 
 import (
@@ -162,8 +163,12 @@ func readTime(path string) (time.Time, error) {
 }
 
 func writeTime(path string, t time.Time) error {
+	return writeLine(path, t.UTC().Format(time.RFC3339))
+}
+
+func writeLine(path, s string) error {
 	tmp := path + ".new"
-	if err := os.WriteFile(tmp, []byte(t.UTC().Format(time.RFC3339)+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(tmp, []byte(s+"\n"), 0o644); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
@@ -207,6 +212,10 @@ func (o Options) check(ctx context.Context) error {
 		return err
 	}
 	_, missing := os.Stat(filepath.Join(o.Dir, "current", inFolder))
+	failed, err := os.ReadFile(filepath.Join(o.Dir, "failed"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	have, ok := parseVersion(current)
 	want, _ := parseVersion(offered)
 	switch order := slices.Compare(want, have); {
@@ -214,6 +223,9 @@ func (o Options) check(ctx context.Context) error {
 	case ok && order < 0:
 		slog.Warn("kept Chrome, as an older version was offered", "current", current, "offered", offered)
 	case ok && order == 0 && missing == nil:
+	// It is tried again when a newer one is offered.
+	case missing == nil && strings.TrimSpace(string(failed)) == offered:
+		slog.Warn("kept Chrome, as the version on offer failed its trial", "current", current, "offered", offered)
 	default:
 		if _, err := apt("download", pkg); err != nil {
 			return err
@@ -277,7 +289,12 @@ func (o Options) install(ctx context.Context, work, deb, version, old string) er
 		return err
 	}
 	if err := o.try(ctx, work, filepath.Join(unpacked, inFolder)); err != nil {
-		return fmt.Errorf("version %s failed its trial: %w", version, err)
+		err = fmt.Errorf("version %s failed its trial: %w", version, err)
+		// A trial cut short by a stop says nothing about the version.
+		if ctx.Err() == nil {
+			err = errors.Join(err, writeLine(filepath.Join(o.Dir, "failed"), version))
+		}
+		return err
 	}
 
 	folder := filepath.Join(o.Dir, version)
