@@ -114,7 +114,7 @@ type Wheel struct {
 
 	task   string
 	called time.Time
-	opened string // the site the task last asked to open
+	opened string // the site the task last asked to open, by its one name
 	link   link
 	handed bool // handed back since the last link or take
 	calls  map[*call]struct{}
@@ -218,8 +218,8 @@ func (w *Wheel) adds(screen *wire.Page) []string {
 		}
 	}
 	add(w.asked)
-	// The page says nothing of the sites while a second page is in front.
-	if screen != nil && !screen.Popup {
+	// A pop-up window is mostly a sign-in or a payment of the page behind it.
+	if screen != nil && !screen.Window {
 		if site := siteOf(screen.URL); !signIn[site] || site == w.asked {
 			add(site)
 		}
@@ -346,15 +346,31 @@ func (w *Wheel) Opened(task, address string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if task == w.task {
-		w.opened = siteOf(address)
+		w.opened = named(siteOf(address))
 	}
 }
 
 // Visited notes where Claude's page is after a call of the task's. A sign-in
 // provider it only went on to was not asked for.
 func (w *Wheel) Visited(task, address string) {
-	if site := siteOf(address); site != "" && !signIn[site] {
-		w.Opened(task, address)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if task == w.task {
+		w.visited(address)
+	}
+}
+
+// Passed is Visited for each address on the way, as Claude's page goes there.
+func (w *Wheel) Passed(address string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.visited(address)
+}
+
+func (w *Wheel) visited(address string) {
+	// Another name of the provider that Claude opened is still that provider.
+	if site := siteOf(address); site != "" && !signIn[site] && named(site) != w.opened {
+		w.opened = site
 	}
 }
 
@@ -530,7 +546,7 @@ func (w *Wheel) Touch() {
 }
 
 // Take gives the person control, on this page, at the address they typed or,
-// with none, on the page Claude is on.
+// with none, on the page Claude is on. In control already, it opens the address.
 func (w *Wheel) Take(ctx context.Context, page, address string) error {
 	return w.take(ctx, page, address, "")
 }
@@ -551,6 +567,9 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 	case w.holder == wire.HolderLocked:
 		w.mu.Unlock()
 		return ErrLocked
+	case w.holder == wire.HolderPerson && typed != "" && w.inControl(page):
+		w.mu.Unlock()
+		return w.goTo(ctx, typed)
 	case w.holder == wire.HolderPerson:
 		w.page, w.failed, w.touched = page, false, w.now()
 		w.signal()
@@ -578,7 +597,7 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 	site := siteOf(address)
 	asked := site
 	// A sign-in provider is added only when it was what was asked for.
-	if signIn[site] && typed == "" && (!byLink || site != opened) {
+	if signIn[site] && typed == "" && named(site) != opened {
 		asked = ""
 	}
 	if err := w.cut(ctx, wire.HolderPerson, asked); err != nil {
@@ -595,14 +614,39 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 	if site == "" {
 		return nil
 	}
-	if err := w.hand.Up(ctx); err != nil {
-		return err
-	}
 	o := wire.OpenRequest{URL: address}
 	if target != "" {
 		o.Target, o.Site = target, site
 	}
+	return w.open(ctx, o)
+}
+
+func (w *Wheel) open(ctx context.Context, o wire.OpenRequest) error {
+	if err := w.hand.Up(ctx); err != nil {
+		return err
+	}
 	return w.hand.Open(ctx, o)
+}
+
+// goTo opens what the person typed while they have control, which is then the
+// site they asked for.
+func (w *Wheel) goTo(ctx context.Context, typed string) error {
+	address, err := typedAddress(typed)
+	if err != nil {
+		return w.fail(err)
+	}
+	asked := siteOf(address)
+	w.mu.Lock()
+	next := saved{Holder: w.holder, Asked: asked, Sites: w.sites}
+	w.mu.Unlock()
+	if err := store(w.path, next); err != nil {
+		return w.fail(err)
+	}
+	w.mu.Lock()
+	w.asked, w.failed, w.touched = asked, false, w.now()
+	w.signal()
+	w.mu.Unlock()
+	return w.open(ctx, wire.OpenRequest{URL: address})
 }
 
 // leave starts taking control from Claude: no new call gets in, and those

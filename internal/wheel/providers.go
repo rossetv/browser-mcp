@@ -18,3 +18,24 @@ var signIn = map[string]bool{
 	"x.com":               true,
 	"yahoo.com":           true,
 }
+
+// names are a provider's other names, each with the site its sign-in is on.
+var names = map[string]string{
+	"fb.com":           "facebook.com",
+	"gmail.com":        "google.com",
+	"googlemail.com":   "google.com",
+	"hotmail.com":      "live.com",
+	"icloud.com":       "apple.com",
+	"microsoft365.com": "microsoftonline.com",
+	"office.com":       "microsoftonline.com",
+	"outlook.com":      "live.com",
+	"twitter.com":      "x.com",
+}
+
+// named is one name for all of a provider's.
+func named(site string) string {
+	if name, ok := names[site]; ok {
+		return name
+	}
+	return site
+}

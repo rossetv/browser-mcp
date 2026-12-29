@@ -2,6 +2,7 @@ package wheel
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -9,31 +10,118 @@ import (
 	"browser-mcp/internal/wire"
 )
 
-// popping is a hand whose page in front is a pop-up.
-type popping struct{ *fake }
+// popping is a hand whose page in front was opened by another, in a window of its own or not.
+type popping struct {
+	*fake
+	window bool
+}
 
 func (h popping) State(ctx context.Context) (wire.State, error) {
 	s, err := h.fake.State(ctx)
 	if s.Page != nil {
-		s.Page.Popup = true
+		s.Page.Popup, s.Page.Window = true, h.window
 	}
 	return s, err
 }
 
-// The page does not show the line about new sites while a second page is in front.
-func TestASecondPageInFrontIsNotAdded(t *testing.T) {
+func TestATabOpenedByAPageIsAddedAndAPopUpWindowIsNot(t *testing.T) {
+	const google = "https://accounts.google.com/o/auth"
+	for name, x := range map[string]struct {
+		screen string
+		window bool
+		adds   []string
+	}{
+		"a tab":                  {"https://bayrooms.example/in", false, []string{"harbourstays.example", "bayrooms.example"}},
+		"a window":               {"https://bayrooms.example/in", true, []string{"harbourstays.example"}},
+		"a provider in a tab":    {google, false, []string{"harbourstays.example"}},
+		"a provider in a window": {google, true, []string{"harbourstays.example"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.hand = popping{r.f, x.window}
+			r.take("harbourstays.example")
+			r.f.screen = x.screen
+			if got := r.View("p1", &wire.Page{URL: x.screen, Popup: true, Window: x.window}).Adds; !slices.Equal(got, x.adds) {
+				t.Errorf("Adds = %q, want %q", got, x.adds)
+			}
+			r.must(r.Give(ctx, "p1"))
+			if !slices.Equal(r.sites, x.adds) {
+				t.Errorf("sites added = %q, want %q", r.sites, x.adds)
+			}
+		})
+	}
+}
+
+func TestAProviderIsAddedWhenClaudeOpenedItUnderAnyOfItsNames(t *testing.T) {
+	const google, shop = "https://accounts.google.com/signin", "https://harbourstays.example/"
+	for name, x := range map[string]struct {
+		opened string
+		passed []string
+		lands  string
+		adds   []string
+	}{
+		"its own name":                       {"https://google.com/", nil, google, []string{"google.com"}},
+		"its mail's name":                    {"https://gmail.com/", nil, google, []string{"google.com"}},
+		"its old name":                       {"https://twitter.com/", nil, "https://x.com/login", []string{"x.com"}},
+		"its old name, which stays":          {"https://twitter.com/", nil, "https://twitter.com/login", []string{"twitter.com"}},
+		"a second name, seen on the way":     {"https://www.icloud.com/", []string{"https://www.icloud.com/"}, "https://idmsa.apple.com/", []string{"apple.com"}},
+		"its own pages on the way":           {"https://google.com/", []string{google, "https://www.google.com/search"}, google, []string{"google.com"}},
+		"a shop that sends on to it":         {shop, []string{shop, google}, google, []string{}},
+		"a shop between its page and itself": {"https://google.com/", []string{"https://www.google.com/url", shop, google}, google, []string{}},
+		"a shop that sends on by its mail":   {shop, []string{"https://gmail.com/", google}, google, []string{}},
+	} {
+		for _, byLink := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, by link %v", name, byLink), func(t *testing.T) {
+				r := newRig(t)
+				r.begin()
+				r.Opened(r.task, x.opened)
+				for _, address := range x.passed {
+					r.Passed(address)
+				}
+				r.f.url, r.f.screen = x.lands, x.lands
+				r.Visited(r.task, x.lands)
+				if byLink {
+					r.ask()
+					r.must(r.Hello(ctx, "p1", r.asked))
+				} else {
+					r.take("")
+				}
+				if got := r.View("p1", &wire.Page{URL: x.lands}).Adds; !slices.Equal(got, x.adds) {
+					t.Errorf("Adds = %q, want %q", got, x.adds)
+				}
+			})
+		}
+	}
+}
+
+func TestAnAddressTypedInControlIsOpenedAndAdded(t *testing.T) {
 	r := newRig(t)
-	r.hand = popping{r.f}
 	r.take("harbourstays.example")
-	r.f.screen = "https://bayrooms.example/offer"
-	want := []string{"harbourstays.example"}
-	if got := r.View("p1", &wire.Page{URL: r.f.screen, Popup: true}).Adds; !slices.Equal(got, want) {
+	r.f.took()
+	r.must(r.Take(ctx, "p1", "accounts.google.com"))
+	if got := r.f.took(); !slices.Equal(got, []string{"up", "open https://accounts.google.com"}) {
+		t.Errorf("steps = %q", got)
+	}
+	want := []string{"google.com"}
+	if got := r.View("p1", nil).Adds; !slices.Equal(got, want) {
 		t.Errorf("Adds = %q, want %q", got, want)
 	}
-	r.must(r.Give(ctx, "p1"))
-	if !slices.Equal(r.sites, want) {
-		t.Errorf("sites added = %q, want %q", r.sites, want)
+	r.restart()
+	if got := r.View("", nil).Adds; !slices.Equal(got, want) {
+		t.Errorf("Adds after a restart = %q, want %q", got, want)
 	}
+
+	// From a page without control it only moves control, as before.
+	r.f.took()
+	r.must(r.Hello(ctx, "p1", ""))
+	r.must(r.Take(ctx, "p2", "bayrooms.example"))
+	if got := r.f.took(); len(got) > 0 || !r.Mine("p2") {
+		t.Errorf("steps = %q, Mine = %v", got, r.Mine("p2"))
+	}
+	if err := r.Take(ctx, "p2", "file:///etc/passwd"); err == nil || !r.View("p2", nil).Failed {
+		t.Errorf("an address that is none: %v", err)
+	}
+	r.is(p)
 }
 
 func TestOnlyTheSitesThePageShowedAreAdded(t *testing.T) {

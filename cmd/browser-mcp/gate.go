@@ -45,8 +45,9 @@ func newGate(cfg config.Gate, state, handURL string) (*gate, error) {
 	var w *wheel.Wheel
 	hc := handclient.New(handURL)
 	d := drive.New(drive.Options{
-		URL:   "ws" + strings.TrimPrefix(handURL, "http") + "/cdp",
-		Added: func(s string) bool { return w.Added(s) },
+		URL:    "ws" + strings.TrimPrefix(handURL, "http") + "/cdp",
+		Added:  func(s string) bool { return w.Added(s) },
+		Passed: func(address string) { w.Passed(address) },
 	})
 	w = wheel.New(state, hc, mcp.ForWheel(d), time.Now)
 	checker := access.New(cfg.Team,
