@@ -581,7 +581,7 @@ func (d *Driver) paused(l *link, p *page, requestID, frameID, address string) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	clean := d.isClean(p.context)
 	top := frameID == p.id
-	by := d.causeOf(p)
+	by := d.causeOf(l, p)
 	// A new window has no document yet, and is closed with its load. The tab
 	// that Claude opens an address in stays, or another would pass for its page.
 	fresh := (p.url == "" || p.url == "about:blank") && (by != opening || p.id != d.current)
@@ -612,10 +612,17 @@ func (d *Driver) paused(l *link, p *page, requestID, frameID, address string) {
 	}()
 }
 
-// causeOf says what a load in a page comes of. d.mu is held.
-func (d *Driver) causeOf(p *page) cause {
-	if d.current != "" && p.id != d.current && p.opener != d.current {
+// causeOf says what a load in a page comes of. A pop-up often sends on the tab that
+// opened it, as a payment does. d.mu is held.
+func (d *Driver) causeOf(l *link, p *page) cause {
+	shown := l.pages[d.current]
+	switch {
+	case d.current == "" || p.id == d.current || p.opener == d.current:
+		return d.doing
+	case shown == nil || shown.opener != p.id:
 		return elsewhere
+	case d.doing == opening:
+		return itself // the address was opened in the pop-up
 	}
 	return d.doing
 }
@@ -634,7 +641,7 @@ func (d *Driver) arrived(l *link, p *page, before, address string) {
 	if !isWeb(address) || p.closing || d.isClean(p.context) {
 		return
 	}
-	by := d.causeOf(p)
+	by := d.causeOf(l, p)
 	fresh := (before == "" || before == "about:blank") && (by != opening || p.id != d.current)
 	go func() {
 		if d.added(address) || isWeb(before) && !d.added(before) {

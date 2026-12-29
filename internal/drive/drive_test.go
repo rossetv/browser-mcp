@@ -361,6 +361,18 @@ func TestWhatAnotherTabDoesIsNotLaidOnClaude(t *testing.T) {
 	r.lacks(got, "press it again", "ask_person", "who=sam")
 }
 
+func TestAPopUpThatSendsItsOpenerElsewhereAfterAPressIsLaidOnThatPress(t *testing.T) {
+	r := newRig(t)
+	page := r.ok(r.Open(r.ctx, r.here+"/opens"))
+	till := r.ok(r.Click(r.ctx, r.ref(page, `button "Go to the till"`)))
+	got := r.ok(r.Click(r.ctx, r.ref(till, `button "Pay with the bank"`)))
+	for !strings.Contains(got, "localhost") && r.ctx.Err() == nil {
+		got = r.ok(r.Read(r.ctx, 1))
+	}
+	r.has(got, "the person presses it again themselves", strconv.Quote(r.there+"/other"))
+	r.lacks(got, "nothing to do with")
+}
+
 func TestAPageOfASiteNotAddedIsNeitherReadNorTouched(t *testing.T) {
 	r := newRig(t)
 	r.allow("127.0.0.1", "localhost")
