@@ -1113,6 +1113,19 @@ func (t frameTree) find(id string) *frame {
 	return nil
 }
 
+// around is the frame that holds another, "" for none.
+func (t frameTree) around(id string) string {
+	for _, c := range t.Children {
+		if c.Frame.ID == id {
+			return t.Frame.ID
+		}
+		if around := c.around(id); around != "" {
+			return around
+		}
+	}
+	return ""
+}
+
 func (d *Driver) frames(ctx context.Context, p *page, s *cdp.Session) (frameTree, error) {
 	var r struct {
 		FrameTree frameTree `json:"frameTree"`

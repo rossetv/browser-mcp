@@ -667,7 +667,7 @@ func (d *Driver) Scroll(ctx context.Context, n int, direction string) (string, e
 			if err != nil {
 				return err
 			}
-			x, y = at.pageX, at.pageY
+			x, y = at[len(at)-1].X, at[len(at)-1].Y
 		}
 		return d.send(ctx, p, func(ctx context.Context) error {
 			return p.s.DispatchMouseEvent(ctx, cdp.MouseEvent{Type: "mouseWheel", X: x, Y: y,

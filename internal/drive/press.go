@@ -288,24 +288,6 @@ func gone(err error) error {
 	return err
 }
 
-// covered is the refusal of a press that something else would take, which may be
-// a control inside the one meant.
-type covered struct {
-	by     string
-	inside bool
-}
-
-func (c *covered) Error() string {
-	switch {
-	case c.by == "":
-		return "that cannot be brought into view, so nothing was pressed"
-	case c.inside:
-		return "a press there would be on " + c.by + " inside it, which is another thing, so nothing was pressed: " +
-			"act on the one meant in it, or use choose where it is a drop-down list"
-	}
-	return c.by + " covers that, so nothing was pressed: deal with what covers it first, or find another way there"
-}
-
 // controls is what takes a press by what it is.
 const controls = `a[href], area[href], button, input, select, option, textarea, summary, iframe, audio[controls], ` +
 	`video[controls], [contenteditable=""], [contenteditable="true"], [role="button"], [role="link"], [role="checkbox"], ` +
@@ -318,12 +300,16 @@ const controls = `a[href], area[href], button, input, select, option, textarea, 
 // that, so that no press on one thing lands on another that has a number.
 const sees = `
 	const controls = '` + controls + `'
+	// real is the element of what a style draws before or after it.
+	const real = n => 'nodeType' in n ? n : n.element
 	const control = n => n.nodeType === 1 && n.matches(controls)
 	const up = n => n.assignedSlot || n.parentNode || n.host
 	const parent = n => { let p = up(n); while (p && p.nodeType !== 1) p = up(p); return p }
 	const hand = n => n?.nodeType === 1 && getComputedStyle(n).cursor === 'pointer'
-	// told says that the page itself says a press on this does something.
-	const told = n => control(n) || n.nodeType === 1 && (n.matches('[tabindex], [onclick]') || n.localName === 'label' && !!n.control)
+	// told says that the page itself says a press on this does something. A negative
+	// tabindex says only that a script may move the focus there.
+	const told = n => control(n) || n.nodeType === 1 &&
+		(n.matches('[onclick]') || n.tabIndex >= 0 && n.matches('[tabindex]') || n.localName === 'label' && !!n.control)
 	// pointed is a hand that the mouse turns into there and not around it. A label is
 	// there to be pressed, so in one the hand must be on a part alone.
 	const pointed = n => {
@@ -331,12 +317,13 @@ const sees = `
 		const label = n.closest('label')
 		return !label?.control || shows(label, k => hand(k) || k === label.control)
 	}
-	const acts = n => told(n) || pointed(n)
 	const kids = n => {
 		if (n.shadowRoot) return [...n.shadowRoot.childNodes]
 		const given = n.localName === 'slot' ? n.assignedNodes() : []
 		return given.length ? given : [...n.childNodes]
 	}
+	// styled gives the words that a style puts before and after what is in an element.
+	const styled = n => ['::before', '::after'].map(p => /^"(.*[\p{L}\p{N}].*)"$/u.exec(getComputedStyle(n, p).content)?.[1]).join(' ')
 	// shown gives the words that can be seen in a node, with a mark for a picture
 	// or a field, but for those of what is left out.
 	const shown = (n, out) => {
@@ -349,108 +336,29 @@ const sees = `
 			}
 			if (n.matches('img, svg, canvas, video, iframe, input, select, textarea')) return '\u25a1'
 		}
-		return kids(n).map(k => shown(k, out)).join(' ')
+		return [...kids(n).map(k => shown(k, out)), n.nodeType === 1 ? styled(n) : ''].join(' ')
 	}
-	const shows = (n, out) => kids(n).some(k => shown(k, out).trim())
+	const shows = (n, out) => kids(n).some(k => shown(k, out).trim()) || !!styled(n).trim()
 	const words = s => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
 	const label = n => n.getAttribute('aria-label') || (n.ariaLabelledByElements ?? []).map(l => l.textContent).join(' ')
-	const name = n => label(n) || [shown(n), ...[n, ...n.querySelectorAll('*')].map(k => label(k) || k.title || k.alt ||
-		k.matches('title') && k.textContent || k.matches('[type="submit"], [type="button"]') && k.value)].filter(Boolean).join(' ')
-	// says is that a name holds the words of another, but for those that tell of a drawing.
-	const says = (whole, part) => {
-		const all = words(whole), rest = words(part).filter(w => !all.includes(w)).join(' ')
-		return !all.length || /^((left|right|up|down) )*((chevron|arrow|caret|icon)( (left|right|up|down))*)?$/.test(rest)
+	// fills says that one thing is all that shows in another.
+	const fills = (inner, outer) => !shows(outer, n => n === inner || n === outer.control)
+	// The nearest control around a thing, or the label of one.
+	const holder = n => { do n = parent(n); while (n && !control(n) && !(n.localName === 'label' && n.control)); return n }
+	// acts says that a press on this is of its own. What fills a control is a part of
+	// it, unless it is one itself or says what the control's label does not.
+	const acts = n => {
+		if (control(n)) return true
+		if (!told(n) && !pointed(n)) return false
+		const over = holder(n)
+		if (!over || !fills(n, over)) return true
+		const all = words(label(over))
+		return all.length > 0 && words(label(n) || shown(n)).some(w => !all.includes(w))
 	}
-	// One thing is only the wrapping of another where nothing else shows in it, and
-	// the other goes by no other name, as with a button in a link. What a list drops
-	// from is one with the field in it, whatever that is called.
-	const wraps = (outer, inner) => !shows(outer, n => n === inner || n === outer.control) &&
-		(!told(inner) || outer.matches('[role="combobox"]') && inner.matches('input, textarea') || says(label(outer), name(inner)))
 `
 
-// reach has at, which says what a press at a point of el's own frame does: ok is
-// 2 where it reaches el, or the label or the wrapping that stands for it, 1 where
-// it reaches something else that does the same, and 0 where it does another thing.
-const reach = sees + `
-	// The topmost element at a point, down into the open trees. What lies under
-	// words that were given to a component is of the component.
-	const topmost = (root, x, y) => {
-		let hit = root.elementFromPoint(x, y)
-		while (hit?.shadowRoot) {
-			const inner = hit.shadowRoot.elementsFromPoint(x, y).find(n => n.getRootNode() === hit.shadowRoot)
-			if (!inner) break
-			hit = inner
-		}
-		return hit
-	}
-	// The way from what was hit up to an element, null where it does not lead there.
-	const way = (hit, el) => {
-		const path = []
-		for (let n = hit; n; n = up(n)) {
-			if (n === el) return path
-			path.push(n)
-		}
-		// No way leads up into a closed tree, but its slots tell what they were given.
-		for (const slot of el.querySelectorAll('slot')) {
-			for (const given of slot.assignedNodes({ flatten: true })) {
-				if (given.nodeType === 3 && hit === el.getRootNode().host) return []
-				if (path.includes(given)) return path.slice(0, path.indexOf(given) + 1)
-			}
-		}
-		return null
-	}
-	// The first thing on the way up from what was hit to an element that is another
-	// than the element, and not just all that is in it.
-	const other = (path, el) => {
-		const chain = [...path.filter(acts), el]
-		return chain[chain.findLastIndex((n, i) => i > 0 && !wraps(n, chain[i - 1])) - 1]
-	}
-	// A link that does no more than lead to another page. One to the page itself is
-	// a button by another look.
-	const page = address => address.split('#')[0]
-	const leads = n => n.matches('a[href]') && /^https?:$/.test(n.protocol) && page(n.href) !== page(n.ownerDocument.URL)
-	// Where a link leads, but for a word that only tells the site which link it was.
-	const to = a => {
-		const url = new URL(a.href)
-		for (const [k, v] of [...url.searchParams]) if (/^(ref|utm_\w+)$/.test(k) && /^[a-z_-]*$/i.test(v)) url.searchParams.delete(k)
-		return url.href
-	}
-	const twins = (a, b) => [a, b].every(n => leads(n) &&
-		!n.matches('[onclick], [download], [data-method], [data-turbo-method], [data-remote]')) &&
-		(a.href === b.href || b.closest('[aria-hidden="true"]') && to(a) === to(b))
-	// A box to tick that cannot be seen itself is drawn by what stands beside it,
-	// or around it alone.
-	const drawn = (el, hit) => {
-		if (!el.matches('input[type="checkbox"], input[type="radio"]') || el.checkVisibility({ opacityProperty: true })) return false
-		for (const next of ['nextElementSibling', 'previousElementSibling']) {
-			for (let n = el[next]; n && !control(n) && !n.querySelector(controls); n = n[next]) {
-				if (n.contains(hit)) return getComputedStyle(n).position !== 'fixed'
-			}
-		}
-		return hit === el.parentElement && [...hit.querySelectorAll(controls)].every(n => n === el)
-	}
-	const at = (el, x, y) => {
-		const hit = topmost(el.getRootNode(), x, y)
-		if (!hit) return { ok: 0, by: null }
-		const by = (n, inside) => ({ inside, tag: n.localName, words: (label(n) || n.innerText || '').trim().slice(0, 2000) })
-		const inside = way(hit, el)
-		if (inside) {
-			const wrong = other(inside, el)
-			return wrong ? { ok: 0, by: by(wrong, true) } : { ok: 2 }
-		}
-		if ([...el.labels || []].some(l => { const path = way(hit, l); return path && !other(path, l) })) return { ok: 2 }
-		// What a press here would act on and one on the element would not, and then
-		// the control that both are in.
-		const around = new Set(), over = []
-		for (let n = el; n; n = up(n)) around.add(n)
-		let both = hit
-		for (; both && !around.has(both); both = up(both)) if (acts(both)) over.push(both)
-		while (both && !control(both)) both = up(both)
-		const called = label(el) || [...el.labels || []].map(name).join(' ')
-		const same = over.length === 1 && twins(el, over[0]) || (both ? wraps(both, el) : drawn(el, hit)) &&
-			over.every(n => !control(n) && drawn(el, hit) && says(called, name(n)))
-		return same ? { ok: 1 } : { ok: 0, by: by(hit, false) }
-	}
+// moves has still, which waits while an element moves.
+const moves = `
 	const frame = () => new Promise(done => { requestAnimationFrame(done); setTimeout(done, 100) })
 	// Two frames in the same place are still. What never stops is pressed where it is.
 	const still = async el => {
@@ -459,13 +367,13 @@ const reach = sees + `
 	}
 `
 
-// findPoints gives points where a press reaches an element: in its own boxes and
-// those of its labels, or else in those of what it holds, as the content of a link
-// may lie outside the link's box, or be all there is to it. A wheel turns the
-// element over what is in it too.
+// findPoints gives points where a press may reach an element: in its own boxes and
+// those of its labels, and then in those of what it holds, as the content of a link
+// may lie outside the link's box, or be all there is to it. A few are given for
+// each thing that lies there, those in the element first.
 //
 //nolint:misspell // the browser spells behavior so
-const findPoints = `async function(middle, wheel) {` + reach + `
+const findPoints = `async function(middle) {` + sees + moves + `
 	if (!this.isConnected) return { gone: true }
 	const boxes = n => {
 		let of = n
@@ -481,9 +389,9 @@ const findPoints = `async function(middle, wheel) {` + reach + `
 		el?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
 	}
 	await still(this)
-	const points = [[], []]
-	let by = null, hidden = true
-	const look = n => {
+	const inside = [], others = [], times = new Map()
+	let hidden = true
+	for (const n of [...own, ...within.slice(0, 60)]) {
 		for (const b of boxes(n)) {
 			hidden = false
 			const left = Math.max(b.left, 0), right = Math.min(b.right, innerWidth)
@@ -491,33 +399,90 @@ const findPoints = `async function(middle, wheel) {` + reach + `
 			if (left >= right || top >= bottom) continue
 			for (const [fx, fy] of [[.5, .5], [.2, .5], [.8, .5], [.5, .2], [.5, .8], [.05, .05], [.95, .05], [.05, .95], [.95, .95]]) {
 				const x = left + fx * (right - left), y = top + fy * (bottom - top)
-				const a = at(this, x, y)
-				if (a.ok || wheel && a.by?.inside) points[a.ok === 2 ? 0 : 1].push([x, y])
-				else by ||= a.by
+				const hit = this.getRootNode().elementFromPoint(x, y)
+				times.set(hit, (times.get(hit) ?? 0) + 1)
+				if (hit && times.get(hit) <= 3) (this.contains(hit) ? inside : others).push({ x, y, left: scrollX, top: scrollY })
 			}
 		}
 	}
-	own.forEach(look)
-	for (const n of within.slice(0, 60)) if (!points[0].length) look(n)
-	return { hidden, points: points.flat().slice(0, 6), by }
-}`
-
-const reached = `function(x, y) {` + reach + `
-	const a = at(this, x, y)
-	return { ok: a.ok > 0, x, y, by: a.by }
+	return { hidden, points: [...inside, ...others].slice(0, 60) }
 }`
 
 // outward takes a point of the frame that this element holds to the frame it is in.
-const outward = `async function(x, y, wait) {` + reach + `
+const outward = `async function(x, y, wait) {` + moves + `
 	if (wait) await still(this)
 	const b = this.getBoundingClientRect(), s = getComputedStyle(this)
-	x = b.x + (this.clientLeft + parseFloat(s.paddingLeft) + x) * (b.width / this.offsetWidth || 1)
-	y = b.y + (this.clientTop + parseFloat(s.paddingTop) + y) * (b.height / this.offsetHeight || 1)
-	const a = at(this, x, y)
-	return { ok: a.ok > 0, x, y, by: a.by }
+	return {
+		x: b.x + (this.clientLeft + parseFloat(s.paddingLeft) + x) * (b.width / this.offsetWidth || 1),
+		y: b.y + (this.clientTop + parseFloat(s.paddingTop) + y) * (b.height / this.offsetHeight || 1),
+		left: scrollX, top: scrollY,
+	}
 }`
 
-const isLink = `function() {` + reach + `return leads(this) }`
+const follows = `
+	// A link that does no more than lead to another page. One to the page itself is
+	// a button by another look.
+	const page = address => address.split('#')[0]
+	const leads = n => n.matches('a[href]') && /^https?:$/.test(n.protocol) && page(n.href) !== page(n.ownerDocument.URL)
+`
+
+const isLink = `function() {` + follows + `return leads(this) }`
+
+// findBetween gives what is on the way up from a node that a press hits: as far as
+// this element, a label of it, or else the first thing that is around both.
+const findBetween = `function(drawn) {` + sees + follows + `
+	const hit = real(drawn)
+	const around = new Set(), path = []
+	for (let n = up(this); n; n = up(n)) around.add(n)
+	let end = hit
+	while (end && end !== this && !(end.localName === 'label' && end.control === this) && !around.has(end)) {
+		path.push(end)
+		end = up(end)
+	}
+	const way = [...path]
+	for (let n = end; n; n = up(n)) way.push(n)
+	const between = path.filter(acts)
+	const reaches = end === this || end?.localName === 'label' && end.control === this
+	while (!reaches && end && !control(end)) end = parent(end)
+
+	const [outer, inner] = [end, reaches ? between[0] : this]
+	const field = outer?.matches('[role="combobox"]') && inner?.matches('input, textarea')
+	// Where a link leads, but for a word that only tells the site which link it was.
+	const to = a => {
+		const url = new URL(a.href)
+		for (const [k, v] of [...url.searchParams]) if (/^(ref|utm_\w+)$/.test(k) && /^[a-z_-]*$/i.test(v)) url.searchParams.delete(k)
+		return url.href
+	}
+	const twins = (a, b) => [a, b].every(n => leads(n) &&
+		!n.matches('[onclick], [download], [data-method], [data-turbo-method], [data-remote]')) &&
+		(a.href === b.href || b.closest('[aria-hidden="true"]') && to(a) === to(b))
+	// A box to tick that cannot be seen itself is drawn by what stands beside it,
+	// or around it alone.
+	const pictured = () => {
+		if (!this.matches('input[type="checkbox"], input[type="radio"]') || this.checkVisibility({ opacityProperty: true })) return false
+		for (const next of ['nextElementSibling', 'previousElementSibling']) {
+			for (let n = this[next]; n && !control(n) && !n.querySelector(controls); n = n[next]) {
+				if (path.includes(n)) return getComputedStyle(n).position !== 'fixed'
+			}
+		}
+		return hit === this.parentElement && [...hit.querySelectorAll(controls)].every(n => n === this)
+	}
+	const drawnText = n => {
+		const all = document.createRange()
+		all.selectNode(n)
+		return all.getClientRects().length > 0
+	}
+	// Chrome tells a node only the first time that it is in what is given.
+	return [way, path.length, reaches, end ? way.indexOf(end) : -1, !!inner && !!outer && fills(inner, outer), !!field,
+		!reaches && between.length === 1 && twins(this, between[0]), !reaches && pictured(), shown(this),
+		between.map(n => [way.indexOf(n), control(n), shown(n)]),
+		[...hit.childNodes].find(n => n.nodeType === 3 && n.data.trim() && drawnText(n)) ?? null]
+}`
+
+const describe = `function() {` + sees + `
+	const n = real(this)
+	return { tag: n.localName ?? '', words: ((n.nodeType === 1 && label(n)) || n.innerText || '').trim().slice(0, 2000) }
+}`
 
 // maxClickable is where findClickable stops.
 const maxClickable = 500
@@ -538,10 +503,8 @@ const findClickable = `function() {` + sees + `
 			if (el.localName === 'label' ? !box || box.checkVisibility() :
 				!el.hasAttribute('onclick') && !pointed(el)) continue
 			if (!el.checkVisibility({ visibilityProperty: true }) || el.closest('[aria-hidden="true"]')) continue
-			let over = parent(el)
-			while (over && !control(over) && !(over.localName === 'label' && over.control)) over = parent(over)
-			// What is all of a control, or only wraps one, is pressed by that.
-			if (over && wraps(over, el) || el.querySelector(controls) && !shows(el, control)) continue
+			// What only wraps a control is pressed by that.
+			if (!acts(el) || el.querySelector(controls) && !shows(el, control)) continue
 			const inside = [...el.querySelectorAll('*'), el].flatMap(n => [...n.childNodes]).filter(n => n.nodeType === 1 || n.data?.trim())
 			const around = []
 			for (let n = parent(el); n && !inside.length && around.length < 10; n = parent(n)) around.push(n)
@@ -630,24 +593,6 @@ func graft(nodes []cdp.AXNode, picked []cdp.Picked) []cdp.AXNode {
 	return nodes
 }
 
-type cover struct {
-	Tag    string `json:"tag"`
-	Words  string `json:"words"`
-	Inside bool   `json:"inside"`
-}
-
-func (d *Driver) refusal(c *cover) *covered {
-	if c == nil {
-		return &covered{}
-	}
-	what := "something (" + plain(c.Tag) + ")"
-	// Hidden before it is cut, or the start of a secret would be left.
-	if words := []rune(d.veil().mask(c.Words)); len(words) > 0 {
-		what += " that says " + quote(string(words[:min(len(words), 60)]))
-	}
-	return &covered{what, c.Inside}
-}
-
 // held is an element of a page as a function of ours gets it.
 type held struct {
 	s      *cdp.Session
@@ -673,26 +618,23 @@ func (d *Driver) ask(ctx context.Context, p *page, h held, function string, resu
 	}))
 }
 
-// spot is a point of an element: in its own frame, and in the page.
-type spot struct{ x, y, pageX, pageY float64 }
+// point is a place in a frame's window, whose document is scrolled that far.
+type point struct{ X, Y, Left, Top float64 }
+
+// spot is a place in an element's own frame, and in each frame around that, the
+// page's last.
+type spot []point
 
 // up follows a point from the element's frame to the page, through the frames'
-// holders. It gives the refusal of the first one that something covers.
-func (d *Driver) up(ctx context.Context, p *page, holders []held, x, y float64, wait bool) (spot, error) {
-	at := spot{x, y, x, y}
-	for _, h := range holders {
-		var next struct {
-			OK   bool
-			X, Y float64
-			By   *cover
+// holders.
+func (d *Driver) up(ctx context.Context, p *page, holders []held, from point, wait bool) (spot, error) {
+	at := spot{from}
+	for i, h := range holders {
+		var next point
+		if err := d.ask(ctx, p, h, outward, &next, at[i].X, at[i].Y, wait); err != nil {
+			return nil, err
 		}
-		if err := d.ask(ctx, p, h, outward, &next, at.pageX, at.pageY, wait); err != nil {
-			return at, err
-		}
-		if !next.OK {
-			return at, d.refusal(next.By)
-		}
-		at.pageX, at.pageY = next.X, next.Y
+		at = append(at, next)
 	}
 	return at, nil
 }
@@ -719,33 +661,49 @@ func (d *Driver) aim(ctx context.Context, p *page, r ref, el held, holders []hel
 		err := gone(d.call(ctx, p, func(ctx context.Context) error { return r.s.ScrollIntoView(ctx, r.node) }))
 		// One that has no box may still have a label.
 		if err != nil && !errors.Is(err, ErrStale) {
-			return spot{}, err
+			return nil, err
 		}
 	}
 	var found struct {
 		Gone, Hidden bool
-		Points       [][2]float64
-		By           *cover
+		Points       []point
 	}
-	if err := d.ask(ctx, p, el, findPoints, &found, middle, wheel); err != nil {
-		return spot{}, err
+	if err := d.ask(ctx, p, el, findPoints, &found, middle); err != nil {
+		return nil, err
 	}
 	switch {
 	case found.Gone:
-		return spot{}, ErrStale
+		return nil, ErrStale
 	case found.Hidden:
-		return spot{}, errors.New("that does not show on the page")
+		return nil, errors.New("that does not show on the page")
 	}
-	var refusal error = d.refusal(found.By)
-	for i, point := range found.Points {
-		at, err := d.up(ctx, p, holders, point[0], point[1], i == 0)
-		var c *covered
-		if !errors.As(err, &c) {
-			return at, err
+	t := d.trial(p, r, el, wheel)
+	var refusal error = &covered{}
+	var second spot
+	for i, from := range found.Points {
+		at, err := d.up(ctx, p, holders, from, i == 0)
+		if err != nil {
+			return nil, err
 		}
-		refusal = err
+		reached, err := t.at(ctx, at)
+		var c *covered
+		switch {
+		case errors.As(err, &c):
+			if refusal.Error() == (&covered{}).Error() {
+				refusal = err
+			}
+		case err != nil:
+			return nil, err
+		case reached:
+			return at, nil
+		case second == nil:
+			second = at
+		}
 	}
-	return spot{}, refusal
+	if second != nil {
+		return second, nil
+	}
+	return nil, refusal
 }
 
 // press is the one way a mouse button goes down: on an element that still is
@@ -768,50 +726,48 @@ func (d *Driver) press(ctx context.Context, p *page, r ref) error {
 		if err := d.same(ctx, p, r); err != nil {
 			return err
 		}
-		if err := d.move(ctx, p, at); err != nil {
+		if err := d.move(ctx, p, at[len(at)-1]); err != nil {
 			return err
 		}
 		// What opens under a mouse, or came meanwhile, may cover it now.
-		if err = d.still(ctx, p, el, holders, at); errors.As(err, &c) {
+		if err = d.still(ctx, p, r, el, holders, at); errors.As(err, &c) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		return d.button(ctx, p, at)
+		return d.button(ctx, p, at[len(at)-1])
 	}
 	return c
 }
 
 // still says that a press would still reach the element at a point.
-func (d *Driver) still(ctx context.Context, p *page, el held, holders []held, at spot) error {
-	var now struct {
-		OK bool
-		By *cover
-	}
-	if err := d.ask(ctx, p, el, reached, &now, at.x, at.y); err != nil {
+func (d *Driver) still(ctx context.Context, p *page, r ref, el held, holders []held, at spot) error {
+	from := at[0]
+	if err := d.ask(ctx, p, el, `function() { return { left: scrollX, top: scrollY } }`, &from); err != nil {
 		return err
 	}
-	if !now.OK {
-		return d.refusal(now.By)
+	again, err := d.up(ctx, p, holders, from, false)
+	if err != nil {
+		return err
 	}
-	again, err := d.up(ctx, p, holders, at.x, at.y, false)
-	if err == nil && again != at {
-		return &covered{} // its frame moved
+	if !slices.Equal(again, at) {
+		return &covered{} // it moved, or its frame did
 	}
+	_, err = d.trial(p, r, el, false).at(ctx, at)
 	return err
 }
 
-func (d *Driver) move(ctx context.Context, p *page, at spot) error {
+func (d *Driver) move(ctx context.Context, p *page, at point) error {
 	return d.call(ctx, p, func(ctx context.Context) error {
-		return p.s.DispatchMouseEvent(ctx, cdp.MouseEvent{Type: "mouseMoved", X: at.pageX, Y: at.pageY})
+		return p.s.DispatchMouseEvent(ctx, cdp.MouseEvent{Type: "mouseMoved", X: at.X, Y: at.Y})
 	})
 }
 
 // button presses and lets go in one, so that no stop comes in between and leaves
 // the button down.
-func (d *Driver) button(ctx context.Context, p *page, at spot) error {
-	e := cdp.MouseEvent{Type: "mousePressed", X: at.pageX, Y: at.pageY, Button: "left", Buttons: 1, ClickCount: 1}
+func (d *Driver) button(ctx context.Context, p *page, at point) error {
+	e := cdp.MouseEvent{Type: "mousePressed", X: at.X, Y: at.Y, Button: "left", Buttons: 1, ClickCount: 1}
 	return d.send(ctx, p, func(ctx context.Context) error {
 		if err := p.s.DispatchMouseEvent(ctx, e); err != nil {
 			return err

@@ -93,14 +93,34 @@ func TestAPressOnOneThingNeverReachesAnotherInsideOrOverIt(t *testing.T) {
 		{`button "Bay room"`, ""},
 		{`link "Reef room"`, ""},
 		{`link "Tide room"`, ""},
+		{`link "Next slide"`, ""},
+		{`button "Arrival"`, ""},
+		{`button "Isle room"`, ""}, // by a frame
+		{`button "Rock room"`, ""},
+		{`link "Lake room"`, ""}, // by one without a name
+		{`link "Pond room"`, ""},
+		{`button "Dune room"`, ""},
+		{`button "Hill room"`, ""}, // by one in a tree that is closed to scripts
+		{`button "Cliff room"`, ""},
+		{`button "Marsh room"`, ""},
+		{`button "Fen room"`, ""},
+		{`button "Glen"`, ""},
+		{`link "Withdraw all Dale"`, ""},
+		{`button "Shore room"`, ""},
+		{`button "Wood room"`, ""}, // by one that is not in the list
 		// Filled by what is one with it.
-		{`link "Next slide"`, "next slide"},
+		{`link "Beach room"`, "beach room"},
 		{`combobox "Destination"`, "destination"},
 		{`button "Save"`, "saved"},
-		{`button "Arrival"`, "arrival"},
+		{`button "Departure, 14 March"`, "departure"},
 		{`checkbox "Breakfast"`, "breakfast"},
 		{`checkbox "Parking"`, "parking"},
 		{`checkbox "Sauna"`, ""},
+		{`checkbox "Steam"`, ""},
+		// Under the control that is around it.
+		{`button "Mill"`, "mill"},
+		{`button "Loft"`, ""}, // which goes by another name
+		{`button "Barn"`, ""}, // in which there is more
 		// Under a link that is not in the list.
 		{`link "Harbour one"`, "harbour one"},
 		{`link "Harbour two"`, ""},
@@ -113,6 +133,8 @@ func TestAPressOnOneThingNeverReachesAnotherInsideOrOverIt(t *testing.T) {
 		{`clickable "Reserve"`, "reserved"},
 		{`clickable "Erase"`, "erased"},
 		{`clickable "Cancel it"`, "cancelled"},
+		{`clickable "Delete it"`, "deleted"},
+		{`button "Pay shut"`, "paid in x-shut"},
 	} {
 		if !strings.Contains(page, "] "+c.element) {
 			t.Errorf("%s has no number in:\n%s", c.element, page)
@@ -127,7 +149,21 @@ func TestAPressOnOneThingNeverReachesAnotherInsideOrOverIt(t *testing.T) {
 		}
 	}
 	// What is one with its control is not listed beside it.
-	r.lacks(page, `clickable "12 March"`, `clickable "Breakfast"`)
+	r.lacks(page, `clickable "14 March"`, `clickable "Breakfast"`)
+}
+
+func TestAPageThatScrollsUnderTheMouseIsLookedAtAgain(t *testing.T) {
+	r := newRig(t)
+	page := r.ok(r.Open(r.ctx, r.here+"/scrolls"))
+	r.has(r.ok(r.Click(r.ctx, r.ref(page, `button "Keep"`))), `"kept"`)
+}
+
+func TestWhatOpensUnderTheMouseIsNotPressed(t *testing.T) {
+	r := newRig(t)
+	page := r.ok(r.Open(r.ctx, r.here+"/scrolls?still"))
+	if got, err := r.Click(r.ctx, r.ref(page, `button "Menu"`)); err == nil || !strings.Contains(err.Error(), `"Buy"`) {
+		t.Errorf("%v\n%.300s", err, got)
+	}
 }
 
 func TestAThingFullOfOthersIsStillScrolled(t *testing.T) {
