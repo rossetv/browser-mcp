@@ -201,7 +201,7 @@ func restartGate(t *testing.T) *claude {
 	return c
 }
 
-// fresh starts with no site added and nobody signed in.
+// fresh starts with no site added, nobody signed in and no tab of an earlier test.
 func fresh(t *testing.T) *claude {
 	t.Helper()
 	res, err := http.Post("http://127.0.0.1:"+controlPort+"/reset", "", nil)
@@ -210,5 +210,12 @@ func fresh(t *testing.T) *claude {
 	}
 	_ = res.Body.Close()
 	mustCompose(t, "exec", "-T", "gate", "rm", "-f", "/data/state.json")
+	// Chrome brings its tabs back from its profile, and Claude closes none of the person's, so
+	// they would fill the browser.
+	mustCompose(t, "rm", "-s", "-f", "browser")
+	if out, err := exec.Command("docker", "volume", "rm", project+"_profile").CombinedOutput(); err != nil {
+		t.Fatalf("the profile was not removed: %v: %s", err, out)
+	}
+	mustCompose(t, "up", "-d", "--wait", "browser")
 	return restartGate(t)
 }
