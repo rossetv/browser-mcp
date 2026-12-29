@@ -93,6 +93,14 @@ func TestADialogThatOpensFarDownThePageIsGiven(t *testing.T) {
 	r.has(got, "Page, part 1 of ", "The page shows a dialog in part ")
 }
 
+func TestADialogThatIsCutSaysThatItGoesOn(t *testing.T) {
+	r := newRig(t)
+	r.has(r.ok(r.Open(r.ctx, r.here+"/terms")), "Page, part 1 of 2", "The dialog goes on in part 2")
+	last := r.ok(r.Read(r.ctx, 2))
+	r.has(last, "Term 299", "After the terms")
+	r.lacks(last, "goes on")
+}
+
 func TestAFrameThatDoesNotAnswerHoldsUpNothing(t *testing.T) {
 	r := newRig(t)
 	r.SetFrameTimeout(500 * time.Millisecond)

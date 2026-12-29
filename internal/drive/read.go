@@ -204,6 +204,9 @@ func (d *Driver) read(ctx context.Context, l *link, p *page, part int) (string, 
 			fmt.Fprintf(&head, "The page shows a dialog in part %d.\n", at.part)
 		}
 	}
+	if slices.ContainsFunc(boxes, func(at box) bool { return at.part <= part && part < at.end }) {
+		fmt.Fprintf(&head, "The dialog goes on in part %d.\n", part+1)
+	}
 	if text != "" {
 		fmt.Fprintf(&head, "Page, part %d of %d:\n%s", part, parts, text)
 	}
@@ -258,7 +261,10 @@ func cut(lines iter.Seq2[string, []*numbered], part int) (text string, given []*
 		}
 		for _, g := range gives {
 			if g.dialog {
-				boxes = append(boxes, box{g.refKey, parts})
+				boxes = append(boxes, box{g.refKey, parts, parts})
+			}
+			if g.ends {
+				boxes[slices.IndexFunc(boxes, func(b box) bool { return b.refKey == g.refKey })].end = parts
 			}
 			if parts == part && g.n != 0 {
 				given = append(given, g)
@@ -269,10 +275,10 @@ func cut(lines iter.Seq2[string, []*numbered], part int) (text string, given []*
 	return b.String(), given, parts, boxes
 }
 
-// box is a dialog of the page's own, and the part it begins in.
+// box is a dialog of the page's own, and the parts it begins and ends in.
 type box struct {
 	refKey
-	part int
+	part, end int
 }
 
 // opening gives the part with the first dialog that has opened since this same
@@ -367,15 +373,17 @@ type line struct {
 	tail        string
 	shown       bool // a secret stands on the page unmasked
 	gives       *numbered
+	ends        []*numbered // each dialog that this is the last line of
 	// run is of the texts and links that make one sentence or more, 0 for none.
 	run int
 }
 
-// numbered is an element and its number, 0 for a dialog that has none.
+// numbered is an element and its number, 0 for a dialog that has none. dialog
+// says that one begins with it, and ends that one ends.
 type numbered struct {
 	n int
 	ref
-	dialog bool
+	dialog, ends bool
 }
 
 // walk turns the accessibility trees of a page's frames into lines.
@@ -692,6 +700,12 @@ func (w *walk) one(ctx context.Context, at *place, n *cdp.AXNode, depth, nested 
 	}
 	if role == "combobox" {
 		name = cmp.Or(value, name)
+	}
+	if out.gives != nil && out.gives.dialog {
+		err := children(depth+1, name)
+		last := &w.lines[len(w.lines)-1]
+		last.ends = append(last.ends, &numbered{ref: out.gives.ref, ends: true})
+		return err
 	}
 	return children(depth+1, name)
 }

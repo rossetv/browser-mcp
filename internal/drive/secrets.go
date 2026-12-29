@@ -376,6 +376,9 @@ func (v veil) render(lines []line) iter.Seq2[string, []*numbered] {
 				if j == 0 && l.gives != nil {
 					gives = append(gives, l.gives)
 				}
+				if j == len(p)-1 {
+					gives = append(gives, l.ends...)
+				}
 				what = "text"
 			}
 		}
