@@ -27,6 +27,7 @@ const (
 	retryAfter = time.Hour
 	staleAfter = 24 * time.Hour
 
+	pkg = "google-chrome-stable"
 	// inFolder is where Chrome is inside a version's folder.
 	inFolder = "opt/google/chrome/chrome"
 )
@@ -185,17 +186,18 @@ func (o Options) check(ctx context.Context) error {
 		}
 	}
 
-	deb, err := o.download(ctx, work)
+	apt, err := o.update(ctx, work)
 	if err != nil {
 		return err
 	}
-	out, err := run(ctx, o.Timeout, "", nil, o.DpkgDeb, "-f", deb, "Version")
+	// The version is asked for first: the package is over 100 MB.
+	out, err := apt("--print-uris", "download", pkg)
 	if err != nil {
 		return err
 	}
-	offered := strings.TrimSpace(out)
-	if _, ok := parseVersion(offered); !ok {
-		return fmt.Errorf("the package has the version %q", offered)
+	offered, err := offeredVersion(out)
+	if err != nil {
+		return err
 	}
 
 	current := ""
@@ -213,7 +215,14 @@ func (o Options) check(ctx context.Context) error {
 		slog.Warn("kept Chrome, as an older version was offered", "current", current, "offered", offered)
 	case ok && order == 0 && missing == nil:
 	default:
-		if err := o.install(ctx, work, deb, offered, current); err != nil {
+		if _, err := apt("download", pkg); err != nil {
+			return err
+		}
+		debs, err := filepath.Glob(filepath.Join(work, "deb", "*.deb"))
+		if err != nil || len(debs) != 1 {
+			return fmt.Errorf("apt-get left %d packages", len(debs))
+		}
+		if err := o.install(ctx, work, debs[0], offered, current); err != nil {
 			return err
 		}
 		slog.Info("Chrome updated", "version", offered)
@@ -221,12 +230,13 @@ func (o Options) check(ctx context.Context) error {
 	return writeTime(filepath.Join(o.Dir, "checked"), o.Now())
 }
 
-// download has apt fetch the package, so that apt checks Google's signature.
-func (o Options) download(ctx context.Context, work string) (string, error) {
+// update reads Google's package list, so that apt checks Google's signature,
+// and gives apt-get as set up for that list.
+func (o Options) update(ctx context.Context, work string) (func(...string) (string, error), error) {
 	list := filepath.Join(work, "list")
 	line := fmt.Sprintf("deb [arch=%s signed-by=%s] https://dl.google.com/linux/chrome-stable/deb stable main\n", o.Arch, o.Keyring)
 	if err := os.WriteFile(list, []byte(line), 0o644); err != nil {
-		return "", err
+		return nil, err
 	}
 	args := []string{
 		"-o", "Dir::State=" + filepath.Join(work, "state"),
@@ -240,18 +250,24 @@ func (o Options) download(ctx context.Context, work string) (string, error) {
 	if o.Proxy != "" {
 		args = append(args, "-o", "Acquire::http::Proxy="+o.Proxy, "-o", "Acquire::https::Proxy="+o.Proxy)
 	}
-	dir := filepath.Join(work, "deb")
-	if _, err := run(ctx, o.Timeout, dir, nil, o.AptGet, append(slices.Clip(args), "update")...); err != nil {
-		return "", err
+	apt := func(command ...string) (string, error) {
+		return run(ctx, o.Timeout, filepath.Join(work, "deb"), nil, o.AptGet, append(slices.Clip(args), command...)...)
 	}
-	if _, err := run(ctx, o.Timeout, dir, nil, o.AptGet, append(args, "download", "google-chrome-stable")...); err != nil {
-		return "", err
+	_, err := apt("update")
+	return apt, err
+}
+
+// offeredVersion reads the version in the file name that apt-get gives for a
+// download: 'url' name_version_arch.deb size hash.
+func offeredVersion(uris string) (string, error) {
+	if fields := strings.Fields(uris); len(fields) >= 2 {
+		if name := strings.Split(fields[1], "_"); len(name) == 3 {
+			if _, ok := parseVersion(name[1]); ok {
+				return name[1], nil
+			}
+		}
 	}
-	debs, err := filepath.Glob(filepath.Join(dir, "*.deb"))
-	if err != nil || len(debs) != 1 {
-		return "", fmt.Errorf("apt-get left %d packages", len(debs))
-	}
-	return debs[0], nil
+	return "", fmt.Errorf("apt-get offers %q", tail(uris))
 }
 
 // install unpacks and tries the package, and only then makes it current.

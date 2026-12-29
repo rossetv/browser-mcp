@@ -74,11 +74,11 @@ func newFake(t *testing.T) *fake {
 for a; do case $a in
 Dir::Etc::SourceList=*) cp "${a#*=}" "$ctl/list" ;;
 update) [ ! -e "$ctl/update" ] || . "$ctl/update" ;;
+--print-uris) echo "'https://dl.google.com/x.deb' google-chrome-stable_$(cat "$ctl/version")_arm64.deb 1 SHA256:0"; exit ;;
 download) [ ! -e "$ctl/download" ] || . "$ctl/download"
   cp "$ctl/version" google-chrome-stable_x.deb ;;
 esac; done`),
 		DpkgDeb: script("dpkg-deb", `case $1 in
--f) cat "$2" ;;
 -x) [ ! -e "$ctl/unpack" ] || . "$ctl/unpack"
   mkdir -p "$3/opt/google/chrome" && ln -s "$(readlink "$ctl/chrome")" "$3/opt/google/chrome/chrome" ;;
 esac`),
@@ -158,8 +158,8 @@ func TestFirstFetchMakesChromeCurrent(t *testing.T) {
 	}
 	log := f.read(filepath.Join(f.ctl, "apt.log"))
 	for _, arg := range []string{"Acquire::https::Proxy=http://proxy.example.com:3128", "Error-Mode=any", "Dir::Etc::SourceParts=-"} {
-		if strings.Count(log, arg) != 2 {
-			t.Errorf("apt-get was not given %s both times:\n%s", arg, log)
+		if strings.Count(log, arg) != 3 {
+			t.Errorf("apt-get was not given %s every time:\n%s", arg, log)
 		}
 	}
 }
@@ -167,7 +167,8 @@ func TestFirstFetchMakesChromeCurrent(t *testing.T) {
 func TestNothingNewerIsStillACheck(t *testing.T) {
 	f := newFake(t)
 	f.mustCheck()
-	f.set("unpack", "exit 1")
+	// Nothing newer is on offer, so nothing is downloaded either.
+	f.set("download", "exit 1")
 	f.now = f.now.Add(24 * time.Hour)
 	f.mustCheck()
 
