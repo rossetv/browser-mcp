@@ -25,6 +25,7 @@ import (
 const (
 	maxAge     = 7 * 24 * time.Hour
 	retryAfter = time.Hour
+	staleAfter = 24 * time.Hour
 
 	// inFolder is where Chrome is inside a version's folder.
 	inFolder = "opt/google/chrome/chrome"
@@ -84,8 +85,9 @@ func wait(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// Run checks for Chrome at once when there is none, then every night at the
-// hour, and an hour after a check that failed. It returns when ctx ends.
+// Run checks at once when there is no Chrome or the last check is a day old,
+// then every night at the hour, and an hour after a check that failed. It
+// returns when ctx ends.
 func Run(ctx context.Context, o Options) error {
 	o = o.withDefaults()
 	started := filepath.Join(o.Dir, "started")
@@ -98,7 +100,10 @@ func Run(ctx context.Context, o Options) error {
 	}
 
 	next := nextNight(o.Now(), o.Hour)
-	if _, err := os.Stat(filepath.Join(o.Dir, "current", inFolder)); err != nil {
+	_, missing := os.Stat(filepath.Join(o.Dir, "current", inFolder))
+	// A machine that is off at night would otherwise never be checked.
+	last, err := readTime(filepath.Join(o.Dir, "checked"))
+	if missing != nil || err != nil || o.Now().Sub(last) > staleAfter {
 		next = o.Now()
 	}
 	for {

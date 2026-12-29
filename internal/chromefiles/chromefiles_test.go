@@ -359,14 +359,45 @@ func TestRunKeepsTheHourAcrossSummerTime(t *testing.T) {
 		{time.Date(2027, 10, 30, 12, 0, 0, 0, zone), []string{"2027-10-31T04:00:00+01:00", "2027-11-01T04:00:00+01:00"}},
 	} {
 		f := newFake(t)
+		// Checked just now, so the start itself has nothing to make up.
+		f.now = c.start
 		f.mustCheck()
 		if err := os.Remove(filepath.Join(f.ctl, "apt.log")); err != nil {
 			t.Fatal(err)
 		}
 		f.o.Hour = 4
-		f.now = c.start
 
 		equalTimes(t, f.checkTimes(2, nil), c.want...)
+	}
+}
+
+func TestRunChecksAtOnceWhenTheLastCheckIsOld(t *testing.T) {
+	for name, c := range map[string]struct {
+		age  time.Duration // none where nothing is written
+		want string
+	}{
+		"older than a day": {25 * time.Hour, "2027-01-10T12:00:00Z"},
+		"never written":    {0, "2027-01-10T12:00:00Z"},
+		"within a day":     {23 * time.Hour, "2027-01-11T04:00:00Z"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			start := f.now
+			f.now = start.Add(-c.age)
+			f.mustCheck()
+			if c.age == 0 {
+				if err := os.Remove(filepath.Join(f.o.Dir, "checked")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Remove(filepath.Join(f.ctl, "apt.log")); err != nil {
+				t.Fatal(err)
+			}
+			f.now = start
+			f.o.Hour = 4
+
+			equalTimes(t, f.checkTimes(1, nil), c.want)
+		})
 	}
 }
 
