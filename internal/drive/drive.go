@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"browser-mcp/internal/cdp"
+	"browser-mcp/internal/egress"
 	"browser-mcp/internal/view"
 )
 
@@ -49,12 +51,38 @@ type Blocked struct {
 	// Address is where a load that was stopped was going. It is "" for a page
 	// that is there, of which only the site is told.
 	Address string
+	by      cause
 }
 
+// cause is what of Claude's a load came of.
+type cause int
+
+const (
+	itself  cause = iota // the page did it
+	opening              // an address that Claude opened led there
+	pressed              // Claude pressed, or sent, something
+)
+
 func (b *Blocked) Error() string {
-	return quote(b.Site) + " is not a site the person added, so it is not shown in the signed-in window. " +
-		openAgain(b.Address) + " to see it in a clean window without any logins, " +
-		"or ask the person, who presses the button again themselves."
+	said := quote(b.Site) + " is not a site the person added, so it is not shown in the signed-in window. "
+	if b.by == opening {
+		said = "The address you opened leads on to another: " + said + "The tab is as it was before. "
+	}
+	if atHome(b.Site) {
+		return said + "It is an address inside a private network, which this browser opens in no window: go on without it, " +
+			"or tell the person that it cannot be reached from here."
+	}
+	said += openAgain(b.Address) + " with open_page to see it in a clean window without any logins. "
+	if b.by == pressed {
+		return said + "If this is a step for the person, such as a sign-in, call ask_person: they press it again themselves."
+	}
+	return said + "If the request needs the person's login there, call ask_person from that page."
+}
+
+// atHome says a host is an address that the browser's way out never lets through.
+func atHome(host string) bool {
+	ip, err := netip.ParseAddr(strings.Trim(host, "[]"))
+	return err == nil && (!ip.Is4() || egress.NeverHome(ip))
 }
 
 func openAgain(address string) string {
@@ -107,6 +135,7 @@ type Driver struct {
 	clean   string // the task's clean browser context, "" if none
 	current string // the target shown
 	opened  string // a pop-up the current operation brought
+	doing   cause  // what a load comes of now
 	// following says the last act was to press a link, which a tab it opens is for.
 	following bool
 	grew      bool // a page opened a tab since makeRoom last looked
@@ -232,6 +261,9 @@ func (d *Driver) begin(ctx context.Context) (context.Context, func()) {
 	unhook := context.AfterFunc(stop, cancel)
 	d.ops.Lock()
 	return ctx, func() {
+		d.mu.Lock()
+		d.doing = itself
+		d.mu.Unlock()
 		d.ops.Unlock()
 		unhook()
 		cancel()
@@ -515,8 +547,10 @@ func (d *Driver) paused(l *link, p *page, requestID, frameID, address string) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	clean := d.isClean(p.context)
 	top := frameID == p.id
-	// A new window has no document yet, and is closed with its load.
-	fresh := p.url == "" || p.url == "about:blank"
+	by := d.doing
+	// A new window has no document yet, and is closed with its load. The tab
+	// that Claude opens an address in stays, or another would pass for its page.
+	fresh := (p.url == "" || p.url == "about:blank") && (by != opening || p.id != d.current)
 	closing := p.closing
 	if top && !closing {
 		d.passed(p, address)
@@ -531,7 +565,7 @@ func (d *Driver) paused(l *link, p *page, requestID, frameID, address string) {
 			_ = p.s.ContinueRequest(ctx, requestID)
 			return
 		}
-		d.note(d.blocked(address).Error())
+		d.note(d.blocked(address, by).Error())
 		d.mu.Lock()
 		p.refused = true
 		d.mu.Unlock()
@@ -558,6 +592,8 @@ func (d *Driver) arrived(l *link, p *page, before, address string) {
 	if !isWeb(address) || p.closing || d.isClean(p.context) {
 		return
 	}
+	by := d.doing
+	fresh := (before == "" || before == "about:blank") && (by != opening || p.id != d.current)
 	go func() {
 		if d.added(address) || isWeb(before) && !d.added(before) {
 			return
@@ -570,8 +606,8 @@ func (d *Driver) arrived(l *link, p *page, before, address string) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 		defer cancel()
-		d.note(d.blocked(address).Error())
-		if (before == "" || before == "about:blank") && d.others(l, p.id) {
+		d.note(d.blocked(address, by).Error())
+		if fresh && d.others(l, p.id) {
 			d.closePage(ctx, l, p)
 			return
 		}

@@ -129,6 +129,9 @@ func newRig(t *testing.T) *rig {
 		case "/go":
 			http.Redirect(w, req, r.there+"/other", http.StatusFound)
 			return
+		case "/router":
+			http.Redirect(w, req, "http://10.11.12.13/", http.StatusFound)
+			return
 		case "/said":
 			r.said <- req.URL.RawQuery
 			return
@@ -315,6 +318,27 @@ func TestTheSignedInWindowLoadsNoSiteThatWasNotAdded(t *testing.T) {
 	got := r.ok(r.Open(r.ctx, r.here+"/go"))
 	r.has(got, `"localhost" is not a site the person added`)
 	r.lacks(got, "words elsewhere", "Title elsewhere")
+}
+
+func TestAnAddressThatLeadsElsewhereIsSaidWithWhatCanBeDone(t *testing.T) {
+	r := newRig(t)
+	r.ok(r.Open(r.ctx, r.here+"/opens"))
+	r.ok(r.Press(r.ctx, "Escape"))
+	r.ends()
+
+	// Nothing was pressed, and a tab of an earlier task is not the page.
+	got := r.ok(r.Open(r.ctx, r.here+"/go"))
+	r.has(got, "The address you opened leads on", "Open "+strconv.Quote(r.there+"/other"), `Address: "about:blank"`)
+	r.lacks(got, "press it again", "unfinished", `(shown), signed-in, left from before`, `link "Checkout"`)
+
+	got = r.ok(r.Open(r.ctx, r.here+"/router"))
+	r.has(got, `"10.11.12.13"`, "in no window")
+	r.lacks(got, "Open \"http", "clean window", "ask_person")
+
+	page := r.ok(r.Open(r.ctx, r.here+"/home"))
+	got = r.ok(r.Click(r.ctx, r.ref(page, `link "Elsewhere"`)))
+	r.has(got, "they press it again themselves")
+	r.lacks(got, "The address you opened")
 }
 
 func TestAPageOfASiteNotAddedIsNeitherReadNorTouched(t *testing.T) {

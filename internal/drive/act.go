@@ -42,7 +42,7 @@ func (d *Driver) Open(ctx context.Context, address string) (string, error) {
 		return "", err
 	}
 	d.mu.Lock()
-	d.opened, d.following = "", false
+	d.opened, d.following, d.doing = "", false, opening
 	p.refused = false
 	d.mu.Unlock()
 	err = d.call(ctx, p, func(ctx context.Context) error { return p.s.Navigate(ctx, address) })
@@ -52,11 +52,12 @@ func (d *Driver) Open(ctx context.Context, address string) (string, error) {
 		return "", fmt.Errorf("the page did not load: %w", err)
 	}
 	d.mu.Lock()
-	if aborted && !p.refused {
+	refused := p.refused
+	if aborted && !refused {
 		d.noteLocked("That address gave no page: it may be a download, or its answer was empty. This is what the tab shows now.")
 	}
 	d.mu.Unlock()
-	return d.after(ctx, l, true)
+	return d.after(ctx, l, !refused) // nothing more comes of a load that was stopped
 }
 
 // tabFor picks a tab of the window wanted, or makes one.
@@ -156,7 +157,7 @@ func (d *Driver) act(ctx context.Context, do func(context.Context, *link, *page)
 	}
 	d.mu.Lock()
 	open := p.dialog != nil
-	d.opened, d.following = "", false
+	d.opened, d.following, d.doing = "", false, pressed
 	d.mu.Unlock()
 	if open {
 		return "", ErrDialog
@@ -788,7 +789,7 @@ func (d *Driver) AnswerDialog(ctx context.Context, accept bool, text string) (st
 	}
 	d.mu.Lock()
 	open := p.dialog
-	d.opened, d.following = "", false
+	d.opened, d.following, d.doing = "", false, pressed
 	d.mu.Unlock()
 	if open == nil {
 		return "", errors.New("no dialog is open")

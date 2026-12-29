@@ -308,8 +308,8 @@ func (v veil) address(s string) string {
 
 // blocked is the refusal of a load. An address with a secret in it is not told:
 // without the secret it would lead elsewhere.
-func (d *Driver) blocked(address string) *Blocked {
-	b := &Blocked{Site: siteOf(address)}
+func (d *Driver) blocked(address string, by cause) *Blocked {
+	b := &Blocked{Site: siteOf(address), by: by}
 	if d.veil().address(address) == address {
 		b.Address = address
 	}

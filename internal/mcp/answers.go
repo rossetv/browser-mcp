@@ -122,7 +122,7 @@ func (s *server) failed(err error) *sdk.CallToolResult {
 	case errors.Is(err, drive.ErrStarting), errors.Is(err, cdp.ErrClosed):
 		return starting()
 	case errors.As(err, &blocked):
-		return problem("blocked", blocked.Error()+" That is open_page or ask_person.")
+		return problem("blocked", blocked.Error())
 	case errors.Is(err, drive.ErrDialog):
 		return problem("dialog", "The page shows a dialog. Call read_page to see what it says, then answer_dialog.")
 	}
