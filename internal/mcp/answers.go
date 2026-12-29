@@ -100,7 +100,12 @@ func plainly(err error) string {
 			continue
 		}
 		why := "the browser could not do it"
-		if known := netErrorRe.FindString(inner); known != "" {
+		switch known := netErrorRe.FindString(inner); known {
+		case "":
+		case "net::ERR_TUNNEL_CONNECTION_FAILED":
+			why = "the browser could not get through to that address. It may be wrong, its site may be down, " +
+				"or it is inside a private network, which this browser does not open"
+		default:
 			why = known
 		}
 		return strings.TrimSuffix(said, inner) + why

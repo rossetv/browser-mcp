@@ -86,6 +86,10 @@ func TestAChromeThatStartsIsSaidWithNothingFromInside(t *testing.T) {
 	if a := r.call("click", map[string]any{"task": task, "ref": 1}); !strings.Contains(a.text, "net::ERR_NAME_NOT_RESOLVED") {
 		t.Errorf("%+v", a)
 	}
+	r.browser.fail = fmt.Errorf("the page did not load: %w", errors.New("cdp: navigate: net::ERR_TUNNEL_CONNECTION_FAILED"))
+	if a := r.call("click", map[string]any{"task": task, "ref": 1}); !strings.Contains(a.text, "could not get through") || strings.Contains(a.text, "net::") {
+		t.Errorf("%+v", a)
+	}
 }
 
 func TestATaskThatCannotBeginIsNotToldWhatIsInside(t *testing.T) {
