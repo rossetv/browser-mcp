@@ -329,6 +329,10 @@ func (s *Site) touch(c *client, m wire.PageMessage) {
 		}
 		return
 	case wire.Back:
+		// Only a touch leaves the pointer on the page, so with no screen dialled it is nowhere to move from.
+		if s.input != nil && s.input.Do(ctx, m) != nil {
+			s.drop()
+		}
 		if err := s.Hand.Back(ctx); err != nil {
 			s.Log.Warn("there was no going back")
 		}

@@ -194,13 +194,17 @@ func (in *Input) resize(width, height int) error {
 	return nil
 }
 
-// Do carries out one tap, scroll, down, move, up, text or key of the page. No
-// error holds what was typed. While the bars are unknown, what needs a place on
-// the page gives ErrNotReady.
+// Do carries out one tap, scroll, down, move, up, text or key of the page, and for
+// Back puts the pointer out of the way. No error holds what was typed. While the
+// bars are unknown, what needs a place on the page gives ErrNotReady.
 func (in *Input) Do(ctx context.Context, m wire.PageMessage) error {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	switch m.T {
+	case wire.Back:
+		// Into Chrome's bars, which the picture leaves out: left where it last tapped,
+		// the pointer may lie on a link of the page gone back to, whose address Chrome then shows.
+		return in.pointer(0, 0, 0)
 	case wire.Tap:
 		in.owedX, in.owedY = 0, 0
 		x, y, err := in.point(ctx, m)

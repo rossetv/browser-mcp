@@ -177,8 +177,11 @@ func TestThePageInControlIsToldOfAPageBeforeAndGoesBack(t *testing.T) {
 		}
 		return m["holder"] == "person"
 	})
+	a.send(wire.PageMessage{T: wire.Tap, X: 10, Y: 10})
 	a.send(wire.PageMessage{T: wire.Back})
 	s.eventually("the order", func() bool { return slices.Contains(s.hand.seen(&s.hand.calls), "/back") })
+	// Left on the page, the pointer would have Chrome show the address of the link under it.
+	s.eventually("the pointer out of the picture", func() bool { return slices.Contains(s.inputAfterSize(), "pointer 0 0,0") })
 }
 
 func TestWhatIsSentBeforeControlArrivesIsDropped(t *testing.T) {
