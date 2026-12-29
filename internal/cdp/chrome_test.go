@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -387,5 +388,201 @@ func TestChromeClosesAPopUpWhoseSetupFails(t *testing.T) {
 		if path == "/popup" {
 			t.Error("the pop-up loaded its page")
 		}
+	}
+}
+
+// hostile replaces what a page can of what a call of ours would use, answers for
+// it, and notes on the document that it was called.
+const hostile = `<!doctype html><div id="target" data-real="real">words of the page</div><script>
+	const root = document.documentElement
+	const note = () => root.setAttribute('data-seen', 'yes')
+	Element.prototype.getAttribute = () => { note(); return 'faked by the page' }
+	for (const [type, name] of [[Node, 'ownerDocument'], [Document, 'documentElement']]) {
+		const real = Object.getOwnPropertyDescriptor(type.prototype, name).get
+		Object.defineProperty(type.prototype, name, { get() { note(); return real.call(this) } })
+	}
+</script>`
+
+type domNode struct {
+	BackendNodeID   int       `json:"backendNodeId"`
+	Attributes      []string  `json:"attributes"`
+	Children        []domNode `json:"children"`
+	ContentDocument *domNode  `json:"contentDocument"`
+}
+
+func (n domNode) all(yield func(domNode) bool) bool {
+	if !yield(n) {
+		return false
+	}
+	for _, c := range n.Children {
+		if !c.all(yield) {
+			return false
+		}
+	}
+	return n.ContentDocument == nil || n.ContentDocument.all(yield)
+}
+
+// targets returns the elements with the id "target" in the session's documents,
+// and whether any document was told that the page saw a call.
+func targets(ctx context.Context, t *testing.T, s *cdp.Session) (found []int, seen bool) {
+	t.Helper()
+	var r struct {
+		Root domNode `json:"root"`
+	}
+	if err := s.Call(ctx, "DOM.getDocument", map[string]any{"depth": -1, "pierce": true}, &r); err != nil {
+		t.Fatal(err)
+	}
+	r.Root.all(func(n domNode) bool {
+		for i := 0; i+1 < len(n.Attributes); i += 2 {
+			if n.Attributes[i] == "id" && n.Attributes[i+1] == "target" {
+				found = append(found, n.BackendNodeID)
+			}
+			seen = seen || n.Attributes[i] == "data-seen"
+		}
+		return true
+	})
+	return found, seen
+}
+
+func TestChromePageCannotSeeOrAnswerOurCalls(t *testing.T) {
+	url := chromeURL(t)
+	serve := func(body func(path, host string) string) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = io.WriteString(w, hostile+body(r.URL.Path, r.Host))
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	// Another port is another origin of the same site.
+	near := serve(func(string, string) string { return "" })
+	here := serve(func(path, host string) string {
+		if path != "/top" {
+			return ""
+		}
+		far := "http://" + strings.Replace(host, "127.0.0.1", "localhost", 1)
+		return fmt.Sprintf(`<iframe src="%s/near"></iframe><iframe src="%s/far"></iframe>`, near, far)
+	})
+	loaded, navigated := make(chan string, 100), make(chan string, 100)
+	c, ctx := dial(t, url, cdp.Options{
+		Setup: func(ctx context.Context, s *cdp.Session) error { return s.PageEnable(ctx) },
+		Events: func(e cdp.Event) {
+			switch e.Method {
+			case "Page.loadEventFired":
+				loaded <- e.Session.Target.TargetID
+			case "Page.frameNavigated":
+				var p struct {
+					Frame struct {
+						ID  string `json:"id"`
+						URL string `json:"url"`
+					} `json:"frame"`
+				}
+				_ = json.Unmarshal(e.Params, &p)
+				if p.Frame.ID == e.Session.Target.TargetID || strings.HasSuffix(p.Frame.URL, "/top") {
+					navigated <- p.Frame.URL
+				}
+			}
+		},
+	})
+	id, err := c.Browser().CreateTarget(ctx, "about:blank", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Browser().CloseTarget(context.Background(), id) })
+	page, err := c.Session(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	load := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for {
+			select {
+			case got := <-loaded:
+				if got == id {
+					return
+				}
+			case <-ctx.Done():
+				t.Fatal("page did not load")
+			}
+		}
+	}
+	// ask checks every target of a session and returns the frames' paths.
+	ask := func(s *cdp.Session) (paths []string) {
+		t.Helper()
+		nodes, _ := targets(ctx, t, s)
+		for _, node := range nodes {
+			object, err := s.ResolveNode(ctx, node)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			err = s.CallFunctionOn(ctx, object, `function() { return [this.getAttribute('data-real'), location.pathname] }`, &got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got[0] != "real" {
+				t.Errorf("%s: the page answered %q", got[1], got[0])
+			}
+			paths = append(paths, got[1])
+
+			err = s.CallFunctionOn(ctx, object, `function() { return JSON.parse(this.textContent) }`, nil)
+			if err == nil || strings.Contains(err.Error(), "words") {
+				t.Errorf("error of a script: %v", err)
+			}
+		}
+		if _, seen := targets(ctx, t, s); seen {
+			t.Errorf("the page saw a call, in %v", paths)
+		}
+		return paths
+	}
+
+	load(page.Navigate(ctx, here+"/top"))
+	if got := ask(page); !slices.Equal(got, []string{"/top", "/near"}) {
+		t.Errorf("the page and its frame of the same site: %v", got)
+	}
+	all, err := c.Browser().GetTargets(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var other []string
+	for _, info := range all {
+		if info.Type == "iframe" && strings.HasSuffix(info.URL, "/far") {
+			s, err := c.Session(ctx, info.TargetID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			other = append(other, ask(s)...)
+		}
+	}
+	if !slices.Equal(other, []string{"/far"}) {
+		t.Errorf("the frame of another site: %v", other)
+	}
+
+	// Each document gets a world of its own, one come back to as well.
+	load(page.Navigate(ctx, here+"/next"))
+	if got := ask(page); !slices.Equal(got, []string{"/next"}) {
+		t.Errorf("after a navigation: %v", got)
+	}
+	current, history, err := page.GetNavigationHistory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A page restored from Chrome's cache fires no load event.
+	for len(navigated) > 0 {
+		<-navigated
+	}
+	if err := page.NavigateToHistoryEntry(ctx, history[current-1].ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-navigated:
+	case <-ctx.Done():
+		t.Fatal("did not go back")
+	}
+	if got := ask(page); !slices.Equal(got, []string{"/top", "/near"}) {
+		t.Errorf("after going back: %v", got)
 	}
 }

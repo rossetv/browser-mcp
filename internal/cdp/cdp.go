@@ -379,6 +379,8 @@ func (c *Conn) attached(parent *Session, params json.RawMessage) {
 	}
 	c.mu.Lock()
 	c.sessions[s.id] = s
+	// A frame comes back under the id it had.
+	delete(c.failed, s.Target.TargetID)
 	// Counted here, so that no event read later can get ahead of it.
 	newPage := p.WaitingForDebugger && s.Target.Type == "page"
 	if newPage {
@@ -474,7 +476,11 @@ func (c *Conn) setUp(s *Session, newPage bool) {
 
 	if err != nil {
 		c.mu.Lock()
-		c.failed[s.Target.TargetID] = err
+		// A frame that left during its setup has not failed, and may be back
+		// already. A page never comes back, and whoever waits for it must hear.
+		if s.Target.Type == "page" || c.sessions[s.id] == s {
+			c.failed[s.Target.TargetID] = err
+		}
 		c.notify()
 		c.mu.Unlock()
 	}

@@ -205,16 +205,79 @@ func (s *Session) DescribeNode(ctx context.Context, backendNodeID int) (Node, er
 	return r.Node, err
 }
 
-// ResolveNode returns an object id for CallFunctionOn. It lasts as long as the
-// document does.
+// ResolveNode returns an object id for CallFunctionOn, in a JavaScript world of
+// ours that the page can neither see nor change: the world of the node's own
+// frame. It lasts as long as the document does.
 func (s *Session) ResolveNode(ctx context.Context, backendNodeID int) (string, error) {
+	tree, err := s.GetFrameTree(ctx)
+	if err != nil {
+		return "", err
+	}
+	// Chrome does not say which frame a node is in, and lets no world call an
+	// object of another origin's frame, so each frame is asked in turn.
+	frames := []FrameTree{tree}
+	for i := 0; i < len(frames); i++ {
+		frames = append(frames, frames[i].Children...)
+	}
+	for _, f := range frames {
+		var object, frame string
+		object, err = s.resolveIn(ctx, f.Frame.ID, backendNodeID)
+		if err != nil {
+			continue
+		}
+		if len(frames) == 1 {
+			return object, nil
+		}
+		frame, err = s.frameOf(ctx, object)
+		if err == nil && (frame == f.Frame.ID || frame == "") {
+			return object, nil
+		}
+	}
+	if err == nil {
+		err = fmt.Errorf("cdp: node %d is in no frame of this session", backendNodeID)
+	}
+	return "", err
+}
+
+// resolveIn resolves a node in our world of a frame. Chrome gives the same world
+// for the same name until the frame's document goes, so asking every time never
+// uses one of an old document.
+func (s *Session) resolveIn(ctx context.Context, frameID string, backendNodeID int) (string, error) {
+	var world struct {
+		ExecutionContextID int `json:"executionContextId"`
+	}
+	if err := s.Call(ctx, "Page.createIsolatedWorld", params{"frameId": frameID, "worldName": "w"}, &world); err != nil {
+		return "", err
+	}
 	var r struct {
 		Object struct {
 			ObjectID string `json:"objectId"`
 		} `json:"object"`
 	}
-	err := s.Call(ctx, "DOM.resolveNode", params{"backendNodeId": backendNodeID}, &r)
+	err := s.Call(ctx, "DOM.resolveNode", params{"backendNodeId": backendNodeID, "executionContextId": world.ExecutionContextID}, &r)
 	return r.Object.ObjectID, err
+}
+
+// frameOf returns the frame of the document that an object's node is in, or ""
+// if that document is empty.
+func (s *Session) frameOf(ctx context.Context, objectID string) (string, error) {
+	var root struct {
+		Result struct {
+			ObjectID string `json:"objectId"`
+		} `json:"result"`
+	}
+	err := s.Call(ctx, "Runtime.callFunctionOn", params{
+		"objectId":            objectID,
+		"functionDeclaration": "function() { return (this.ownerDocument || this).documentElement }",
+	}, &root)
+	if err != nil || root.Result.ObjectID == "" {
+		return "", err
+	}
+	var r struct {
+		Node Node `json:"node"`
+	}
+	err = s.Call(ctx, "DOM.describeNode", params{"objectId": root.Result.ObjectID}, &r)
+	return r.Node.FrameID, err
 }
 
 // FrameOwner returns the element that holds a frame.
@@ -348,7 +411,8 @@ func (s *Session) FailRequest(ctx context.Context, requestID, reason string) err
 
 // CallFunctionOn runs a function of ours with the object as this, waits for a
 // promise, and puts the returned value in result, which may be nil. The
-// function must be a fixed one: nothing from outside is ever run.
+// function must be a fixed one: nothing from outside is ever run. Where it
+// throws, the error names only the kind: a message can quote the page.
 func (s *Session) CallFunctionOn(ctx context.Context, objectID, function string, result any, args ...any) error {
 	list := make([]params, len(args))
 	for i, a := range args {
@@ -359,9 +423,8 @@ func (s *Session) CallFunctionOn(ctx context.Context, objectID, function string,
 			Value json.RawMessage `json:"value"`
 		} `json:"result"`
 		ExceptionDetails *struct {
-			Text      string `json:"text"`
 			Exception struct {
-				Description string `json:"description"`
+				ClassName string `json:"className"`
 			} `json:"exception"`
 		} `json:"exceptionDetails"`
 	}
@@ -376,7 +439,7 @@ func (s *Session) CallFunctionOn(ctx context.Context, objectID, function string,
 		return err
 	}
 	if e := r.ExceptionDetails; e != nil {
-		return fmt.Errorf("cdp: function failed: %s %s", e.Text, e.Exception.Description)
+		return fmt.Errorf("cdp: function failed: %s", e.Exception.ClassName)
 	}
 	if result == nil || r.Result.Value == nil {
 		return nil

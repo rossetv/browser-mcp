@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -204,6 +205,45 @@ func TestFailedSetupLeavesNoTargetWaiting(t *testing.T) {
 	})
 }
 
+func TestFrameThatComesBackIsSetUpAfresh(t *testing.T) {
+	for name, gone := range map[string]bool{"after a failed setup": false, "having left during its setup": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			fail := make(chan struct{})
+			var tries atomic.Int32
+			c, ctx := dial(t, f.url, cdp.Options{Setup: func(context.Context, *cdp.Session) error {
+				if tries.Add(1) > 1 {
+					return nil
+				}
+				<-fail
+				return errors.New("broken")
+			}})
+			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			f.attach("S1", "T1", "iframe", true)
+			f.next(t, "Target.setAutoAttach") // of the browser
+			f.next(t, "Target.setAutoAttach") // of the frame
+			if gone {
+				// The frame is back before the setup that it left has failed.
+				f.send(map[string]any{"method": "Target.detachedFromTarget", "params": map[string]any{"sessionId": "S1"}})
+				f.attach("S2", "T1", "iframe", true)
+				f.next(t, "Runtime.runIfWaitingForDebugger")
+				close(fail)
+				f.next(t, "Target.detachFromTarget")
+			} else {
+				close(fail)
+				f.next(t, "Target.detachFromTarget")
+				f.send(map[string]any{"method": "Target.detachedFromTarget", "params": map[string]any{"sessionId": "S1"}})
+				f.attach("S2", "T1", "iframe", true)
+				f.next(t, "Runtime.runIfWaitingForDebugger")
+			}
+			if _, err := c.Session(ctx, "T1"); err != nil {
+				t.Errorf("Session: %v", err)
+			}
+		})
+	}
+}
+
 func TestNothingRunsWhileANewPageIsBeingSetUp(t *testing.T) {
 	f := newFake(t)
 	finish, frameSetUp := make(chan struct{}), make(chan struct{})
@@ -241,6 +281,8 @@ func TestSlowEventHandlerDoesNotHoldUpCallsOrLoseEvents(t *testing.T) {
 		<-release
 		got <- e.Method
 	}})
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	f.send(map[string]any{"method": "Test.one"})
 	f.send(map[string]any{"method": "Test.two"})
 	if err := c.Browser().Call(ctx, "Test.ok", nil, nil); err != nil {
@@ -249,8 +291,13 @@ func TestSlowEventHandlerDoesNotHoldUpCallsOrLoseEvents(t *testing.T) {
 	c.Close()
 	close(release)
 	for _, want := range []string{"Test.one", "Test.two"} {
-		if m := <-got; m != want {
-			t.Errorf("event %q, want %q", m, want)
+		select {
+		case m := <-got:
+			if m != want {
+				t.Errorf("event %q, want %q", m, want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("no event %q", want)
 		}
 	}
 }
@@ -265,6 +312,8 @@ func TestHandlerTooFarBehindLosesTheConnection(t *testing.T) {
 			f.send(map[string]any{"method": "Test.flood"})
 		}
 	}()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	select {
 	case <-c.Done():
 	case <-ctx.Done():
