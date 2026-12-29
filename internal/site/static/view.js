@@ -36,7 +36,7 @@ export function view(state, connected, pending) {
     bad: stuck || (!taking && !!bad),
     give: mine,
     second,
-    adds: mine && !second ? state.adds || [] : [],
+    adds: mine ? state.adds || [] : [],
   }
 }
 

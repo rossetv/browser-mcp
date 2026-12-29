@@ -19,11 +19,11 @@ test('"Claude can\'t see this" is said only while this page is confirmed in cont
   }
 })
 
-test('the first-time line waits while a second page is open', () => {
+test('the first-time line shows whenever the gate names a site, with a second page open too', () => {
   const both = view(state({ popup: true, adds: ['harbourstays.example'] }), true)
   assert.ok(both.second)
-  assert.deepEqual(both.adds, [])
-  assert.deepEqual(view(state({ adds: ['harbourstays.example'] }), true).adds, ['harbourstays.example'])
+  assert.deepEqual(both.adds, ['harbourstays.example'])
+  assert.deepEqual(view(state({ mine: false, adds: ['harbourstays.example'] }), true).adds, [])
 })
 
 test('an unknown address is not replaced by the last one', () => {

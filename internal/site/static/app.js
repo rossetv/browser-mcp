@@ -15,6 +15,7 @@ const socketURL = path => `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//$
 
 let state = null, connected = false, shown = null
 let pending = null         // 'take' or 'lock', until the gate answers
+let named = []             // the sites the line on screen names
 let stale = false          // the last failure still stands in the states that come
 let size = null            // the picture's box at full height, which hello sends
 let shift = 0, boxHeight = 0, aim = false
@@ -262,6 +263,7 @@ function draw() {
 
   $('second').hidden = !v.second
 
+  named = v.adds
   $('first').hidden = !v.adds.length
   if (v.adds.length) {
     const sites = joined(v.adds).map((text, i) => {
@@ -351,7 +353,7 @@ $('unlock').addEventListener('click', () => link.send({ t: 'unlock' }))
 
 $('give').addEventListener('click', () => {
   $('give').disabled = true
-  link.send({ t: 'give', adds: state.adds })
+  link.send({ t: 'give', adds: named })
 })
 $('close').addEventListener('click', () => {
   $('close').disabled = true
