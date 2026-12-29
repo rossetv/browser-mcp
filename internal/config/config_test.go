@@ -160,7 +160,7 @@ func TestASettingTheProxyWouldIgnoreOrMisreadStopsIt(t *testing.T) {
 	for name, values := range map[string][]string{
 		// Each of these would be taken and block nothing, or nothing would ever open.
 		"BLOCKED_SITES": {".harbourstays.example", "*.harbourstays.example", "https://harbourstays.example", "a..example"},
-		"BLOCKED_HOMES": {"home", "home.harbourstays.example:443", "2130706433", "93.184.216.34/32", "fe80::1%en0"},
+		"BLOCKED_HOMES": {"home", "home.harbourstays.example:443", "2130706433", "93.184.216.34/32"},
 		// A name would be looked up by the resolver that knows the other containers.
 		"RESOLVER": {"dns.harbourstays.example", "egress", "::1", "10.11.12.13:0"},
 		"SITE_URL": {""},
@@ -177,8 +177,8 @@ func TestASettingTheProxyWouldIgnoreOrMisreadStopsIt(t *testing.T) {
 func TestABlockedHomeMayBeAnAddress(t *testing.T) {
 	t.Parallel()
 	o, err := loadEgress(env(with("BROWSER_MCP_BLOCKED_HOMES",
-		"93.184.216.34, ::ffff:198.41.0.4, 2001:DB8::1, 2001:db8:1::/56")))
-	want := []string{"93.184.216.34", "198.41.0.4", "2001:db8::1", "2001:db8:1::/56"}
+		"93.184.216.34, 198.41.0.4")))
+	want := []string{"93.184.216.34", "198.41.0.4"}
 	if err != nil || !slices.Equal(o.BlockedHomes, want) {
 		t.Errorf("%q, %v", o.BlockedHomes, err)
 	}
@@ -187,7 +187,7 @@ func TestABlockedHomeMayBeAnAddress(t *testing.T) {
 // An address from inside the network is not the one a site sees, so the owner has misunderstood.
 func TestAHomeAddressThatIsRefusedAnywayIsSaidToBeNoHomes(t *testing.T) {
 	t.Parallel()
-	for _, value := range []string{"10.11.12.13", "::ffff:10.11.12.13", "192.0.2.1", "::1", "fd00::1", "fd00::/8"} {
+	for _, value := range []string{"10.11.12.13", "192.0.2.1"} {
 		_, err := loadEgress(env(with("BROWSER_MCP_BLOCKED_HOMES", value)))
 		if err == nil || !strings.Contains(err.Error(), "private") || strings.Contains(err.Error(), value) {
 			t.Errorf("%q: %v", value, err)
@@ -195,10 +195,22 @@ func TestAHomeAddressThatIsRefusedAnywayIsSaidToBeNoHomes(t *testing.T) {
 	}
 }
 
+func TestAnIPv6AddressIsSaidToNeedNoEntry(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"BROWSER_MCP_BLOCKED_HOMES", "BROWSER_MCP_BLOCKED_SITES"} {
+		for _, value := range []string{"2001:db8::1", "2001:db8:1::/56", "[2001:db8::1]", "::ffff:198.41.0.4"} {
+			_, err := loadEgress(env(with(name, value)))
+			if err == nil || !strings.Contains(err.Error(), "IPv6 needs no entry") || strings.Contains(err.Error(), value) {
+				t.Errorf("%s=%q: %v", name, value, err)
+			}
+		}
+	}
+}
+
 // A name leading to an address listed here would pass, so the message sends it to the homes.
 func TestAnAddressAmongTheBlockedSitesIsSentToTheHomes(t *testing.T) {
 	t.Parallel()
-	for _, value := range []string{"93.184.216.34", "2001:db8::1", "2001:db8:1::/56", "::ffff:198.41.0.4", "2130706433", "0x7f.1"} {
+	for _, value := range []string{"93.184.216.34", "2130706433", "0x7f.1"} {
 		_, err := loadEgress(env(with("BROWSER_MCP_BLOCKED_SITES", value)))
 		if err == nil || !strings.Contains(err.Error(), "BROWSER_MCP_BLOCKED_HOMES") {
 			t.Errorf("%q: %v", value, err)

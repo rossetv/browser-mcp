@@ -37,8 +37,7 @@ type Options struct {
 	Resolvers []string
 	// BlockedSites are names that are refused together with their sub-domains.
 	BlockedSites []string
-	// BlockedHomes are names whose addresses are refused, and addresses or prefixes as
-	// HomeAddress reads them.
+	// BlockedHomes are names whose addresses are refused, and IPv4 addresses.
 	BlockedHomes []string
 	// Map sends a made-up name, in lower case, to a test "host:port", unjudged.
 	// It is for tests and the sample site: no setting may ever fill it.
@@ -57,27 +56,10 @@ var refusedRanges = func() (ranges []netip.Prefix) {
 	return ranges
 }()
 
-// NeverHome says that no site sees a home at this address, and that it is not connected to in any
+// NeverHome says that no site sees a home at this IPv4 address, which is not connected to in any
 // case: it is private, or otherwise not the public internet's.
 func NeverHome(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	if ip.Is4() {
-		return slices.ContainsFunc(refusedRanges, func(r netip.Prefix) bool { return r.Contains(ip) })
-	}
-	return !ip.IsGlobalUnicast() || ip.IsPrivate()
-}
-
-// HomeAddress reads a blocked home written as an IPv4 or IPv6 address, or as an IPv6 prefix.
-func HomeAddress(s string) (netip.Prefix, bool) {
-	if ip, err := netip.ParseAddr(s); err == nil && ip.Zone() == "" {
-		ip = ip.Unmap()
-		return netip.PrefixFrom(ip, ip.BitLen()), true
-	}
-	prefix, err := netip.ParsePrefix(s)
-	if err != nil || !prefix.Addr().Is6() || prefix.Addr().Is4In6() {
-		return netip.Prefix{}, false
-	}
-	return prefix.Masked(), true
+	return slices.ContainsFunc(refusedRanges, func(r netip.Prefix) bool { return r.Contains(ip) })
 }
 
 var errRefused = errors.New("refused")
@@ -161,14 +143,11 @@ func newProxy(o Options) (*proxy, error) {
 
 	var homes []string
 	for _, entry := range o.BlockedHomes {
-		address, ok := HomeAddress(strings.TrimSpace(entry))
-		switch {
-		case !ok:
+		if ip, err := netip.ParseAddr(strings.TrimSpace(entry)); err == nil && ip.Is4() {
+			p.addresses = append(p.addresses, ip)
+		} else {
 			homes = append(homes, entry)
-		case address.Addr().Is4():
-			p.addresses = append(p.addresses, address.Addr())
 		}
-		// An IPv6 one needs nothing kept: no IPv6 address is ever connected to.
 	}
 	for _, list := range []struct {
 		from []string

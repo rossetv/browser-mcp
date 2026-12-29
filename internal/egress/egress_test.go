@@ -421,9 +421,9 @@ func TestEverythingIsRefusedUntilEachHomeIsKnownAndThenItsAddressToo(t *testing.
 func TestABlockedHomesAddressIsRefusedWithoutALookup(t *testing.T) {
 	const home = "198.41.0.4"
 	_, dns := startDNS(t, map[string][]string{"back.example": {home}, "site.example": {public}})
-	h := start(t, Options{Resolvers: []string{dns}, BlockedHomes: []string{home, "2001:db8::1", "2001:db8:1::/56"}})
+	h := start(t, Options{Resolvers: []string{dns}, BlockedHomes: []string{home}})
 
-	for _, authority := range []string{home + ":443", "back.example:443", "[::ffff:" + home + "]:443", "[2001:db8:1::5]:443"} {
+	for _, authority := range []string{home + ":443", "back.example:443", "[::ffff:" + home + "]:443"} {
 		if _, _, status := h.connect(t, authority); status != http.StatusForbidden {
 			t.Errorf("%s: status %d", authority, status)
 		}
@@ -461,15 +461,13 @@ func TestAPrivateAnswerForAHomeKeepsTheWayShutAndSaysSoOnce(t *testing.T) {
 	}
 }
 
-// A home with only an IPv6 entry still has its IPv4 address open.
-func TestTheStartSaysWhenNoIPv4AddressOfAHomeIsBlocked(t *testing.T) {
+func TestTheStartSaysWhenNoHomeIsBlocked(t *testing.T) {
 	for name, c := range map[string]struct {
 		homes []string
 		said  bool
 	}{
-		"nothing set":     {nil, true},
-		"only IPv6":       {[]string{"2001:db8:1::/56"}, true},
-		"an IPv4 address": {[]string{"198.41.0.4"}, false},
+		"nothing set": {nil, true},
+		"an address":  {[]string{"198.41.0.4"}, false},
 	} {
 		h := start(t, Options{BlockedHomes: c.homes})
 		h.connect(t, "10.11.12.13:443") // once it answers, it has started

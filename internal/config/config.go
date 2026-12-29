@@ -153,7 +153,7 @@ func loadEgress(getenv func(string) string) (egress.Options, error) {
 	site := r.site()
 	o := egress.Options{
 		BlockedSites: r.list("BLOCKED_SITES", blockedSite, "a bare host name, in punycode if it is not ASCII"),
-		BlockedHomes: r.list("BLOCKED_HOMES", blockedHome, "a host name that can be looked up, an IP address, or an IPv6 prefix"),
+		BlockedHomes: r.list("BLOCKED_HOMES", blockedHome, "a host name that can be looked up, or an IPv4 address"),
 		Resolvers:    r.list("RESOLVER", resolver, "the IPv4 address of a DNS server, with a port if it is not 53"),
 	}
 	if err := r.err(); err != nil {
@@ -174,13 +174,27 @@ func loadEgress(getenv func(string) string) (egress.Options, error) {
 	return o, nil
 }
 
+// The browser never connects over IPv6, so such an entry would block nothing that is not blocked.
+const noIPv6 = "an entry is an IPv6 address or prefix: IPv6 needs no entry, so take it out"
+
+func isIPv6(v string) bool {
+	v = strings.Trim(v, "[]")
+	if ip, err := netip.ParseAddr(v); err == nil {
+		return !ip.Is4()
+	}
+	prefix, err := netip.ParsePrefix(v)
+	return err == nil && !prefix.Addr().Is4()
+}
+
 // blockedSite refuses an address however it is written: a name that leads to it would pass.
 func blockedSite(v string) (string, string) {
 	v = strings.TrimRight(strings.ToLower(v), ".")
-	if _, ok := egress.HomeAddress(v); ok || numberForm.MatchString(v) {
+	switch {
+	case isIPv6(v):
+		return "", noIPv6
+	case numberForm.MatchString(v):
 		return "", "an entry is an IP address, which a name leading there would pass: put it in " + prefix + "BLOCKED_HOMES"
-	}
-	if !nameForm.MatchString(v) {
+	case !nameForm.MatchString(v):
 		return "", ""
 	}
 	return v, ""
@@ -188,14 +202,14 @@ func blockedSite(v string) (string, string) {
 
 func blockedHome(v string) (string, string) {
 	v = strings.TrimRight(strings.ToLower(v), ".")
-	if address, ok := egress.HomeAddress(v); ok {
-		switch {
-		case egress.NeverHome(address.Addr()):
+	if isIPv6(v) {
+		return "", noIPv6
+	}
+	if ip, err := netip.ParseAddr(v); err == nil {
+		if egress.NeverHome(ip) {
 			return "", "an entry is a private or reserved address, which is refused anyway: give the public address that sites see for your home"
-		case address.IsSingleIP():
-			return address.Addr().String(), ""
 		}
-		return address.String(), ""
+		return v, ""
 	}
 	if !hostForm.MatchString(v) {
 		return "", ""

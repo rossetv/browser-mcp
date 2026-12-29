@@ -84,7 +84,7 @@ Two settings guard your own things, so set them before you start. Set the second
   page.
   - If your address changes, give a dynamic DNS name; many routers can keep one up to date.
   - If it is fixed, give the address itself: your router's status page shows it, and so does `curl -4 ifconfig.me`, run
-    at home. With IPv6, add your prefix, such as `2001:db8:1::/56`.
+    at home. IPv6 needs no entry: the browser never connects over it.
 
 To run your own build instead of the published image, run `docker build -t browser-mcp ..` and set
 `BROWSER_MCP_IMAGE=browser-mcp`.
