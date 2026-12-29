@@ -1,7 +1,6 @@
 package cdp_test
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,15 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
 	"browser-mcp/internal/cdp"
+	"browser-mcp/internal/testchrome"
 )
 
 var chrome struct {
@@ -36,105 +34,20 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// chromeURL starts one headless Chrome for the package, with a throwaway profile
-// and a port of its own.
+// chromeURL starts one Chrome for the package.
 func chromeURL(t *testing.T) string {
 	t.Helper()
-	bin := findChrome()
-	if bin == "" {
-		if os.Getenv("CI") != "" {
-			t.Fatal("no Chrome")
-		}
-		t.Skip("no Chrome")
+	chrome.once.Do(func() {
+		chrome.url, chrome.stop, chrome.err = testchrome.Start("--site-per-process",
+			"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1")
+	})
+	if errors.Is(chrome.err, testchrome.ErrNone) && os.Getenv("CI") == "" {
+		t.Skip(chrome.err)
 	}
-	chrome.once.Do(func() { chrome.url, chrome.stop, chrome.err = startChrome(bin) })
 	if chrome.err != nil {
 		t.Fatal(chrome.err)
 	}
 	return chrome.url
-}
-
-func findChrome() string {
-	for _, name := range []string{
-		"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-		"google-chrome", "google-chrome-stable", "chromium",
-	} {
-		if path, err := exec.LookPath(name); err == nil {
-			return path
-		}
-	}
-	return ""
-}
-
-func startChrome(bin string) (url string, stop func(), err error) {
-	dir, err := os.MkdirTemp("", "cdp-chrome-")
-	if err != nil {
-		return "", nil, err
-	}
-	cmd := exec.Command(bin, "--headless=new", "--remote-debugging-port=0", "--user-data-dir="+dir,
-		"--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic",
-		"--disable-background-networking", "--disable-component-update", "--disable-sync",
-		"--disable-features=MacAppCodeSignClone", "--site-per-process",
-		"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
-		"about:blank")
-	stderr, err := cmd.StderrPipe()
-	if err == nil {
-		err = cmd.Start()
-	}
-	if err != nil {
-		_ = os.RemoveAll(dir)
-		return "", nil, err
-	}
-	found := make(chan string, 1)
-	go func() {
-		lines := bufio.NewScanner(stderr)
-		for lines.Scan() {
-			if u, ok := strings.CutPrefix(lines.Text(), "DevTools listening on "); ok {
-				found <- u
-			}
-		}
-		_, _ = io.Copy(io.Discard, stderr)
-	}()
-	// The end of the output is no sign that it has gone: what Chrome started, such
-	// as its updater, holds that open for minutes.
-	exited := make(chan struct{})
-	go func() {
-		_ = cmd.Wait()
-		close(exited)
-	}()
-	stop = func() {
-		// Asked to close, Chrome takes its own temporary folder with it; a
-		// signal leaves it behind.
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if c, err := cdp.Dial(ctx, url, cdp.Options{}); err == nil {
-			_ = c.Browser().Call(ctx, "Browser.close", nil, nil)
-			defer c.Close()
-		}
-		select {
-		case <-exited:
-		case <-ctx.Done():
-			_ = cmd.Process.Signal(syscall.SIGTERM)
-		}
-		kill := time.AfterFunc(15*time.Second, func() { _ = cmd.Process.Kill() })
-		<-exited
-		kill.Stop()
-		// A helper process may still be writing as the browser leaves.
-		for range 50 {
-			if os.RemoveAll(dir) == nil {
-				return
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-	}
-	select {
-	case url = <-found:
-		return url, stop, nil
-	case <-exited:
-	case <-time.After(60 * time.Second):
-	}
-	stop()
-	return "", nil, errors.New("chrome did not say where it listens")
 }
 
 // site serves pages that note whether they ran after setup. 127.0.0.1 and

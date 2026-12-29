@@ -3,16 +3,12 @@
 package e2e
 
 import (
-	"bufio"
 	"context"
-	"io"
-	"os"
-	"os/exec"
-	"strings"
 	"testing"
 	"time"
 
 	"browser-mcp/internal/cdp"
+	"browser-mcp/internal/testchrome"
 )
 
 // The phone's screen, less its own bars.
@@ -22,85 +18,18 @@ var phoneConn *cdp.Conn
 
 // startPhone runs one headless Chrome, which every phone page of the tests is a tab of.
 func startPhone() (func(), error) {
-	bin := ""
-	for _, name := range []string{
-		"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-		"google-chrome", "google-chrome-stable", "chromium",
-	} {
-		if path, err := exec.LookPath(name); err == nil {
-			bin = path
-			break
-		}
-	}
-	if bin == "" {
-		return nil, exec.ErrNotFound
-	}
-	dir, err := os.MkdirTemp("", "e2e-phone-")
+	url, stop, err := testchrome.Start("--ignore-certificate-errors",
+		"--host-resolver-rules=MAP browser.localhost 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(bin, "--headless=new", "--remote-debugging-port=0", "--user-data-dir="+dir,
-		"--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic",
-		"--disable-background-networking", "--disable-component-update", "--disable-sync",
-		"--disable-features=MacAppCodeSignClone", "--ignore-certificate-errors",
-		"--host-resolver-rules=MAP browser.localhost 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "about:blank")
-	stderr, err := cmd.StderrPipe()
-	if err == nil {
-		err = cmd.Start()
-	}
-	if err != nil {
-		_ = os.RemoveAll(dir)
-		return nil, err
-	}
-	found := make(chan string, 1)
-	go func() {
-		lines := bufio.NewScanner(stderr)
-		for lines.Scan() {
-			if u, ok := strings.CutPrefix(lines.Text(), "DevTools listening on "); ok {
-				found <- u
-			}
-		}
-		_, _ = io.Copy(io.Discard, stderr)
-	}()
-	// The end of the output is no sign that it has gone: what Chrome started, such
-	// as its updater, holds that open for minutes.
-	exited := make(chan struct{})
-	go func() {
-		_ = cmd.Wait()
-		close(exited)
-	}()
-	stop := func() {
-		// Asked to close, Chrome takes its own temporary folder with it; a signal leaves it behind.
-		if phoneConn != nil {
-			c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = phoneConn.Browser().Call(c, "Browser.close", nil, nil)
-			cancel()
-			phoneConn.Close()
-		}
-		kill := time.AfterFunc(5*time.Second, func() { _ = cmd.Process.Kill() })
-		<-exited
-		kill.Stop()
-		// A helper process may still be writing as the browser leaves.
-		for range 50 {
-			if os.RemoveAll(dir) == nil {
-				return
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-	}
-	select {
-	case url := <-found:
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if phoneConn, err = cdp.Dial(ctx, url, cdp.Options{}); err != nil {
-			stop()
-			return nil, err
-		}
-		return stop, nil
-	case <-time.After(30 * time.Second):
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if phoneConn, err = cdp.Dial(ctx, url, cdp.Options{}); err != nil {
 		stop()
-		return nil, context.DeadlineExceeded
+		return nil, err
 	}
+	return stop, nil
 }
 
 // phone is one tab on the person's phone, showing their page.
