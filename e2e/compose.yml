@@ -1,0 +1,35 @@
+# Laid over deploy/compose.yml: a pretend Access in front, and a proxy that leads to made-up sites.
+x-settings: &settings
+  BROWSER_MCP_SITE_URL: https://browser.localhost:${DEV_PORT}
+  BROWSER_MCP_ACCESS_TEAM: harbour.cloudflareaccess.com
+  BROWSER_MCP_ACCESS_AUD_SITE: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  BROWSER_MCP_ACCESS_AUD_MCP: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+  BROWSER_MCP_OWNER: sam@example.com
+
+services:
+  gate:
+    environment: *settings
+    ports: !reset []
+
+  egress:
+    entrypoint: [/usr/local/bin/browser-mcp-dev]
+    environment: *settings
+
+  front:
+    image: ${BROWSER_MCP_IMAGE}
+    entrypoint: [/usr/local/bin/browser-mcp-dev]
+    command: [front]
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment: *settings
+    ports:
+      - 127.0.0.1:${DEV_PORT}:8443
+      - 127.0.0.1:${DEV_CONTROL_PORT}:8444
+    networks: [door, internet]
+
+volumes:
+  # Kept from one run to the next: fetching Chrome takes a while.
+  chrome:
+    name: browser-mcp-dev-chrome

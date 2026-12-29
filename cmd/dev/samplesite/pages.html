@@ -17,6 +17,20 @@ iframe { width: 100%; height: 33rem; border: 1px solid #789; border-radius: .6re
 {{end}}
 
 {{define "bottom"}}</main>
+<script>
+// Tells the tests where things are, since what they see is only a picture.
+function report() {
+	if (document.visibilityState !== 'visible') return
+	const boxes = {}
+	for (const el of document.querySelectorAll('[id]')) {
+		const r = el.getBoundingClientRect()
+		boxes[el.id] = [r.x, r.y, r.width, r.height]
+	}
+	navigator.sendBeacon('/_layout', JSON.stringify({ path: location.pathname, width: innerWidth, boxes, code: document.getElementById('code')?.value }))
+}
+// Over and over, so that a test can wait for what is on the screen now.
+setInterval(report, 200)
+</script>
 </html>{{end}}
 
 {{define "error"}}{{with .Error}}<p class="error" role="alert">{{.}}</p>{{end}}{{end}}
@@ -31,9 +45,11 @@ iframe { width: 100%; height: 33rem; border: 1px solid #789; border-radius: .6re
 <nav>
 <a href="/bookings">Your bookings</a>
 <a href="/reviews">Guest reviews</a>
-<a href="//{{other}}/">Ferry times</a>
+<a id="ferry" href="//{{other}}/">Ferry times</a>
 <a href="/offers">Today's offers</a>
 <a href="{{long}}">Check your account</a>
+<a href="/router">Router settings</a>
+<a href="/check">Member offers</a>
 </nav>
 <button type="button" onclick="window.open('//{{other}}/', '_blank')">Ferry times in a new window</button>
 {{template "bottom"}}{{end}}
@@ -43,9 +59,9 @@ iframe { width: 100%; height: 33rem; border: 1px solid #789; border-radius: .6re
 <form method="post" action="/signin">
 <label for="email">Email</label>
 <input id="email" name="email" type="email" autocomplete="username" autocapitalize="off" required>
-<button>Continue</button>
+<button id="continue">Continue</button>
 </form>
-<button type="button" onclick="window.open('//{{provider}}/authorize', 'lighthouse', 'popup,width=400,height=600')">Continue with Lighthouse</button>
+<button type="button" id="lighthouse" onclick="window.open('//{{provider}}/authorize', 'lighthouse', 'popup,width=400,height=600')">Continue with Lighthouse</button>
 {{template "bottom"}}{{end}}
 
 {{define "password"}}{{template "top" "Password - Harbour Stays"}}
@@ -57,7 +73,7 @@ iframe { width: 100%; height: 33rem; border: 1px solid #789; border-radius: .6re
 <label for="password">Password</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required>
 <button>Sign in</button>
-<button formaction="/signin/code" formnovalidate>Email me a code instead</button>
+<button id="emailcode" formaction="/signin/code" formnovalidate>Email me a code instead</button>
 </form>
 {{template "bottom"}}{{end}}
 
@@ -161,9 +177,40 @@ if (window.opener) {
 {{define "ferry"}}{{template "top" "Ferry times"}}
 <h1>Ferry times</h1>
 <p>Boats leave the quay at 09:00, 12:30 and 17:15.</p>
+{{if .Again}}<p>Welcome back.</p>{{end}}
+<p><a id="stays" href="//harbourstays.example/">Harbour Stays</a></p>
 {{template "bottom"}}{{end}}
 
 {{define "long"}}{{template "top" "Harbour Stays - verify your sign-in"}}
 <h1>Harbour Stays</h1>
 <p>This page is not Harbour Stays, whatever it says.</p>
+{{template "bottom"}}{{end}}
+
+{{define "check"}}{{template "top" "One moment - Harbour Stays"}}
+{{if .Passed}}<h1>Member offers</h1>
+<p>Stay two nights, the third is free.</p>{{else}}
+<h1>Are you a person?</h1>
+<form method="post" action="/check">
+<button id="human">I am not a robot</button>
+</form>{{end}}
+{{template "bottom"}}{{end}}
+
+{{define "office"}}{{template "top" "Harbour office - Harbour Stays"}}
+<h1>Harbour office</h1>
+<p id="said">Nothing asked yet.</p>
+<button type="button" id="notice">Show the notice</button>
+<button type="button" id="cancel">Cancel every booking</button>
+<button type="button" id="leave">Leave with a form half filled</button>
+<button type="button" onclick="window.open('/', '_blank')">Front page in a new window</button>
+<script>
+const tell = () => navigator.sendBeacon('/_layout', JSON.stringify({ path: location.pathname, width: innerWidth, boxes: { asking: [0, 0, 0, 0] } }))
+const say = text => { document.getElementById('said').textContent = text }
+document.getElementById('notice').onclick = () => { tell(); alert('The office is closed today.'); say('The notice was closed.') }
+document.getElementById('cancel').onclick = () => { tell(); say(confirm('Cancel every booking?') ? 'Accepted.' : 'Declined.') }
+document.getElementById('leave').onclick = () => {
+	addEventListener('beforeunload', e => e.preventDefault())
+	tell()
+	location.href = '/'
+}
+</script>
 {{template "bottom"}}{{end}}

@@ -5,6 +5,7 @@ package samplesite
 import (
 	"crypto/rand"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"math/big"
@@ -69,6 +70,7 @@ type view struct {
 	Stays                                []stay
 	Stay                                 stay
 	Bookings                             []Booking
+	Again, Passed                        bool
 }
 
 // Site holds what has happened on the sample sites.
@@ -81,6 +83,15 @@ type Site struct {
 	cards    map[string]string // booking form's ref to the card's last four
 	code     string
 	bookings []Booking
+	layouts  map[string]Layout // by host
+}
+
+// Layout is where the things with an id are on the page a host last showed, as x, y, width and height in CSS px of the page.
+type Layout struct {
+	Path  string                `json:"path"`
+	Width int                   `json:"width"` // of the window
+	Boxes map[string][4]float64 `json:"boxes"`
+	Code  string                `json:"code"` // what the field for the emailed code holds
 }
 
 // New gives a site where nobody is signed in and nothing is booked.
@@ -102,7 +113,13 @@ func New() *Site {
 	s.mux.HandleFunc("GET "+Host+"/bookings", s.list)
 	s.mux.HandleFunc("POST "+Host+"/bookings/clear", s.clear)
 	s.mux.HandleFunc("GET "+Host+"/reviews", show("reviews"))
+	s.mux.HandleFunc("GET "+Host+"/office", show("office"))
 	s.mux.Handle("GET "+Host+"/offers", http.RedirectHandler("//"+OtherHost+"/", http.StatusFound))
+	// An address at home, which the browser must not reach.
+	s.mux.Handle("GET "+Host+"/router", http.RedirectHandler("http://10.11.12.13/", http.StatusFound))
+	s.mux.HandleFunc("GET "+Host+"/check", s.check)
+	s.mux.HandleFunc("POST "+Host+"/check", s.passCheck)
+	s.mux.HandleFunc("POST /_layout", s.saveLayout)
 
 	s.mux.HandleFunc("GET "+ProviderHost+"/authorize", show("authorize"))
 	s.mux.HandleFunc("POST "+ProviderHost+"/authorize", s.authorize)
@@ -112,7 +129,7 @@ func New() *Site {
 	})
 	s.mux.HandleFunc("POST "+CardHost+"/card", s.saveCard)
 
-	s.mux.HandleFunc("GET "+OtherHost+"/{$}", show("ferry"))
+	s.mux.HandleFunc("GET "+OtherHost+"/{$}", ferry)
 	s.mux.HandleFunc("GET "+LongHost+"/", show("long"))
 	return s
 }
@@ -152,12 +169,55 @@ func (s *Site) Code() string {
 	return s.code
 }
 
-// Reset signs everybody out and forgets the code, the cards and the bookings.
+// Layout gives the layout of the page a host last showed.
+func (s *Site) Layout(host string) Layout {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.layouts[host]
+}
+
+// ForgetLayouts empties what Layout gives until a page is shown again.
+func (s *Site) ForgetLayouts() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.layouts = map[string]Layout{}
+}
+
+// Reset signs everybody out and forgets the code, the cards, the bookings and the layouts.
 func (s *Site) Reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sessions, s.grants, s.cards = map[string]string{}, map[string]bool{}, map[string]string{}
-	s.code, s.bookings = "", nil
+	s.code, s.bookings, s.layouts = "", nil, map[string]Layout{}
+}
+
+func (s *Site) saveLayout(w http.ResponseWriter, r *http.Request) {
+	var l Layout
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&l); err != nil {
+		http.Error(w, "not a layout", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.layouts[r.Host] = l
+}
+
+func ferry(w http.ResponseWriter, r *http.Request) {
+	_, err := r.Cookie("ferry_seen")
+	http.SetCookie(w, &http.Cookie{Name: "ferry_seen", Value: "1", Path: "/", MaxAge: 24 * 3600})
+	render(w, "ferry", view{Again: err == nil})
+}
+
+const passCookie = "harbour_person"
+
+func (s *Site) check(w http.ResponseWriter, r *http.Request) {
+	_, err := r.Cookie(passCookie)
+	render(w, "check", view{Passed: err == nil})
+}
+
+func (s *Site) passCheck(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: passCookie, Value: "1", Path: "/", MaxAge: 3600, Secure: r.TLS != nil})
+	http.Redirect(w, r, "/check", http.StatusSeeOther)
 }
 
 func render(w http.ResponseWriter, name string, v view) {

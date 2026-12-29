@@ -46,6 +46,31 @@ COPY --chmod=755 image/test/native.py /usr/local/bin/browser-mcp
 RUN python3 -I /opt/test/allow.py
 USER 10001:10001
 
+FROM build AS devbuild
+RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs=false -o /out/browser-mcp-dev ./cmd/dev
+
+# Only for `make dev` and the end-to-end tests: pretend Cloudflare Access and made-up web sites, behind
+# certificates of an authority that only this image trusts and whose key does not outlive this step.
+FROM base AS dev
+USER root
+RUN mkdir /dev-tls && cd /tmp \
+    && openssl req -x509 -newkey rsa:2048 -noenc -days 3650 -subj "/CN=browser-mcp development" \
+        -keyout ca.key -out /usr/local/share/ca-certificates/browser-mcp-dev.crt \
+        -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign" \
+    && printf '%s\n' "basicConstraints=CA:FALSE" "extendedKeyUsage=serverAuth" \
+        "subjectAltName=DNS:browser.localhost,DNS:harbour.cloudflareaccess.com,DNS:harbourstays.example,DNS:signin.lighthouse.example,DNS:pay.tidepay.example,DNS:ferrytimes.example,DNS:harbourstays.example.secure-sign-in.account-check.example" >san \
+    && openssl req -newkey rsa:2048 -noenc -subj "/CN=browser-mcp development sites" -keyout /dev-tls/leaf.key -out leaf.csr \
+    && openssl x509 -req -in leaf.csr -CA /usr/local/share/ca-certificates/browser-mcp-dev.crt -CAkey ca.key \
+        -set_serial 1 -days 3650 -extfile san -out /dev-tls/leaf.crt \
+    && rm ca.key leaf.csr san && chmod 644 /dev-tls/leaf.key \
+    && update-ca-certificates \
+    && printf '{"CACertificates":["%s"]}\n' "$(openssl x509 -in /usr/local/share/ca-certificates/browser-mcp-dev.crt -outform DER | base64 -w0)" \
+        >/etc/opt/chrome/policies/managed/browser-mcp-dev.json
+COPY --from=build /out/browser-mcp /usr/local/bin/browser-mcp
+COPY --from=devbuild /out/browser-mcp-dev /usr/local/bin/browser-mcp-dev
+USER 10001:10001
+ENTRYPOINT ["/usr/local/bin/browser-mcp"]
+
 FROM base
 COPY --from=build /out/browser-mcp /usr/local/bin/browser-mcp
 ENTRYPOINT ["/usr/local/bin/browser-mcp"]
