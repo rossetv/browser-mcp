@@ -257,7 +257,7 @@ func (d *Driver) after(ctx context.Context, l *link, finish bool) (string, error
 	if err := d.activate(ctx, l, p); err != nil {
 		return "", err
 	}
-	return d.read(ctx, l, p, 1)
+	return d.read(ctx, l, p, 0)
 }
 
 // looksUnfinished says that a page is still loading: it says so itself, as busy

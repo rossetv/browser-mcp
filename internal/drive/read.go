@@ -72,10 +72,12 @@ func (d *Driver) Read(ctx context.Context, part int) (string, error) {
 	if again {
 		return d.after(ctx, l, true)
 	}
-	return d.read(ctx, l, p, part)
+	return d.read(ctx, l, p, max(part, 1))
 }
 
-// read gives the header, one part of the page's tree, and the tabs. The turn is held.
+// read gives the header, one part of the page's tree, and the tabs. Part 0 is the
+// one with a dialog that has opened since the page was last read, or else the
+// first. The turn is held.
 func (d *Driver) read(ctx context.Context, l *link, p *page, part int) (string, error) {
 	var lines []line
 	var head strings.Builder
@@ -86,6 +88,7 @@ func (d *Driver) read(ctx context.Context, l *link, p *page, part int) (string, 
 	}
 	d.mu.Unlock()
 	w := &walk{d: d, l: l, p: p, left: framesTimeout}
+	doc := "" // whose lines are given
 
 	// A page that changes while it is read is read again.
 	for try := 0; ; try++ {
@@ -146,7 +149,7 @@ func (d *Driver) read(ctx context.Context, l *link, p *page, part int) (string, 
 					"Look for a smaller one: search or filter on another page of the site, or open another address.\n")
 				break
 			}
-			lines = w.lines
+			lines, doc = w.lines, f.Loader
 		}
 		break
 	}
@@ -169,8 +172,14 @@ func (d *Driver) read(ctx context.Context, l *link, p *page, part int) (string, 
 	d.mu.Unlock()
 	head.WriteString(d.list(l, web, p.id))
 
-	part = max(part, 1)
-	text, given, parts := cut(v.render(lines), part)
+	text, given, parts, boxes := cut(v.render(lines), max(part, 1))
+	opened := d.opening(p, doc, boxes)
+	if part == 0 {
+		if part = 1; opened > 1 {
+			part = opened
+			text, given, _, _ = cut(v.render(lines), part)
+		}
+	}
 	if part > parts {
 		return head.String() + fmt.Sprintf("The page has %d part(s).\n", parts), nil
 	}
@@ -181,6 +190,11 @@ func (d *Driver) read(ctx context.Context, l *link, p *page, part int) (string, 
 		d.byRef[g.n] = g.ref
 	}
 	d.mu.Unlock()
+	for i, at := range boxes {
+		if at.part != part && (i == 0 || boxes[i-1].part != at.part) {
+			fmt.Fprintf(&head, "The page shows a dialog in part %d.\n", at.part)
+		}
+	}
 	if text != "" {
 		fmt.Fprintf(&head, "Page, part %d of %d:\n%s", part, parts, text)
 	}
@@ -219,9 +233,9 @@ func (d *Driver) drop(note string) {
 }
 
 // cut gives one of the parts, each of a size that can be given at once, that the
-// lines make, the elements in it, and how many parts there are. It keeps no
-// other part, as a page can be long.
-func cut(lines iter.Seq2[string, []*numbered], part int) (text string, given []*numbered, parts int) {
+// lines make, the elements in it, how many parts there are, and where the page's
+// dialog boxes begin. It keeps no other part, as a page can be long.
+func cut(lines iter.Seq2[string, []*numbered], part int) (text string, given []*numbered, parts int, boxes []box) {
 	var b strings.Builder
 	length := 0
 	parts = 1
@@ -232,11 +246,45 @@ func cut(lines iter.Seq2[string, []*numbered], part int) (text string, given []*
 		}
 		if parts == part {
 			b.WriteString(line + "\n")
-			given = append(given, gives...)
+		}
+		for _, g := range gives {
+			if g.dialog {
+				boxes = append(boxes, box{g.refKey, parts})
+			}
+			if parts == part && g.n != 0 {
+				given = append(given, g)
+			}
 		}
 		length += n
 	}
-	return b.String(), given, parts
+	return b.String(), given, parts, boxes
+}
+
+// box is a dialog of the page's own, and the part it begins in.
+type box struct {
+	refKey
+	part int
+}
+
+// opening gives the part with the first dialog that has opened since this same
+// document was last read, 0 for none, and remembers those there are.
+func (d *Driver) opening(p *page, doc string, boxes []box) (part int) {
+	if doc == "" {
+		return 0
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	t := d.tabOf(p.id)
+	for _, at := range boxes {
+		if t.read == doc && part == 0 && !slices.Contains(t.boxes, at.refKey) {
+			part = at.part
+		}
+	}
+	t.read, t.boxes = doc, nil
+	for _, at := range boxes {
+		t.boxes = append(t.boxes, at.refKey)
+	}
+	return part
 }
 
 // list names tabs, one on a line.
@@ -312,10 +360,11 @@ type line struct {
 	run int
 }
 
-// numbered is an element and its number.
+// numbered is an element and its number, 0 for a dialog that has none.
 type numbered struct {
 	n int
 	ref
+	dialog bool
 }
 
 // walk turns the accessibility trees of a page's frames into lines.
@@ -594,6 +643,12 @@ func (w *walk) one(ctx context.Context, at *place, n *cdp.AXNode, depth, nested 
 	if role == "link" && value == "" {
 		out.run = w.run
 	}
+	if role == "dialog" || role == "alertdialog" {
+		if out.gives == nil {
+			out.gives = &numbered{ref: ref{refKey: refKey{at.s, at.Loader, n.BackendNodeID}}}
+		}
+		out.gives.dialog = true
+	}
 	switch {
 	case holds == secret && value == "":
 		out.tail = " (password, empty)" + out.tail
@@ -713,7 +768,7 @@ func (w *walk) number(at *place, node int, out *line) {
 		n = w.d.lastRef
 		w.d.refs[key] = n
 	}
-	out.gives = &numbered{n, ref{refKey: key, page: w.p.id, frame: at.ID, hops: at.hops, sign: sign, read: at.read, clickable: clickable}}
+	out.gives = &numbered{n: n, ref: ref{refKey: key, page: w.p.id, frame: at.ID, hops: at.hops, sign: sign, read: at.read, clickable: clickable}}
 	out.what = fmt.Sprintf("[%d] %s", n, out.what)
 }
 

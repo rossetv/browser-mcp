@@ -79,6 +79,20 @@ func TestLongWordsAndNumbersAreGivenWhole(t *testing.T) {
 	r.has(got, "The deposit of 400 is never refunded.", "This link costs 12.", "No dogs.", `value "1234567"`, `value "2500000"`)
 }
 
+func TestADialogThatOpensFarDownThePageIsGiven(t *testing.T) {
+	r := newRig(t)
+	page := r.ok(r.Open(r.ctx, r.here+"/rules"))
+	r.has(page, "Page, part 1 of ")
+	r.lacks(page, "Free until")
+	got := r.ok(r.Click(r.ctx, r.ref(page, `button "Cancellation rules"`)))
+	r.has(got, `dialog "Rules"`, "Free until the day before")
+	r.lacks(got, "Page, part 1 of ")
+
+	// It is not new the next time, but where it is stays said.
+	got = r.ok(r.Click(r.ctx, r.ref(page, `button "Another"`)))
+	r.has(got, "Page, part 1 of ", "The page shows a dialog in part ")
+}
+
 func TestAFrameThatDoesNotAnswerHoldsUpNothing(t *testing.T) {
 	r := newRig(t)
 	r.SetFrameTimeout(500 * time.Millisecond)

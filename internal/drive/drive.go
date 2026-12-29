@@ -167,6 +167,9 @@ type tab struct {
 	filled, pressed bool
 	// unfinished says the last answer told Claude to read the page again.
 	unfinished bool
+	// read is the document last read, and boxes are the dialog boxes of its own that it showed.
+	read  string
+	boxes []refKey
 	known
 }
 
