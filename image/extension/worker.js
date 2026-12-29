@@ -108,13 +108,22 @@ async function tabFor ({ url, target, site }) {
     tabs.sort((a, b) => b.lastAccessed - a.lastAccessed)[0]
 }
 
+function wasTypedIn (tabId) {
+  return [...frames.get(tabId)?.values() ?? []].some(frame => frame.typed)
+}
+
 const orders = {
   async open (wanted) {
     const { url } = wanted
     if (!/^https?:\/\//i.test(url)) return false
     const there = await tabFor(wanted)
-    if (there) {
-      await chrome.tabs.update(there.id, { active: true })
+    // With no tab named, the page may be old and is loaded again, or in a tab of its own where that would lose what was typed.
+    const load = !wanted.target
+    if (there && !(load && wasTypedIn(there.id))) {
+      // As a new visit, since a reload could send a form again. But that loads nothing for a part of the page shown.
+      const part = url.includes('#')
+      await chrome.tabs.update(there.id, load && !part ? { active: true, url } : { active: true })
+      if (load && part) await chrome.tabs.reload(there.id)
       await chrome.windows.update(there.windowId, { focused: true })
       return true
     }
@@ -173,7 +182,11 @@ chrome.runtime.onConnect.addListener(port => {
   const tabFrames = frames.get(tab.id)
   const frame = { documentId, field: null, at: 0 }
   tabFrames.set(frameId, frame)
-  port.onMessage.addListener(({ field }) => {
+  port.onMessage.addListener(({ field, typed }) => {
+    if (typed) {
+      frame.typed = true
+      return
+    }
     // Each document counts its own fields from one: here they get one count, which no page sees.
     if (field && field.id !== frame.last) {
       frame.last = field.id

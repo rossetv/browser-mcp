@@ -1,4 +1,4 @@
-// Reports which kind of field has the focus, and types into it when told to.
+// Reports which kind of field has the focus and that something was typed, and types into it when told to.
 // It never reads what a field holds.
 
 const types = ['text', 'email', 'password', 'tel', 'number', 'search', 'url']
@@ -41,6 +41,7 @@ function field () {
 
 let port = null
 let sent
+let typed = false
 
 function send () {
   const now = field()
@@ -58,12 +59,18 @@ function connect () {
     port = null
     setTimeout(connect, 1000)
   })
+  if (typed) port.postMessage({ typed })
   send()
 }
 
 // Between leaving one field and reaching the next there is none; saying so would shut the phone's keyboard.
 for (const event of ['focus', 'blur', 'focusin', 'focusout']) addEventListener(event, () => setTimeout(send), true)
 for (const event of ['scroll', 'resize']) addEventListener(event, send, { capture: true, passive: true })
+addEventListener('input', event => {
+  if (typed || !event.isTrusted) return
+  typed = true
+  port?.postMessage({ typed })
+}, { capture: true, passive: true })
 // A field that moves, changes or is removed, and focus moving inside a shadow tree, tell nobody.
 setInterval(send, 500)
 

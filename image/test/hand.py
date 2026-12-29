@@ -225,7 +225,7 @@ def main():
     shows("a site that is not found gives a page of Chrome's own", "https://nowhere.example/", False)
 
     def in_front(what, target):
-        extension.wait(what, lambda s: s["page"] and s["page"]["target"] == target)
+        return extension.wait(what, lambda s: s["page"] and s["page"]["target"] == target)
 
     def show(target):
         devtools.call("Target.activateTarget", targetId=target)
@@ -265,6 +265,41 @@ def main():
     in_front("one that is gone is looked for by its address", third)
     show(second)
     in_front("the second again", second)
+
+    def load(address=at, target=None):
+        """Orders the address, with a mark on the page there that a new load of it wipes off."""
+        devtools.evaluate(target or second, "window.old = true")
+        check(f"open is done for {address}", extension.order("open", url=address, **({"target": target, "site": "page.example"} if target else {})) is True)
+
+    def is_new(target):
+        return devtools.evaluate(target, "document.readyState === 'complete' && !window.old")
+
+    load()
+    until("an address that a tab has is loaded again there", lambda: is_new(second))
+    devtools.evaluate(second, "location.hash = 'part'")
+    extension.wait("a part of a page", lambda s: s["page"] and s["page"]["url"] == at + "#part")
+    load(at + "#part")
+    until("and so is a part of a page", lambda: is_new(second))
+    in_front("in the same tab", second)
+    devtools.evaluate(second, "history.replaceState(null, '', location.pathname)")
+    extension.wait("the whole page again", lambda s: s["page"] and s["page"]["url"] == at)
+    load(target=second)
+    time.sleep(1)  # nothing tells of a load that does not come
+    check("the tab named is not loaded again", not is_new(second))
+
+    show(other)
+    state = in_front("a page with a field", other)
+    time.sleep(1)
+    click(state, 100, 100)
+    extension.wait("its field", lambda s: s["focused"] and s["focused"]["kind"] == "password")
+    check("something is typed there", extension.order("insert", s="half") is True)
+    check("open is done for a page with something typed in", extension.order("open", url=SITE) is True)
+    added = extension.wait("it is loaded in a tab of its own", lambda s: s["page"] and s["page"]["target"] != other and
+                           shape(s["page"]) == {"url": SITE, "popup": False, "window": False})["page"]["target"]
+    check("what was typed is still there", devtools.evaluate(other, "document.querySelector('[type=password]').value") == "half")
+    devtools.call("Target.closeTarget", targetId=added)
+    show(second)
+    in_front("the second once more", second)
 
     before = {t["targetId"] for t in devtools.call("Target.getTargets")["targetInfos"]}
     devtools.evaluate(second, "void open(location.href, '_blank', 'popup,width=400,height=300')", userGesture=True)
