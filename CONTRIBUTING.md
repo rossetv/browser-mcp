@@ -35,3 +35,15 @@ word. All worktrees share the list, and git never commits it. GitHub's checks do
 - Add a test that fails without your change.
 - Use made-up names, `example.com` addresses and documentation IPs such as `192.0.2.1`, in tests and pictures too.
 - Comment only a why that the code cannot show.
+
+## Keep the weekly rebuild on
+
+For maintainers: every Monday `CI` builds `main` again, which brings Debian's security fixes into `latest`. GitHub
+[turns scheduled workflows off](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)
+in a public repository after 60 days without activity, and the rebuild stops. `gh workflow list --all` then shows
+`disabled_inactivity`, as does a banner on the workflow's page under **Actions**. Turn it on again there, or:
+
+```sh
+gh workflow enable ci.yml
+gh workflow enable codeql.yml
+```

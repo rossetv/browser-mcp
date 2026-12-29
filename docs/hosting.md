@@ -10,6 +10,7 @@ Do the steps in this order: what closes a door comes before what opens one. The 
   [isolated gateway mode](https://docs.docker.com/engine/network/port-publishing/), which
   [28.0.0 added](https://docs.docker.com/engine/release-notes/28/).
 - 2 or more CPU cores. The browser may take up to 2 GB of memory, and its nightly update up to 1 GB.
+  Where the machine has swap, Docker lets each take as much again from it.
 - A domain on Cloudflare, with [Zero Trust](https://developers.cloudflare.com/cloudflare-one/setup/) set up and a way
   to sign in to it. Cloudflare's [one-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/)
   by email needs no other account.
@@ -68,7 +69,8 @@ cp .env.example .env
 ```
 
 `OWNER` is the account this repository is under, here and in `.env`. Set the values in `.env`: each is explained
-[there](../deploy/.env.example). A value left as the example's stops the program, and its log names it.
+[there](../deploy/.env.example). An example address, team, tag or email left in place stops the program, and its log
+names it.
 
 Two settings guard your own things, so set them before you start:
 
@@ -101,7 +103,8 @@ docker compose up -d
 docker compose ps
 ```
 
-The first start downloads Chrome from Google, over 100 MB. Wait until the four services are healthy. The only published
+The first start downloads Chrome from Google, over 100 MB. The services are healthy before that ends: Chrome is there
+once `docker compose logs updater` says `Chrome updated`. The only published
 port is `127.0.0.1:8080`, on the machine itself.
 
 ## 6. Open the way in
@@ -115,7 +118,8 @@ Check both doors:
 
 - Open `https://browser.example.com` in a private window: Cloudflare asks you to sign in, and then your page says
   **Nothing open yet**.
-- From your own connection, `curl -i https://browser.example.com/mcp` is refused by Cloudflare with a 403.
+- From your own connection, `curl -i https://browser.example.com/mcp` answers 403 with Cloudflare's block page. A 403
+  with nothing in it comes from browser-mcp itself: the request got through, so check steps 1 and 2.
 
 ## 7. Add the connector
 
@@ -137,7 +141,8 @@ docker compose exec gate /usr/local/bin/browser-mcp idle && docker compose up -d
 ```
 
 The last line does nothing while the browser is in use. With your own build, run `docker build -t browser-mcp ..` in
-place of the pull.
+place of the pull. Each update leaves the old image on the disk, about 1 GB: `docker image prune` removes every image
+that no longer has a name.
 
 ## Your logins
 

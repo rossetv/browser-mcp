@@ -10,7 +10,7 @@ Run `docker compose` commands in `deploy/`. `docker compose ps` shows which serv
 | A log names a setting | Fix it in `.env`, then `docker compose up -d` |
 | "Chrome is starting" stays, the first time | Chrome is being downloaded; `docker compose logs updater` shows a failure, tried again in an hour |
 | `browser` stays unhealthy and Chrome keeps ending | On Ubuntu and the like, [allow user namespaces](hosting.md#4-on-ubuntu-and-others-that-restrict-user-namespaces) |
-| No page opens, and `egress` says blocked homes could not be looked up | Check `BROWSER_MCP_BLOCKED_HOMES`: nothing opens until each name is found |
+| `docker compose up` reports a failed dependency, and `egress` says blocked homes could not be looked up | `gate` and `updater` do not start until every name in `BROWSER_MCP_BLOCKED_HOMES` is found: correct it, then `docker compose up -d` |
 
 ## Your page
 
@@ -22,6 +22,7 @@ Run `docker compose` commands in `deploy/`. `docker compose ps` shows which serv
 | "In use on your other page." | Press **Take control** here |
 | "Chrome has not been updated for a week." | `docker compose logs updater`. If the new Chrome failed its trial, [update the program](hosting.md#update), then `docker compose exec updater rm /chrome/failed && docker compose restart updater` to try it again |
 | "Connection lost" | It reconnects by itself; if not, press **Reload**, to sign in to Cloudflare again. Still lost: `docker compose ps` |
+| A white page that stays, then Chrome starts again by itself | Chrome had lost every page, as with too many heavy tabs: close those you do not need |
 | "Hold the field and choose Paste" | Your phone did not let the page read the clipboard: paste in the field |
 
 ## Claude
