@@ -45,10 +45,11 @@ Run `docker compose` commands in `deploy/`. `docker compose ps` shows which serv
 
 ## Refused at the door
 
-`docker compose logs gate` says why, without any value:
+`docker compose logs gate` says why. It holds no value from the request but, for a wrong host, the `Host` it got:
 
 | `reason=` | Check |
 |---|---|
+| `wrong host` | `BROWSER_MCP_SITE_URL` is the address you open (the line shows it as `want`, and what arrived as `got`), and no web server in front changes `Host` |
 | `not the owner` | `BROWSER_MCP_OWNER` is the email you sign in to Cloudflare with |
 | `wrong audience` | The two AUD tags in `.env`: each from its own application, not swapped |
 | `wrong issuer` | `BROWSER_MCP_ACCESS_TEAM` |

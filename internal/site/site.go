@@ -59,6 +59,8 @@ type Site struct {
 	moved   chan struct{} // closed and replaced when browser changes
 	screen  wire.Screen
 	trying  int // takes and locks under way
+
+	hostLogged time.Time // when a wrong host was last logged
 }
 
 // New gives a site for o.
@@ -125,6 +127,7 @@ func (s *Site) routes() http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Content-Type-Options", "nosniff")
 		if !s.ownHost(r.Host) {
+			s.wrongHost(r.Host)
 			refuse(w)
 			return
 		}
@@ -146,6 +149,19 @@ func (s *Site) ownHost(host string) bool {
 	name, port, err := net.SplitHostPort(host)
 	return err == nil && strings.EqualFold(name, s.host) &&
 		(port == "443" && strings.HasPrefix(s.origin, "https:") || port == "80" && strings.HasPrefix(s.origin, "http:"))
+}
+
+// wrongHost says why such a request is refused: most often the site's address is set wrong.
+func (s *Site) wrongHost(got string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	if now.Sub(s.hostLogged) < time.Minute {
+		return
+	}
+	s.hostLogged = now
+	// A stranger chooses it: cut here, and quoted by the logger where it could pass for more of the line.
+	s.Log.Warn("refused a request", "reason", "wrong host", "want", s.host, "got", got[:min(len(got), 100)])
 }
 
 const pingEvery = 20 * time.Second
