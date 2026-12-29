@@ -1,0 +1,44 @@
+<!doctype html><meta charset="utf-8"><body><script src="kit.js"></script><script>{
+title('Claude drives, and you can take the wheel', 'A real Chrome on your server. Claude uses it for you, and you sign in from your phone.')
+const L = 300, R = 530
+panel([24, 96, 782, 112], 'Your phone')
+const app = [44, 118, 310, 72], page = [476, 118, 310, 72]
+node(app, { icon: 'claude', color: 'orange', title: 'Claude app', text: '“Find a place in Lisbon”' })
+node(page, { icon: 'phone', color: 'blue', title: 'Your page, with the live browser', text: 'you sign in on the site’s own page, and Claude is cut off' })
+const link = [[354, 140], [476, 140]], back = [[476, 172], [354, 172]]
+arrow(link, { label: 'sends you a link' })
+arrow(back, { label: 'you give it back' })
+panel([24, 244, 782, 104], 'Cloudflare: two locked doors')
+const doorA = [44, 266, 310, 66], doorB = [476, 266, 310, 66]
+node(doorA, { icon: 'lock', color: 'purple', title: 'Claude’s door', text: 'your sign-in, and only from Anthropic’s addresses' })
+node(doorB, { icon: 'lock', color: 'purple', title: 'Your door', text: 'your sign-in, and only you' })
+const a1 = [[L, 190], [L, 266]], b1 = [[R, 190], [R, 266]]
+arrow(a1); arrow(b1)
+panel([24, 384, 782, 324], 'Your server')
+const keeper = [44, 408, 742, 56]
+node(keeper, { icon: 'shield', color: 'green', title: 'The gatekeeper', text: 'checks again that it is you, and gives control to Claude or to you, never both' })
+const a2 = [[L, 332], [L, 408]], b2 = [[R, 332], [R, 408]]
+arrow(a2); arrow(b2)
+panel([44, 500, 742, 98], 'One Chrome, two windows', { color: 'teal', tint: 'teal' })
+const signed = [60, 520, 294, 62], clean = [476, 520, 294, 62]
+node(signed, { icon: 'globe', color: 'teal', title: 'Signed-in window', text: 'only the sites you added' })
+node(clean, { icon: 'globe', color: 'grey', title: 'Clean window', text: 'every other site, with no logins' })
+const a3 = [[L, 464], [L, 520]], b3 = [[R, 464], [R, 520]]
+arrow(a3); arrow(b3)
+const out = [44, 634, 742, 56]
+node(out, { icon: 'switches', color: 'yellow', title: 'The only way out', text: 'to the public web, and nowhere else' })
+const a4 = [[L, 582], [L, 634]], b4 = [[R, 582], [R, 634]]
+arrow(a4); arrow(b4)
+const web = [44, 756, 310, 56], home = [476, 756, 310, 56]
+node(web, { icon: 'globe', color: 'grey', title: 'Websites', text: 'any site on the public web' })
+node(home, { icon: 'blocks', color: 'grey', title: 'Your home network', text: 'the browser cannot reach it' })
+const a5 = [[L, 690], [L, 756]]
+arrow(a5)
+put(`<path d="M${R} 690V756" class="line dash"/>`)
+tile(R - 11, 721, 22, 'cross', 'red')
+const b = (box) => ({ box, time: 0.24 }), p = (path) => ({ path, time: 0.16 })
+story('You ask, and Claude does it.', 'orange', [b(app), p(a1), b(doorA), p(a2), b(keeper), p(a3), b(signed), p(a4), b(out), p(a5), b(web)])
+story('When a site wants a sign-in, you do it.', 'blue', [b(app), p(link), b(page), p(b1), b(doorB), p(b2), b(keeper), p(a3), b(signed), p(back), b(app)])
+story('Any other site gets no logins.', 'green', [b(keeper), p(b3), b(clean), p(b4), b(out), p(a5), b(web)])
+finish(832, 'Claude on your phone asks for something, and Chrome on your server does it. When a site wants a sign-in, Claude sends you a link: you sign in on the site’s own page from your phone while Claude is cut off, then give it back. Only you get in, checked at Cloudflare and again by a gatekeeper on your server. One Chrome has two windows: one signed in, for the sites you added, and a clean one for every other site. It reaches the public web and not your home network.')
+}</script></body>
