@@ -66,6 +66,10 @@ type TargetInfo struct {
 type Session struct {
 	// Target is as it was at the time of attaching. It is empty for the browser.
 	Target TargetInfo
+	// Waiting says the target does not run until it is set up. One that was
+	// already running may answer only what Chrome itself can, as with a dialog
+	// open, so Setup must not count on more.
+	Waiting bool
 
 	c      *Conn
 	id     string
@@ -106,6 +110,8 @@ const (
 	maxQueued    = 10_000
 	maxMessage   = 128 << 20
 	setupTimeout = 30 * time.Second
+	// answerWait is how long a running target is waited for.
+	answerWait = 2 * time.Second
 )
 
 // Dial connects to a DevTools WebSocket and attaches to every page there is and
@@ -370,12 +376,13 @@ func (c *Conn) attached(parent *Session, params json.RawMessage) {
 		return
 	}
 	s := &Session{
-		Target: p.TargetInfo,
-		c:      c,
-		id:     p.SessionID,
-		parent: parent,
-		gone:   make(chan struct{}),
-		ready:  make(chan struct{}),
+		Target:  p.TargetInfo,
+		Waiting: p.WaitingForDebugger,
+		c:       c,
+		id:      p.SessionID,
+		parent:  parent,
+		gone:    make(chan struct{}),
+		ready:   make(chan struct{}),
 	}
 	c.mu.Lock()
 	c.sessions[s.id] = s
@@ -464,8 +471,19 @@ func (c *Conn) unfreeze(ctx context.Context) {
 func (c *Conn) setUp(s *Session, newPage bool) {
 	ctx, cancel := context.WithTimeout(c.ctx, setupTimeout)
 	defer cancel()
+	// A running target with a dialog open answers nothing from its renderer. What
+	// is sent waits there in order, so it is not waited for long.
+	wait := setupTimeout
+	if !s.Waiting {
+		wait = answerWait
+	}
 	// Frames and pop-ups of this target must be held too, so this comes first.
-	err := s.autoAttach(ctx)
+	short, stop := context.WithTimeout(ctx, wait)
+	err := s.autoAttach(short)
+	stop()
+	if !s.Waiting && errors.Is(err, context.DeadlineExceeded) {
+		err = nil
+	}
 	if err == nil && c.opts.Setup != nil {
 		err = c.opts.Setup(ctx, s)
 	}
@@ -492,7 +510,7 @@ func (c *Conn) setUp(s *Session, newPage bool) {
 	switch {
 	case err == nil:
 		c.awaitRelease(s)
-		ctx, cancel = context.WithTimeout(c.ctx, setupTimeout)
+		ctx, cancel = context.WithTimeout(c.ctx, wait)
 		defer cancel()
 		_ = run(ctx)
 	case newPage:

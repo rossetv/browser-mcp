@@ -560,11 +560,14 @@ func (d *Driver) AnswerDialog(ctx context.Context, accept bool, text string) (st
 		return "", err
 	}
 	d.mu.Lock()
-	open := p.dialog != nil
+	open := p.dialog
 	d.opened = ""
 	d.mu.Unlock()
-	if !open {
+	if open == nil {
 		return "", errors.New("no dialog is open")
+	}
+	if open.unseen {
+		return "", errors.New("this dialog cannot be answered from here: ask the person")
 	}
 	if _, err := d.check(ctx, p); err != nil {
 		return "", err

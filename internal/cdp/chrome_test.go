@@ -586,3 +586,58 @@ func TestChromePageCannotSeeOrAnswerOurCalls(t *testing.T) {
 		t.Errorf("after going back: %v", got)
 	}
 }
+
+func TestChromeDialingIsNotHeldUpByAPageWithADialogOpen(t *testing.T) {
+	url := chromeURL(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, `<script>addEventListener('load', () => setTimeout(() => alert('stays')))</script>`)
+	}))
+	t.Cleanup(srv.Close)
+
+	opened := make(chan struct{}, 1)
+	first, ctx := dial(t, url, cdp.Options{
+		Setup: func(ctx context.Context, s *cdp.Session) error { return s.PageEnable(ctx) },
+		Events: func(e cdp.Event) {
+			if e.Method == "Page.javascriptDialogOpening" {
+				opened <- struct{}{}
+			}
+		},
+	})
+	id, err := first.Browser().CreateTarget(ctx, "about:blank", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := first.Session(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := page.Navigate(ctx, srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-opened:
+	case <-ctx.Done():
+		t.Fatal("no dialog")
+	}
+	first.Close()
+
+	// Far less than a call may take, far more than the dial does.
+	short, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c, err := cdp.Dial(short, url, cdp.Options{
+		Setup: func(ctx context.Context, s *cdp.Session) error {
+			return s.FetchEnable(ctx, cdp.FetchPattern{ResourceType: "Document"})
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = c.Browser().CloseTarget(context.Background(), id)
+		c.Close()
+	})
+	if _, err := c.Session(short, id); err != nil {
+		t.Fatal(err)
+	}
+}

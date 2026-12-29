@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image/jpeg"
@@ -18,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -136,6 +138,8 @@ type rig struct {
 	url         string
 	here, there string
 	said        chan string
+	when        chan struct{} // a send answers one page that asks /when
+	elsewhere   atomic.Bool   // the other site was asked for a page
 
 	mu    sync.Mutex
 	added []string
@@ -146,10 +150,20 @@ func newRig(t *testing.T) *rig {
 	url := chromeURL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	t.Cleanup(cancel)
-	r := &rig{t: t, ctx: ctx, url: url, said: make(chan string, 10), added: []string{"127.0.0.1"}}
+	r := &rig{t: t, ctx: ctx, url: url, said: make(chan string, 10), when: make(chan struct{}), added: []string{"127.0.0.1"}}
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if strings.HasPrefix(req.Host, "localhost") && req.URL.Path == "/other" {
+			r.elsewhere.Store(true)
+		}
 		switch req.URL.Path {
+		case "/when", "/hold":
+			select {
+			case <-r.when:
+			case <-req.Context().Done():
+			case <-release:
+			}
+			return
 		case "/go":
 			http.Redirect(w, req, r.there+"/other", http.StatusFound)
 			return
@@ -611,6 +625,161 @@ func TestOnlyWebAddressesAreOpened(t *testing.T) {
 	for _, address := range []string{"file:///etc/passwd", "chrome://settings", "javascript:alert(1)", "data:text/html,x", "https://", "about:blank"} {
 		if _, err := d.Open(context.Background(), address); err == nil || strings.Contains(err.Error(), "reached") {
 			t.Errorf("%s: %v", address, err)
+		}
+	}
+}
+
+// person is a connection of the person's own, made while ours is cut.
+type person struct {
+	*cdp.Conn
+	opened chan string // the kind of each dialog
+}
+
+func (r *rig) person() person {
+	r.t.Helper()
+	p := person{opened: make(chan string, 1)}
+	c, err := cdp.Dial(r.ctx, r.url, cdp.Options{
+		Setup: func(ctx context.Context, s *cdp.Session) error { return s.PageEnable(ctx) },
+		Events: func(e cdp.Event) {
+			if e.Method == "Page.javascriptDialogOpening" {
+				var m struct {
+					Type string `json:"type"`
+				}
+				_ = json.Unmarshal(e.Params, &m)
+				p.opened <- m.Type
+			}
+		},
+	})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.t.Cleanup(c.Close)
+	p.Conn = c
+	return p
+}
+
+func (r *rig) dialog(p person, kind string) {
+	r.t.Helper()
+	select {
+	case got := <-p.opened:
+		if got != kind {
+			r.t.Fatalf("a %s dialog, want %s", got, kind)
+		}
+	case <-r.ctx.Done():
+		r.t.Fatal("no dialog")
+	}
+}
+
+// attach must be done long before a call on a page gives up.
+func (r *rig) attach(address string) {
+	r.t.Helper()
+	ctx, cancel := context.WithTimeout(r.ctx, 20*time.Second)
+	defer cancel()
+	if err := r.Attach(ctx, address); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func TestAttachingDismissesADialogAndKeepsThePageAndTheLock(t *testing.T) {
+	r := newRig(t)
+	address := r.here + "/kept"
+	page := r.ok(r.Open(r.ctx, address))
+	r.ok(r.Fill(r.ctx, []drive.Field{{Ref: r.ref(page, `textbox "Name"`), Value: "Sam"}}, false))
+	r.Detach()
+	p := r.person()
+	r.when <- struct{}{}
+	r.dialog(p, "confirm")
+	p.Close()
+
+	r.attach(address)
+	got := r.ok(r.Read(r.ctx, 1))
+	r.has(got, "Address: "+strconv.Quote(address), `value "Sam"`, "answered false", "A dialog was open and was dismissed.")
+	if r.elsewhere.Load() {
+		t.Error("the page went to a site not added")
+	}
+}
+
+func TestAttachingKeepsAPageWhoseDialogItCannotClose(t *testing.T) {
+	r := newRig(t)
+	address := r.here + "/leave"
+	page := r.ok(r.Open(r.ctx, address))
+	r.ok(r.Fill(r.ctx, []drive.Field{{Ref: r.ref(page, `textbox "Name"`), Value: "Sam"}}, false))
+	r.Detach()
+	p := r.person()
+	targets, err := p.Browser().GetTargets(r.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, info := range targets {
+		if info.URL != address {
+			continue
+		}
+		s, err := p.Session(r.ctx, info.TargetID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The click is answered only once the dialog is closed.
+		go func() {
+			for _, kind := range []string{"mousePressed", "mouseReleased"} {
+				_ = s.DispatchMouseEvent(r.ctx, cdp.MouseEvent{Type: kind, X: 20, Y: 60, Button: "left", ClickCount: 1})
+			}
+		}()
+	}
+	r.dialog(p, "beforeunload")
+	p.Close()
+
+	r.attach(address)
+	got := r.ok(r.Read(r.ctx, 1))
+	r.has(got, "Address: "+strconv.Quote(address), "The page does not answer.")
+	if _, err := r.AnswerDialog(r.ctx, false, ""); err == nil {
+		t.Error("a dialog that cannot be answered was")
+	}
+}
+
+func TestAPageThatWasOnlyBusyIsReadOnceItAnswers(t *testing.T) {
+	r := newRig(t)
+	address := r.here + "/busy"
+	r.ok(r.Open(r.ctx, address))
+	r.Detach()
+	p := r.person()
+	r.when <- struct{}{} // the page now waits, running, for /hold
+	targets, err := p.Browser().GetTargets(r.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, info := range targets {
+		if info.URL != address {
+			continue
+		}
+		s, err := p.Session(r.ctx, info.TargetID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Until it no longer answers.
+		for {
+			short, cancel := context.WithTimeout(r.ctx, 200*time.Millisecond)
+			_, err := s.GetFrameTree(short)
+			cancel()
+			if err != nil {
+				break
+			}
+		}
+	}
+	p.Close()
+
+	r.attach(address)
+	r.has(r.ok(r.Read(r.ctx, 1)), "The page does not answer.")
+	r.when <- struct{}{}
+	for {
+		got := r.ok(r.Read(r.ctx, 1))
+		if !strings.Contains(got, "The page does not answer.") {
+			r.has(got, "free again")
+			return
+		}
+		select {
+		case <-r.ctx.Done():
+			t.Fatal("still shown as not answering")
+		case <-time.After(100 * time.Millisecond):
 		}
 	}
 }

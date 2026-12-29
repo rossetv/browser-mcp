@@ -51,6 +51,9 @@ func (b *Blocked) Error() string {
 const (
 	callTimeout = 30 * time.Second
 	endTimeout  = 5 * time.Second
+	// A navigation closes the dialog of a page even where no other call of this
+	// connection can. It is stopped before it leaves, so the page stays.
+	dismissal = "http://dismiss.invalid/"
 )
 
 // Driver drives the browser for one task at a time.
@@ -92,7 +95,12 @@ type page struct {
 	calls       sync.WaitGroup
 }
 
-type dialog struct{ kind, message, prompt string }
+type dialog struct {
+	kind, message, prompt string
+	// unseen is a page that does not answer: a dialog that this connection was
+	// not told of, and cannot close, most likely.
+	unseen bool
+}
 
 // New makes a Driver. It connects at the first use.
 func New(o Options) *Driver {
@@ -217,20 +225,61 @@ func (d *Driver) setup(ctx context.Context, l *link, s *cdp.Session) error {
 	if err := s.FetchEnable(ctx, cdp.FetchPattern{URLPattern: "*", ResourceType: "Document"}); err != nil {
 		return err
 	}
-	// A tab opened with no opener answers this only once it runs, which is
-	// after setup, so setup does not wait for long.
 	enabled := make(chan error, 1)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-		defer cancel()
-		enabled <- s.PageEnable(ctx)
-	}()
-	select {
-	case err := <-enabled:
-		return err
-	case <-time.After(time.Second):
-		return nil
+	go func() { enabled <- s.PageEnable(context.Background()) }()
+	// answered gives what enabling said, if it does in time.
+	answered := func(wait time.Duration) (bool, error) {
+		select {
+		case err := <-enabled:
+			return true, err
+		case <-time.After(wait):
+			return false, nil
+		}
 	}
+	if s.Waiting {
+		// A tab opened with no opener answers only once it runs, which is after
+		// setup, so setup does not wait for long.
+		_, err := answered(time.Second)
+		return err
+	}
+	if ok, err := answered(2 * time.Second); ok {
+		return err
+	}
+	short, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	_ = s.Navigate(short, dismissal) // it never loads
+	if ok, err := answered(time.Second); ok {
+		return err
+	}
+	d.unanswered(ctx, p, enabled)
+	return nil
+}
+
+// unanswered keeps a page that does not answer, and shows it as one with a
+// dialog until it does.
+func (d *Driver) unanswered(ctx context.Context, p *page, enabled <-chan error) {
+	// Chrome itself knows where the page is, so this is answered.
+	current, entries, err := p.s.GetNavigationHistory(ctx)
+	stuck := &dialog{unseen: true}
+	d.mu.Lock()
+	if err == nil && current >= 0 && current < len(entries) {
+		p.url = entries[current].URL
+	}
+	if p.dialog == nil {
+		p.dialog = stuck
+		close(p.opening)
+	}
+	d.mu.Unlock()
+	go func() {
+		if <-enabled != nil {
+			return
+		}
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if p.dialog == stuck {
+			p.dialog, p.opening = nil, make(chan struct{})
+		}
+	}()
 }
 
 // ownPage says the target is one of Chrome's own, such as a list of suggestions.
@@ -267,6 +316,7 @@ func (d *Driver) event(l *link, e cdp.Event) {
 		Type    string `json:"type"`
 		Message string `json:"message"`
 		Default string `json:"defaultPrompt"`
+		Result  bool   `json:"result"`
 	}
 	if json.Unmarshal(e.Params, &m) != nil {
 		return
@@ -275,6 +325,14 @@ func (d *Driver) event(l *link, e cdp.Event) {
 	defer d.mu.Unlock()
 	switch e.Method {
 	case "Fetch.requestPaused":
+		if m.Request.URL == dismissal {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+				defer cancel()
+				_ = p.s.FailRequest(ctx, m.RequestID, "Aborted")
+			}()
+			return
+		}
 		d.paused(l, p, m.RequestID, m.FrameID, m.Request.URL)
 	case "Page.frameNavigated":
 		if m.Frame.ID == id && m.Frame.ParentID == "" {
@@ -294,6 +352,10 @@ func (d *Driver) event(l *link, e cdp.Event) {
 		}
 		p.dialog = &dialog{kind: m.Type, message: m.Message, prompt: m.Default}
 	case "Page.javascriptDialogClosed":
+		// One that closes without having been told of was closed by attaching.
+		if !m.Result && (p.dialog == nil || p.dialog.unseen) {
+			d.noteLocked(dismissed)
+		}
 		if p.dialog != nil {
 			p.dialog = nil
 			p.opening = make(chan struct{})
@@ -366,9 +428,15 @@ func siteOf(address string) string {
 	return a.Site
 }
 
+const dismissed = "A dialog was open and was dismissed."
+
 func (d *Driver) note(s string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.noteLocked(s)
+}
+
+func (d *Driver) noteLocked(s string) {
 	for _, n := range d.notes {
 		if n == s {
 			return
@@ -434,7 +502,7 @@ func (d *Driver) end(ctx context.Context, p *page) error {
 	}
 	if open || busy {
 		if p.s.HandleDialog(ctx, false, "") == nil {
-			d.note("A dialog was open and was dismissed.")
+			d.note(dismissed)
 		}
 	}
 	if busy {
@@ -493,6 +561,10 @@ func (d *Driver) web(ctx context.Context, l *link) ([]cdp.TargetInfo, error) {
 		d.mu.Lock()
 		p := l.pages[t.TargetID]
 		closing := p != nil && p.closing
+		// Chrome names a page that does not answer by where it was last sent.
+		if p != nil && p.dialog != nil && p.dialog.unseen {
+			t.URL = p.url
+		}
 		d.mu.Unlock()
 		if closing {
 			continue

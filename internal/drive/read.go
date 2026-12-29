@@ -88,6 +88,11 @@ func (d *Driver) read(ctx context.Context, l *link, p *page, part int) (string, 
 			d.mu.Lock()
 			open := p.dialog
 			d.mu.Unlock()
+			if open != nil && open.unseen {
+				fmt.Fprintf(&head, "Address: %s\nThe page does not answer. It may show a dialog that cannot be answered from here: "+
+					"ask the person to answer it, or to see what is wrong.\n", quote(f.URL))
+				break
+			}
 			if open != nil {
 				fmt.Fprintf(&head, "Address: %s\nA dialog is open (%s): %s\n", quote(f.URL), plain(open.kind), quote(open.message))
 				if open.kind == "prompt" {
