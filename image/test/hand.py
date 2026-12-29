@@ -50,6 +50,8 @@ class Extension:
             end = 4 + struct.unpack("=I", self.data[:4])[0]
             if len(self.data) < end:
                 return
+            if end > 4 + (1 << 20):
+                raise SystemExit(f"FAIL a message longer than hand takes: {end - 4} bytes")
             message, self.data = json.loads(self.data[4:end]), self.data[end:]
             if message["t"] == "state":
                 self.state = message
@@ -189,6 +191,18 @@ def main():
     pages = [t for t in devtools.call("Target.getTargets")["targetInfos"] if t["type"] == "page" and t["url"].startswith("http")]
     check("one page is left", len(pages) == 1, pages)
     check("navigator.webdriver is false", devtools.evaluate(pages[0]["targetId"], "navigator.webdriver") is False)
+
+    def go(url):
+        devtools.evaluate(pages[0]["targetId"], f"location.href = {url}")
+
+    go("'#' + 'a'.repeat(1200000)")
+    extension.wait("a long address is cut",
+                   lambda s: s["page"] and s["page"]["url"].startswith(SITE + "#aaa") and len(s["page"]["url"]) == 4096)
+    go("'http://' + 'bank.example.'.repeat(500) + '@page.example/'")
+    extension.wait("a long user name is left out, not cut into a host", lambda s: s["page"] and s["page"]["url"] == SITE)
+    go("'http://' + 'bank.example.'.repeat(500) + 'other.example/'")
+    extension.wait("a host too long to send whole is not sent at all",
+                   lambda s: s["page"] and s["page"]["url"] == "http://")
 
     clean = devtools.call("Target.createBrowserContext")["browserContextId"]
     devtools.call("Target.createTarget", url=SITE, browserContextId=clean, newWindow=True)

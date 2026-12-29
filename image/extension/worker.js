@@ -15,17 +15,29 @@ async function front () {
 
 function focusedFrame (tabId) {
   let latest = null
-  for (const [frameId, frame] of frames.get(tabId) ?? []) {
-    if (frame.field && !(latest?.at > frame.at)) latest = { frameId, ...frame }
+  for (const frame of frames.get(tabId)?.values() ?? []) {
+    if (frame.field && !(latest?.at > frame.at)) latest = frame
   }
   return latest
+}
+
+// A page decides how long its address is, and hand takes no message over 1 MiB.
+const longest = 4096
+
+function shorten (address) {
+  if (address.length <= longest) return address
+  const url = new URL(address)
+  if (!url.host) return address.slice(0, longest)
+  url.username = url.password = ''
+  // A host is never cut: what is left could name another site.
+  return url.origin.length > longest ? url.protocol + '//' : url.href.slice(0, longest)
 }
 
 async function state () {
   const found = await front().catch(() => null)
   // A new pop-up has no address at first.
   const page = found?.tab.url
-    ? { url: found.tab.url, popup: found.window.type === 'popup' || found.tab.openerTabId !== undefined }
+    ? { url: shorten(found.tab.url), popup: found.window.type === 'popup' || found.tab.openerTabId !== undefined }
     : null
   if (found?.tab.height) bars = found.window.height - found.tab.height
   return { t: 'state', page, bars, focused: (page && focusedFrame(found.tab.id)?.field) || null }
@@ -83,7 +95,8 @@ const orders = {
     const found = await front()
     const frame = found && focusedFrame(found.tab.id)
     if (!frame) return false
-    return chrome.tabs.sendMessage(found.tab.id, { insert: s }, { frameId: frame.frameId })
+    // By document, not frame: a frame that has navigated since must not get the text.
+    return chrome.tabs.sendMessage(found.tab.id, { insert: s }, { documentId: frame.documentId })
   }
 }
 
@@ -108,11 +121,11 @@ function connect () {
 }
 
 chrome.runtime.onConnect.addListener(port => {
-  const { tab, frameId } = port.sender
+  const { tab, frameId, documentId } = port.sender
   if (!tab) return
   if (!frames.has(tab.id)) frames.set(tab.id, new Map())
   const tabFrames = frames.get(tab.id)
-  const frame = { field: null, at: 0 }
+  const frame = { documentId, field: null, at: 0 }
   tabFrames.set(frameId, frame)
   port.onMessage.addListener(({ field }) => {
     frame.field = field
