@@ -1,8 +1,9 @@
 #!/bin/sh
 # Looks for secrets, IBANs, real email addresses and the words of private-words in the commits of
 # a git range (all history when none is given): in the lines they add, in their messages and in
-# their author and committer fields, and refuses an address that names a machine. With the name of
-# a pushed ref and its object, looks in the name and in an annotated tag too.
+# their author and committer fields, and refuses an address that names a machine. With all history,
+# looks in every annotated tag too; with the name of a pushed ref and its object, in the name and
+# in that tag.
 set -eu
 set -f
 cd "$(git rev-parse --show-toplevel)"
@@ -114,27 +115,38 @@ $name
 EOF
 fi
 
-# An annotated tag, or a tag of one, carries its own name, message and tagger.
-while [ -n "$object" ] && [ "$(git cat-file -t "$object")" = tag ]; do
-	tag="$(git cat-file tag "$object")"
-	said="$(printf '%s\n' "$tag" | sed -n 's/^tag //p'
-		printf '%s\n' "$tag" | sed -e '1,/^$/d' -e '/^-----BEGIN [A-Z]* SIGNATURE-----$/,/^-----END [A-Z]* SIGNATURE-----$/d')"
-	tagger="$(printf '%s\n' "$tag" | sed -e '/^$/q' | sed -n 's/^tagger //p')"
-	printf '%s\n' "$said" | leaks .gitleaks.toml || {
-		echo "  in the annotated tag $object" >&2
-		found=1
-	}
-	word "the annotated tag $object" <<EOF || found=1
+# annotated OBJECT: an annotated tag, or a tag of one, carries its own name, message and tagger.
+annotated() {
+	object="$1"
+	while [ "$(git cat-file -t "$object")" = tag ]; do
+		tag="$(git cat-file tag "$object")"
+		said="$(printf '%s\n' "$tag" | sed -n 's/^tag //p'
+			printf '%s\n' "$tag" | sed -e '1,/^$/d' -e '/^-----BEGIN [A-Z]* SIGNATURE-----$/,/^-----END [A-Z]* SIGNATURE-----$/d')"
+		tagger="$(printf '%s\n' "$tag" | sed -e '/^$/q' | sed -n 's/^tagger //p')"
+		printf '%s\n' "$said" | leaks .gitleaks.toml || {
+			echo "  in the annotated tag $object" >&2
+			found=1
+		}
+		word "the annotated tag $object" <<EOF || found=1
 $said
 EOF
-	printf '%s\n' "$tagger" | leaks .gitleaks-metadata.toml || {
-		echo "  in the tagger of $object" >&2
-		found=1
-	}
-	if [ -n "$tagger" ] && printf '%s\n' "$tagger" | sed 's/.*<\(.*\)>.*/\1/' | machine; then
-		echo "the tagger address of $object names a machine" >&2
-		found=1
-	fi
-	object="$(printf '%s\n' "$tag" | sed -n '1s/^object //p')"
-done
+		printf '%s\n' "$tagger" | leaks .gitleaks-metadata.toml || {
+			echo "  in the tagger of $object" >&2
+			found=1
+		}
+		if [ -n "$tagger" ] && printf '%s\n' "$tagger" | sed 's/.*<\(.*\)>.*/\1/' | machine; then
+			echo "the tagger address of $object names a machine" >&2
+			found=1
+		fi
+		object="$(printf '%s\n' "$tag" | sed -n '1s/^object //p')"
+	done
+}
+
+if [ -n "$object" ]; then
+	annotated "$object"
+elif [ -z "$range" ]; then
+	for ref in $(git for-each-ref --format='%(objectname)' refs/tags); do
+		annotated "$ref"
+	done
+fi
 exit "$found"
