@@ -88,6 +88,9 @@ func New(o Options) (*Site, error) {
 		moved: make(chan struct{}), browser: wire.State{Chrome: wire.ChromeDown},
 	}
 	s.handler = s.routes()
+	if o.Wheel != nil {
+		o.Wheel.Returning = s.restore
+	}
 	return s, nil
 }
 

@@ -824,3 +824,21 @@ func TestChangesAtOnce(t *testing.T) {
 	wg.Wait()
 	r.is(r.Holder())
 }
+
+func TestWhatPreparesTheBrowserForClaudeRunsBeforeClaudeCan(t *testing.T) {
+	r := newRig(t)
+	var ran []wire.Holder
+	r.Returning = func(context.Context) {
+		if !r.f.in() {
+			t.Error("before Claude was let in")
+		}
+		ran = append(ran, r.Holder())
+	}
+	r.take("")
+	r.must(r.Give(ctx, "p1"))
+	r.must(r.Lock(ctx))
+	r.must(r.Unlock(ctx))
+	if want := []wire.Holder{wire.HolderPerson, wire.HolderLocked}; !slices.Equal(ran, want) {
+		t.Errorf("ran while control was %v, want %v", ran, want)
+	}
+}

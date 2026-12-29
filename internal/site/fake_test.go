@@ -202,6 +202,10 @@ func (f *fakeHand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.events(w, r)
 	case "/rfb":
 		f.note(&f.calls, "/rfb")
+		if broken {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		f.screen(w, r)
 	default:
 		body, _ := io.ReadAll(r.Body)

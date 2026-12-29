@@ -296,3 +296,17 @@ func TestAPageAsLowAsATurnedPhonesBoxIsNotCut(t *testing.T) {
 		t.Fatalf("Size = %+v, %v", got, err)
 	}
 }
+
+func TestRestoreAsksForTheScreenTheBrowserStartsWith(t *testing.T) {
+	h := newHand(t)
+	got, err := h.in.Restore(t.Context())
+	// 1000 by 1800, which is 900 px less Chrome's bars for the page.
+	if err != nil || got != (wire.Screen{W: 500, H: 813}) {
+		t.Fatalf("Restore = %+v, %v", got, err)
+	}
+	check(t, h.sent(t), []byte{
+		2, 0, 0, 1, 0xff, 0xff, 0xfe, 0xcc,
+		251, 0, 3, 232, 7, 8, 1, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 3, 232, 7, 8, 0, 0, 0, 0,
+	})
+}

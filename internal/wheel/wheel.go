@@ -97,6 +97,10 @@ type Wheel struct {
 	now    func() time.Time
 	settle time.Duration
 
+	// Returning, when set, runs once Claude is let in again and before any call of
+	// its own gets through. Set it before Start. It cannot fail the change.
+	Returning func(context.Context)
+
 	// act is held through every change of control, so that there is one at a time.
 	act sync.Mutex
 
@@ -840,6 +844,9 @@ func (w *Wheel) letIn(ctx context.Context, before saved, sites []string, then fu
 		err = then()
 	}
 	if err == nil {
+		if w.Returning != nil {
+			w.Returning(ctx)
+		}
 		return nil
 	}
 	w.mu.Lock()

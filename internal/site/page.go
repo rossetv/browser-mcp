@@ -23,7 +23,8 @@ const (
 	outdatedFrom = 7 * 24 * time.Hour
 	maxMessage   = 256 << 10 // a long paste, as hand takes it
 	maxPageID    = 64
-	resized      = "size" // a page's message: its picture's box has a new width
+	resized      = "size"          // a page's message: its picture's box has a new shape
+	restoreLimit = 2 * time.Second // a hand-back waits no longer for the screen
 )
 
 // message is a page's message. Adds goes with give: the sites the page was last
@@ -159,8 +160,17 @@ func (s *Site) fit(c *client) {
 	}
 }
 
+// low says that a screen, or the one a box asks for, is wider than it is high:
+// at 500 px wide, too low to leave to Claude.
+func low(w, h int) bool { return h < w }
+
 // size sets the screen from the box; ctl is held.
 func (s *Site) size(ctx context.Context) {
+	// A page that only watches does not make Claude's screen low.
+	if s.Wheel.Holder() == wire.HolderClaude && low(s.box[0], s.box[1]) {
+		s.unsized = false
+		return
+	}
 	ctx, cancel := context.WithTimeout(ctx, writeLimit)
 	defer cancel()
 	err := s.dial(ctx)
@@ -175,6 +185,33 @@ func (s *Site) size(ctx context.Context) {
 			s.Log.Warn("the screen could not be set")
 			s.drop()
 		}
+		return
+	}
+	s.mu.Lock()
+	s.screen = screen
+	s.mu.Unlock()
+}
+
+// restore gives Claude back the screen the browser starts with, if the person
+// left a low one. The wheel calls it in a change of control, so it takes no ctl,
+// which a hand-back holds meanwhile, and uses a connection of its own.
+func (s *Site) restore(ctx context.Context) {
+	s.mu.Lock()
+	was := s.screen
+	s.mu.Unlock()
+	if !low(was.W, was.H) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, restoreLimit)
+	defer cancel()
+	var screen wire.Screen
+	input, err := view.Dial(ctx, s.Hand.Base())
+	if err == nil {
+		defer func() { _ = input.Close() }()
+		screen, err = input.Restore(ctx)
+	}
+	if err != nil {
+		s.Log.Warn("the screen could not be set back")
 		return
 	}
 	s.mu.Lock()

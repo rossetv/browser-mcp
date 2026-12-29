@@ -493,3 +493,58 @@ func TestAHandBackOrUnlockThatFailsIsTold(t *testing.T) {
 	p.send(wire.PageMessage{T: wire.Unlock})
 	p.until("the failure", func(m map[string]any) bool { return failed(m) && m["holder"] == "locked" })
 }
+
+func (s *stack) sizes() []string {
+	return slices.DeleteFunc(s.hand.seen(&s.hand.input), func(l string) bool { return !strings.HasPrefix(l, "size") })
+}
+
+// handedBack gives control on p back and waits for the gate to say that it did.
+func handedBack(p *page) {
+	p.s.t.Helper()
+	p.send(wire.PageMessage{T: wire.Give})
+	p.until("given", func(m map[string]any) bool { return m["t"] == wire.GivenType })
+}
+
+func TestAHandBackFromALowScreenSetsTheScreenBack(t *testing.T) {
+	s := newStack(t)
+	a := s.controlling("a")
+	a.send(wire.PageMessage{T: "size", W: 560, H: 280})
+	s.eventually("the low screen", func() bool { return slices.Contains(s.sizes(), "size 1000x674") })
+	watcher := s.open("b", "")
+	handedBack(a)
+	s.eventually("the screen the browser starts with", func() bool { return slices.Contains(s.sizes(), "size 1000x1800") })
+	watcher.until("the new shape", func(m map[string]any) bool {
+		return m["holder"] == string(wire.HolderClaude) && m["screen"].(map[string]any)["h"] == 813.0
+	})
+}
+
+func TestAHandBackFromAnUprightScreenLeavesItAsItIs(t *testing.T) {
+	s := newStack(t)
+	handedBack(s.controlling("a"))
+	if slices.Contains(s.sizes(), "size 1000x1800") {
+		t.Errorf("the screen got %v", s.sizes())
+	}
+}
+
+func TestAHandBackGoesThroughWhenTheScreenCannotBeSetBack(t *testing.T) {
+	s := newStack(t)
+	a := s.controlling("a")
+	a.send(wire.PageMessage{T: "size", W: 560, H: 280})
+	s.eventually("the low screen", func() bool { return slices.Contains(s.sizes(), "size 1000x674") })
+	s.hand.fail("/rfb", true)
+	handedBack(a)
+}
+
+func TestAPageThatOnlyWatchesDoesNotMakeClaudesScreenLow(t *testing.T) {
+	s := newStack(t)
+	p := s.openSized("a", 390, 700)
+	p.until("the first state", first)
+	s.eventually("the page's own shape", func() bool { return len(s.sizes()) > 0 })
+	p.send(wire.PageMessage{T: "size", W: 560, H: 280, N: 2})
+	// Taken in order, so once this one has shaped the screen the one before it has had its turn.
+	p.send(wire.PageMessage{T: "size", W: 500, H: 600, N: 3})
+	s.eventually("the upright shape", func() bool { return slices.Contains(s.sizes(), "size 1000x1374") })
+	if slices.Contains(s.sizes(), "size 1000x674") {
+		t.Errorf("the screen got %v", s.sizes())
+	}
+}

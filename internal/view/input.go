@@ -22,6 +22,8 @@ import (
 const (
 	// The screen has two of its pixels to each CSS px.
 	scale = 2
+	// The screen as hand starts it, in its own pixels.
+	startW, startH = 1000, 1800
 	// width is the page's width in CSS px, the narrowest Chrome goes.
 	width = 500
 	// A page no higher than 150 lies whole in the box of a phone held sideways, less its bars and a strip.
@@ -152,8 +154,25 @@ func (in *Input) Size(ctx context.Context, boxW, boxH int) (wire.Screen, error) 
 	}
 	height := math.Round(width * float64(boxH) / float64(boxW))
 	page := wire.Screen{W: width, H: int(min(max(height, minHeight), maxHeight))}
-	w, h := uint16(page.W*scale), uint16((page.H+bars)*scale)
+	if err := in.resize(page.W*scale, (page.H+bars)*scale); err != nil {
+		return wire.Screen{}, err
+	}
+	return page, nil
+}
 
+// Restore sets the screen the browser starts with, and gives the page's size on
+// it. The screen is set even while the bars are unknown.
+func (in *Input) Restore(ctx context.Context) (wire.Screen, error) {
+	if err := in.resize(startW, startH); err != nil {
+		return wire.Screen{}, err
+	}
+	bars, _ := in.bars(ctx) // only the figure given depends on them
+	return wire.Screen{W: width, H: startH/scale - bars}, nil
+}
+
+// resize asks for a screen of w by h of its own pixels.
+func (in *Input) resize(width, height int) error {
+	w, h := uint16(width), uint16(height)
 	// Xvnc 1.15.0 crashes on SetDesktopSize from a client that has not offered
 	// ExtendedDesktopSize (-308).
 	msg := []byte{msgEncodings, 0, 0, 1, 0xff, 0xff, 0xfe, 0xcc, msgDesktopSize, 0}
@@ -169,10 +188,10 @@ func (in *Input) Size(ctx context.Context, boxW, boxH int) (wire.Screen, error) 
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	if _, err := in.conn.Write(msg); err != nil {
-		return wire.Screen{}, fmt.Errorf("view: screen: %w", err)
+		return fmt.Errorf("view: screen: %w", err)
 	}
 	in.w, in.h = int(w), int(h)
-	return page, nil
+	return nil
 }
 
 // Do carries out one tap, scroll, down, move, up, text or key of the page. No
