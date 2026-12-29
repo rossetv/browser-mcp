@@ -16,7 +16,7 @@ failed=$(printf '%s\n' "$config" | jq -r '
       gate: {command: "gate", networks: ["door", "out", "wheel"], security: $plain,
         memory: 268435456, pids: 128, tmpfs: ["/tmp"], mounts: ["volume:data:/data"], health: "gate"},
       browser: {command: "hand", networks: ["out", "wheel"], security: $sandboxed,
-        memory: 2147483648, pids: 512, tmpfs: ["/tmp", "/run:mode=1777"],
+        memory: 2147483648, pids: 4096, tmpfs: ["/tmp", "/run:mode=1777"],
         mounts: ["volume:profile:/profile", "volume:chrome:/chrome:ro"], health: "hand"},
       egress: {command: "egress", networks: ["internet", "out"], security: $plain,
         memory: 268435456, pids: 128, tmpfs: ["/tmp"], mounts: [], health: "egress"},
@@ -26,7 +26,7 @@ failed=$(printf '%s\n' "$config" | jq -r '
     } as $want
   # Any other key, such as privileged, cap_add, devices or network_mode, is a hole until shown otherwise.
   | ["cap_drop", "command", "cpus", "depends_on", "entrypoint", "environment", "healthcheck", "hostname",
-     "image", "init", "mem_limit", "networks", "pids_limit", "ports", "read_only", "restart",
+     "image", "init", "logging", "mem_limit", "networks", "pids_limit", "ports", "read_only", "restart",
      "security_opt", "shm_size", "stop_grace_period", "tmpfs", "user", "volumes"] as $allowed
   | . as $c
   | must((.services | keys) == ($want | keys); "the services are not gate, browser, egress and updater"),
@@ -46,6 +46,7 @@ failed=$(printf '%s\n' "$config" | jq -r '
           must(.healthcheck.test == ["CMD", "/usr/local/bin/browser-mcp", "health", $w.health]
             and .healthcheck.disable != true; "\($name): healthcheck"),
           must(.init == true; "\($name): no init"),
+          must(.logging == {driver: "local", options: {"max-size": "10m", "max-file": "3"}}; "\($name): logs are not bounded"),
           must(.restart == "unless-stopped"; "\($name): restart policy"),
           must(.stop_grace_period == "20s"; "\($name): not 20 s to stop"),
           must($name == "gate" or .ports == null; "\($name): publishes a port"))),

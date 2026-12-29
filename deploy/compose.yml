@@ -10,6 +10,10 @@ x-confined: &confined
   init: true
   restart: unless-stopped
   stop_grace_period: 20s
+  # Docker's own log file has no bound.
+  logging:
+    driver: local
+    options: {max-size: 10m, max-file: "3"}
   tmpfs: [/tmp]
 
 x-health: &health
@@ -57,7 +61,7 @@ services:
       TZ: ${TZ:-UTC}
     shm_size: 512m
     mem_limit: 2g
-    pids_limit: 512
+    pids_limit: 4096
     cpus: 2
     tmpfs: [/tmp, "/run:mode=1777"]
     volumes:
