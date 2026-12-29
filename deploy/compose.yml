@@ -43,7 +43,8 @@ services:
     # On this machine alone: put the tunnel or web server in front.
     ports: ["127.0.0.1:8080:8080"]
     volumes: [data:/data]
-    mem_limit: 256m
+    # Reading the largest page it takes needs about 160 MB: maxMessage in internal/cdp.
+    mem_limit: 384m
     pids_limit: 128
     healthcheck:
       <<: *health

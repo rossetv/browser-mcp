@@ -14,7 +14,7 @@ failed=$(printf '%s\n' "$config" | jq -r '
   | ($plain + ["seccomp=./seccomp.json"]) as $sandboxed
   | {
       gate: {command: "gate", networks: ["door", "out", "wheel"], security: $plain,
-        memory: 268435456, pids: 128, tmpfs: ["/tmp"], mounts: ["volume:data:/data"], health: "gate"},
+        memory: 402653184, pids: 128, tmpfs: ["/tmp"], mounts: ["volume:data:/data"], health: "gate"},
       browser: {command: "hand", networks: ["out", "wheel"], security: $sandboxed,
         memory: 2147483648, pids: 4096, tmpfs: ["/tmp", "/run:mode=1777"],
         mounts: ["volume:profile:/profile", "volume:chrome:/chrome:ro"], health: "hand"},
