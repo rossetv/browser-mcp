@@ -207,7 +207,8 @@ say ""
 say "Safari says the connection is not private. That is this Mac's own certificate."
 say "Tap Show Details, then \"visit this website\", then Visit Website."
 
-pause "On the phone, sign in to Airbnb with an emailed code or your password."
+pause "On the phone, sign in to Airbnb with an emailed code or your password.
+If the keyboard does not open, tap the field once more."
 open_next https://accounts.google.com/
 pause "Google's sign-in page is now on your phone. Sign in to Google."
 open_next https://www.airbnb.com/login
