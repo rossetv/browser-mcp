@@ -1,6 +1,6 @@
 # browser-mcp
 
-<p align="center"><img src="docs/images/how-it-works.svg" alt="Claude on your phone asks for something, and a real Chrome on your server does it. When a site wants a sign-in, Claude sends a link: you sign in on the site's own page from your phone while Claude is cut off, then give the browser back. Cloudflare and the server both check that it is you. The browser reaches the public web and not your home network." width="830"></p>
+<p align="center"><img src="docs/images/how-it-works.svg" alt="Claude on your phone asks for something, and a real Chrome on your server does it. When a site wants a sign-in, Claude sends a link: you sign in on the site's own page from your phone while Claude is cut off, then give the browser back. You can also lock it, and Claude is out until you unlock it. Cloudflare and the server both check that it is you. Websites see an ordinary Chrome at your home address. The browser reaches the public web only: not your home network, and not your other apps where you list them." width="830"></p>
 
 Claude, in the app on your phone, uses a real Google Chrome on your own server, signed in where you signed in. It is an
 MCP server you host yourself, for one owner, behind your own Cloudflare sign-in.
