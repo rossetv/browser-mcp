@@ -1,6 +1,7 @@
 // Tells hand which page is in front and which field has the focus, and does what hand orders.
 
 const frames = new Map() // tab id -> frame id -> what that frame last reported
+const opened = new Set() // tabs that a page opened, as far as this worker saw
 let native = null
 let sent = ''
 let bars = 0
@@ -47,7 +48,9 @@ async function state () {
   const page = found?.tab.url
     ? {
         url: shorten(found.tab.url),
-        popup: found.window.type === 'popup' || found.tab.openerTabId !== undefined,
+        // Chrome gives an opener to a tab that Claude makes too.
+        popup: found.window.type === 'popup' || (found.tab.openerTabId !== undefined && opened.has(found.tab.id)),
+        window: found.window.type === 'popup',
         target: (await targets()).find(t => t.tabId === found.tab.id)?.id ?? ''
       }
     : null
@@ -186,6 +189,12 @@ for (const event of [
   chrome.tabs.onActivated, chrome.tabs.onCreated, chrome.tabs.onUpdated, chrome.tabs.onRemoved,
   chrome.tabs.onReplaced, chrome.tabs.onAttached
 ]) event.addListener(() => { report() })
+
+chrome.webNavigation.onCreatedNavigationTarget.addListener(({ tabId }) => {
+  opened.add(tabId)
+  report()
+})
+chrome.tabs.onRemoved.addListener(tabId => { opened.delete(tabId) })
 
 // Without a listener the worker is not started with the browser.
 chrome.runtime.onStartup.addListener(() => {})
