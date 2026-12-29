@@ -49,12 +49,16 @@ type PageMessage struct {
 
 	S string `json:"s,omitempty"` // text
 	K string `json:"k,omitempty"` // key
+
+	// N is the message's running number, which the gate answers once it has read it.
+	N int `json:"n,omitempty"`
 }
 
 // The t of a message from the gate to the page.
 const (
 	StateType = "state"
 	GivenType = "given"
+	AckType   = "ack"
 )
 
 // Holder is who has control.
@@ -107,4 +111,10 @@ type Screen struct {
 type Given struct {
 	T       string   `json:"t"`
 	Address *Address `json:"address"`
+}
+
+// Ack is the gate's answer to the page's message N: that it arrived, no more.
+type Ack struct {
+	T string `json:"t"`
+	N int    `json:"n"`
 }

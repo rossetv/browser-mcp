@@ -107,7 +107,11 @@ async function open(t, search = '') {
       readyState = 0
       sent = []
       constructor() { sockets.push(this) }
-      send(s) { this.sent.push(JSON.parse(s)) }
+      send(s) {
+        const m = JSON.parse(s)
+        this.sent.push(m)
+        if (!this.mute) this.onmessage({ data: JSON.stringify({ t: 'ack', n: m.n }) })
+      }
       close() { this.readyState = 3 }
     },
   })
@@ -126,7 +130,7 @@ async function open(t, search = '') {
   const type = value => { input().value = value; input().fire('input') }
   const add = value => type(input().value + value)
   const key = (k, more) => input().fire('keydown', { key: k, ...more })
-  const sent = () => sockets.flatMap(s => s.sent).filter(m => m.t !== 'hello')
+  const sent = () => sockets.flatMap(s => s.sent).filter(m => m.t !== 'hello').map(({ n, ...m }) => m)
   const resize = height => { el('stream').clientHeight = height; resized.forEach(run => run()) }
   const press = (x, y, ms) => {
     const at = { pointerId: 1, clientX: x, clientY: y }
@@ -296,6 +300,50 @@ test('what is typed once the connection is lost is never sent', async t => {
   app.state({ focused: field() })
   assert.deepEqual(app.sent(), [])
   assert.equal(app.input().value, '')
+})
+
+for (const [what, act, told] of [
+  ['typed', app => app.type('secret'), true],
+  ['pressed', app => app.press(100, 500, 50), true],
+  ['scrolled', app => app.scroll(200, 100), false],
+]) {
+  test(`what was ${what} last and not answered is ${told ? '' : 'not '}told, until the person has read it`, async t => {
+    const app = await open(t)
+    app.state({ focused: field() })
+    app.socket().mute = true
+    act(app)
+    app.pass(4500)
+    assert.equal(!app.el('unsure').hidden, told)
+    app.pass(500)
+    app.connect()
+    app.state({ focused: field() })
+    assert.equal(!app.el('unsure').hidden, told)
+    app.type('a')
+    assert.equal(!app.el('unsure').hidden, told)
+    app.el('seen').fire('click')
+    assert.ok(app.el('unsure').hidden)
+  })
+}
+
+test('what may not have arrived is no longer said once another page had control', async t => {
+  const app = await open(t)
+  app.state({ focused: field() })
+  app.socket().mute = true
+  app.type('secret')
+  app.pass(4500)
+  app.pass(500)
+  app.connect()
+  app.state({ mine: false })
+  app.state()
+  assert.ok(app.el('unsure').hidden)
+})
+
+test('a connection lost with everything answered says nothing of what was typed', async t => {
+  const app = await open(t)
+  app.state({ focused: field() })
+  app.type('hello')
+  app.pass(25_000)
+  assert.ok(!app.el('reload').hidden && app.el('unsure').hidden)
 })
 
 test('a connection lost in silence takes a new picture too', async t => {

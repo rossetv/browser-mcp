@@ -58,6 +58,7 @@ func (s *Site) messages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := &client{ws: ws, ctx: ctx, page: hello.Page, box: [2]int{hello.W, hello.H}, until: until}
+	c.answer(hello)
 
 	// The messages are carried out apart from the reading, which must go on for
 	// the pings to be answered while control changes hands.
@@ -93,6 +94,7 @@ func (s *Site) messages(w http.ResponseWriter, r *http.Request) {
 		if !read(ctx, ws, &m) {
 			break
 		}
+		c.answer(m)
 		// What a page sent without control stays without it, whatever comes next.
 		if needsControl(m.T) && !s.allowed(c) {
 			continue
@@ -355,6 +357,13 @@ func (s *Site) send(c *client, always bool) {
 	}
 	c.last, c.sent = b, s.now()
 	c.writeBytes(b)
+}
+
+// answer says that m arrived, whatever comes of it.
+func (c *client) answer(m message) {
+	if m.N > 0 {
+		c.write(wire.Ack{T: wire.AckType, N: m.N})
+	}
 }
 
 func (c *client) write(v any) {

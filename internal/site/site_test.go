@@ -355,6 +355,29 @@ func TestAQuietPageStillHearsFromTheGate(t *testing.T) {
 	}
 }
 
+func TestWhatArrivesIsAnsweredAtOnceAndByItsNumberAlone(t *testing.T) {
+	s := newStack(t)
+	p := s.dial()
+	ack := func(n float64) {
+		t.Helper()
+		m := p.until("the answer", func(m map[string]any) bool { return m["t"] == wire.AckType })
+		if len(m) != 2 || m["n"] != n {
+			t.Errorf("the answer to %v is %v", n, m)
+		}
+	}
+	p.send(wire.PageMessage{T: wire.Hello, Page: "phone", W: 390, H: 700, N: 1})
+	ack(1)
+	p.until("the first state", first)
+	// While control changes hands, which takes a while.
+	release := s.hand.hold("/claude")
+	p.send(wire.PageMessage{T: wire.Take, N: 2})
+	<-s.hand.arrived
+	ack(2)
+	p.send(wire.PageMessage{T: wire.Text, S: "early", N: 3})
+	ack(3)
+	release()
+}
+
 func TestTheScreenTakesTheShapeOfThePageInControl(t *testing.T) {
 	s := newStack(t)
 	sizes := func() []string {

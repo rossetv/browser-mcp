@@ -17,6 +17,7 @@ let state = null, connected = false, shown = null
 let pending = null         // 'take' or 'lock', until the gate answers
 let named = []             // the sites the line on screen names
 let stale = false          // the last failure still stands in the states that come
+let unsure = false         // what was typed or pressed last may not have arrived
 let size = null            // the picture's box at full height, which hello sends
 let shift = 0, boxHeight = 0, aim = false
 let tapped = 0             // how far down the page the last tap was
@@ -233,7 +234,7 @@ stream.addEventListener('pointercancel', () => touch.cancel())
 stream.addEventListener('contextmenu', e => { if (e.target !== input) e.preventDefault() })
 
 // A press on the picture or on our strips must not take the keyboard away.
-for (const el of [stream, $('strip'), $('second'), $('entry')]) {
+for (const el of [stream, $('strip'), $('second'), $('unsure'), $('entry')]) {
   el.addEventListener('mousedown', e => { if (e.target !== input && e.target !== $('site')) e.preventDefault() })
 }
 
@@ -269,6 +270,7 @@ function draw() {
   entry()
 
   $('second').hidden = !v.second
+  $('unsure').hidden = !(unsure && (v.control || v.lost))
 
   named = v.adds
   $('first').hidden = !v.adds.length
@@ -362,6 +364,10 @@ $('give').addEventListener('click', () => {
   $('give').disabled = true
   link.send({ t: 'give', adds: named })
 })
+$('seen').addEventListener('click', () => {
+  unsure = false
+  draw()
+})
 $('close').addEventListener('click', () => {
   $('close').disabled = true
   link.send({ t: 'close' })
@@ -425,6 +431,8 @@ const link = createLink({
     if (message.t !== 'state') return
     connected = true
     state = message
+    // Whoever has it now looks for themselves.
+    if (!message.mine) unsure = false
     answered(message)
     // A reload must not ask again.
     if (ask && location.search) history.replaceState(null, '', location.pathname)
@@ -432,8 +440,9 @@ const link = createLink({
     draw()
     watch()
   },
-  lost() {
+  lost(unanswered) {
     connected = false
+    if (unanswered.some(t => ['text', 'key', 'tap', 'down', 'up'].includes(t))) unsure = true
     pending = null
     touch.cancel()
     // The picture's connection is likely as dead as this one, and would not say so.
