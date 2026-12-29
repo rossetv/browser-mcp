@@ -102,7 +102,8 @@ func plainly(err error) string {
 		why := "the browser could not do it"
 		switch known := netErrorRe.FindString(inner); known {
 		case "":
-		case "net::ERR_TUNNEL_CONNECTION_FAILED":
+		// What Chrome makes of the proxy's no, over https and over http.
+		case "net::ERR_TUNNEL_CONNECTION_FAILED", "net::ERR_HTTP_RESPONSE_CODE_FAILURE":
 			why = "the browser could not get through to that address. It may be wrong, its site may be down, " +
 				"or it is inside a private network, which this browser does not open"
 		default:

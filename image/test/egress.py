@@ -33,13 +33,16 @@ class Proxy(BaseHTTPRequestHandler):
     posts = 0
 
     def do_GET(self):
+        if self.path == "http://refused.example/":  # as the proxy does
+            self.send_response(403)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         body = SITES.get(self.path)
         if self.path == "http://page.example/count":
             body = b"forms sent: %d" % Proxy.posts
         self.send_response(200 if body else 403)
         self.send_header("Content-Type", "text/html; charset=utf-8")
-        if self.path == "http://refused.example/":
-            self.send_header("Browser-Mcp-Own", "1")
         body = body or b"refused by the stand-in"
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()

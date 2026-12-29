@@ -2,8 +2,7 @@
   "manifest_version": 3,
   "name": "browser-mcp",
   "version": "1.0",
-  "permissions": ["tabs", "debugger", "webNavigation", "nativeMessaging", "webRequest"],
-  "host_permissions": ["http://*/*"],
+  "permissions": ["tabs", "debugger", "webNavigation", "nativeMessaging"],
   "background": { "service_worker": "worker.js" },
   "content_scripts": [
     {

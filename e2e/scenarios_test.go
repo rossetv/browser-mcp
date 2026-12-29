@@ -326,8 +326,7 @@ func TestAddressesAtHomeDoNotOpen(t *testing.T) {
 		"http://127.0.0.1:7000/state", "http://egress:3128/", harbour + "/router",
 	} {
 		said, _ := c.try("open_page", args{"url": address, "task": task})
-		// By the proxy's own page, or by its no to a tunnel. That nobody answers there is not enough.
-		if !strings.Contains(said, "may not open this address") && !strings.Contains(said, "ERR_TUNNEL_CONNECTION_FAILED") {
+		if !strings.Contains(said, "could not get through to that address") {
 			t.Errorf("%s was not refused:\n%s", address, said)
 		}
 		lacks(t, said, `"chrome"`, "Your browser")

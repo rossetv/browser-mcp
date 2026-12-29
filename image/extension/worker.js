@@ -3,7 +3,6 @@
 const frames = new Map() // tab id -> frame id -> what that frame last reported
 const opened = new Set() // tabs that a page opened, as far as this worker saw
 const trails = new Map() // tab id -> where it is in its history, and the key of each entry it was seen at
-const unmet = new Map() // tab id -> the address that the proxy last answered for itself there
 const going = new Map() // tab id -> the Back press on its way
 let native = null
 let sent = ''
@@ -45,10 +44,10 @@ async function targets () {
   return all.filter(t => t.type === 'page')
 }
 
-// False for a page of Chrome's own or the proxy's in place of the one asked for, as for a bad certificate, and when in doubt.
+// False for a page of Chrome's own in place of the one asked for, as for a bad certificate, and when in doubt.
 async function loaded (tab) {
   const frame = await chrome.webNavigation.getFrame({ tabId: tab.id, frameId: 0 }).catch(() => null)
-  return !!frame && !frame.errorOccurred && frame.url === tab.url && unmet.get(tab.id) !== tab.url.replace(/#.*/, '')
+  return !!frame && !frame.errorOccurred && frame.url === tab.url
 }
 
 function isEmpty (url) {
@@ -324,12 +323,6 @@ for (const event of [
   })
 }
 
-// Told before the page is there. A site cannot send this header: the proxy takes it off.
-chrome.webRequest.onResponseStarted.addListener(({ tabId, url, responseHeaders }) => {
-  if (responseHeaders.some(h => h.name.toLowerCase() === 'browser-mcp-own')) unmet.set(tabId, url)
-  else unmet.delete(tabId)
-}, { urls: ['http://*/*'], types: ['main_frame'] }, ['responseHeaders'])
-
 chrome.tabs.onCreated.addListener(({ id }) => { trails.set(id, newTrail(true)) })
 
 chrome.webNavigation.onCreatedNavigationTarget.addListener(({ tabId }) => {
@@ -338,7 +331,6 @@ chrome.webNavigation.onCreatedNavigationTarget.addListener(({ tabId }) => {
 })
 chrome.tabs.onRemoved.addListener(tabId => {
   opened.delete(tabId)
-  unmet.delete(tabId)
   trails.delete(tabId)
   going.delete(tabId)
 })

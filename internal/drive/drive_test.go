@@ -24,7 +24,6 @@ import (
 
 	"browser-mcp/internal/cdp"
 	"browser-mcp/internal/drive"
-	"browser-mcp/internal/egress"
 	"browser-mcp/internal/testchrome"
 )
 
@@ -121,10 +120,7 @@ func newRig(t *testing.T) *rig {
 			}
 			return
 		case "/refused":
-			http.Error(w, egress.Refused, http.StatusForbidden)
-			return
-		case "/unreached":
-			http.Error(w, egress.Unreached, http.StatusBadGateway)
+			w.WriteHeader(http.StatusForbidden) // as the proxy does
 			return
 		case "/nothing":
 			w.WriteHeader(http.StatusNoContent)
