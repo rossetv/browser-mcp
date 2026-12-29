@@ -70,6 +70,23 @@ failed=$(printf '%s\n' "$config" | jq -r '
     (.volumes | to_entries[] | must((.value | keys) == ["name"]; "volume \(.key): not a plain volume"))
 ')
 
+# The host's port is a setting, and no value of it may open the gate beyond loopback.
+published() {
+    env -i PATH="$PATH" HOME="$HOME" BROWSER_MCP_PORT="$1" docker compose -f compose.yml \
+        --env-file test/example.env config --format json 2>/dev/null |
+        jq -r '.services.gate.ports[] | "\(.host_ip):\(.published):\(.target)"'
+}
+[ "$(published '')" = 127.0.0.1:8080:8080 ] ||
+    failed="$failed
+gate: not published on port 8080 by default"
+[ "$(published 9000)" = 127.0.0.1:9000:8080 ] ||
+    failed="$failed
+gate: BROWSER_MCP_PORT does not move the port on loopback"
+# Compose refusing the value prints nothing, which is as good.
+! published 0.0.0.0:80 | grep -qv '^127\.0\.0\.1:' ||
+    failed="$failed
+gate: BROWSER_MCP_PORT=0.0.0.0:80 opens it beyond loopback"
+
 # The default profile of Docker Engine 29.9.2 (github.com/moby/profiles, seccomp v0.2.4), as the
 # checksum of `jq -S -c . default.json`: no copy to keep, and no network to fetch one.
 default=e57021c16b3957ebd18a87e9cc18b401a0dd0e9cb8f35d077ee04f2fb601b559

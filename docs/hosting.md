@@ -112,14 +112,14 @@ docker compose ps
 
 The first start downloads Chrome from Google, over 100 MB. The services are healthy before that ends: Chrome is there
 once `docker compose logs updater` says `Chrome updated`. The only published
-port is `127.0.0.1:8080`, on the machine itself.
+port is `127.0.0.1:8080`, on the machine itself. If 8080 is taken, set `BROWSER_MCP_PORT` in `.env`.
 
 ## 6. Open the way in
 
 Make a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/)
 and run `cloudflared` on the machine itself (in a container of its own it would not reach that port). Then add a
-published application route: your host name, to the service `http://127.0.0.1:8080`. Adding the route creates the DNS
-record, so do it only once steps 1 and 2 are saved.
+published application route: your host name, to the service `http://127.0.0.1:8080` (or your `BROWSER_MCP_PORT`).
+Adding the route creates the DNS record, so do it only once steps 1 and 2 are saved.
 
 Check both doors:
 
@@ -144,12 +144,12 @@ cd browser-mcp
 git pull
 cd deploy
 docker compose pull
-docker compose exec gate /usr/local/bin/browser-mcp idle && docker compose up -d
+! docker compose ps --status running --services | grep -qx gate || docker compose exec gate /usr/local/bin/browser-mcp idle && docker compose up -d
 ```
 
-The last line does nothing while the browser is in use. With your own build, run `docker build -t browser-mcp ..` in
-place of the pull. Each update leaves the old image on the disk, about 1 GB: `docker image prune` removes every image
-that no longer has a name.
+The last line does nothing while the browser is in use, and starts the stack if `gate` is not running. With your own
+build, run `docker build -t browser-mcp ..` in place of the pull. Each update leaves the old image on the disk, about
+1 GB: `docker image prune` removes every image that no longer has a name.
 
 ## Your logins
 

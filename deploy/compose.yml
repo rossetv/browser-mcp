@@ -41,7 +41,7 @@ services:
       HTTPS_PROXY: *proxy
       NO_PROXY: browser
     # On this machine alone: put the tunnel or web server in front.
-    ports: ["127.0.0.1:8080:8080"]
+    ports: ["127.0.0.1:${BROWSER_MCP_PORT:-8080}:8080"]
     volumes: [data:/data]
     # Reading the largest page it takes needs about 160 MB: maxMessage in internal/cdp.
     mem_limit: 384m
