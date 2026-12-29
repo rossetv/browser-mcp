@@ -460,16 +460,16 @@ func (s *Site) stateFor(page string) wire.PageState {
 		}
 	case wire.HolderClaude:
 		address, clean := s.Where()
-		// An error page has Chrome's own address: the one asked for is what the page in front has.
-		failed := !clean && strings.HasPrefix(address, "chrome-error:") && browser.Page != nil && !browser.Page.Loaded
-		if address == "" || failed {
+		// Claude's tab may be behind one a page has opened. Of the clean window
+		// Chrome says nothing.
+		shown := !clean && front != ""
+		if shown {
 			address = front
 		}
 		// The page takes no address for "nothing open", which an empty tab is.
 		if address != "" && address != "about:blank" && !strings.HasPrefix(address, "chrome://new") {
 			m.Address, m.Clean = view.Address(address), clean
-			// The page in front is Claude's, unless that is in the clean window.
-			if !clean && address == front {
+			if shown {
 				m.Address = inFront(browser.Page)
 			} else if !clean && m.Address != nil {
 				m.Address.Secure = false

@@ -559,3 +559,23 @@ func TestClaudesPageThatDidNotLoadIsShownByTheAddressAskedFor(t *testing.T) {
 		return a["site"] == "harbourstays.example" && a["secure"] == false
 	})
 }
+
+func TestWhileClaudeHasControlTheAddressIsThatOfThePageShown(t *testing.T) {
+	s := newStack(t)
+	// A page has opened a tab by itself, and Claude's own is behind it.
+	s.setWhere("https://bayrooms.example/", false)
+	shows := func(page *wire.Page) { s.hand.set(func(w *wire.State) { w.Page = page }) }
+	at := func(site string, secure bool) func(map[string]any) bool {
+		return func(m map[string]any) bool {
+			a, _ := m["address"].(map[string]any)
+			return a != nil && a["site"] == site && a["secure"] == secure
+		}
+	}
+	shows(&wire.Page{URL: "https://harbourstays.example/", Loaded: true})
+	p := s.open("phone", "")
+	p.until("the page in front", at("harbourstays.example", true))
+	shows(&wire.Page{URL: "about:blank", Loaded: true})
+	p.until("nothing open", func(m map[string]any) bool { return m["address"] == nil })
+	shows(nil)
+	p.until("Claude's page, with no page known to be in front", at("bayrooms.example", false))
+}
