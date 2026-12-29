@@ -95,8 +95,9 @@ async function open(t, search = '') {
   Object.assign(el('stream'), { clientWidth: 390, clientHeight: 655 })
   el('stream').append(el('picture'))
   globalThis.viewers = []
+  const root = { clientHeight: 655 }
   Object.assign(globalThis, {
-    document: { getElementById: el, createElement: tag => new El(tag), activeElement: null },
+    document: { getElementById: el, createElement: tag => new El(tag), activeElement: null, documentElement: root },
     window: {},
     location: { protocol: 'https:', host: 'harbourstays.example', pathname: '/', search },
     history: { replaceState: (_, __, url) => { location.search = url.slice(1) } },
@@ -132,6 +133,14 @@ async function open(t, search = '') {
   const key = (k, more) => input().fire('keydown', { key: k, ...more })
   const sent = () => sockets.flatMap(s => s.sent).filter(m => m.t !== 'hello').map(({ n, ...m }) => m)
   const resize = height => { el('stream').clientHeight = height; resized.forEach(run => run()) }
+  // The window turned or reshaped: `above` is what stands over the picture.
+  const turn = (width, height, above = 0) => {
+    el('stream').clientWidth = width
+    el('stream').getBoundingClientRect = () => ({ left: 0, top: above })
+    root.clientHeight = height
+    resize(height - above)
+    pass(500)
+  }
   const press = (x, y, ms) => {
     const at = { pointerId: 1, clientX: x, clientY: y }
     el('stream').fire('pointerdown', at)
@@ -147,7 +156,7 @@ async function open(t, search = '') {
   }
   connect()
   const submit = () => el('entry').fire('submit')
-  return { el, sockets, socket, connect, submit, state, input, type, add, key, sent, resize, press, scroll, pass }
+  return { el, sockets, socket, connect, submit, state, input, type, add, key, sent, resize, turn, press, scroll, pass }
 }
 
 const field = (more = {}) => ({ kind: 'text', code: false, id: 1, x: 40, y: 200, w: 200, h: 40, ...more })
@@ -511,4 +520,69 @@ test('the locked screen says when an unlock did not work', async t => {
   assert.ok(!app.el('still').hidden && app.el('still').textContent.includes('still locked'))
   app.state(claude({ holder: 'locked' }))
   assert.ok(app.el('still').hidden)
+})
+
+// What a press of ours does to the focus of the field we type into.
+function focusing(app) {
+  const done = [], input = app.input()
+  for (const what of ['blur', 'focus']) {
+    const real = input[what]
+    input[what] = function () { done.push(what); real.call(this) }
+  }
+  return done
+}
+
+const pasteRefused = t => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { readText: () => Promise.reject(new Error('no')) } } })
+  t.after(() => Object.defineProperty(globalThis, 'navigator', before))
+}
+
+for (const [what, act] of [
+  ['a tap on the field', app => app.press(100, 170, 50)],
+  ['a press on the strip\'s words', app => app.el('ask').fire('click')],
+  ['a Paste the phone refuses', app => app.el('paste').fire('click')],
+]) {
+  test(`${what} lets a focused field go before it takes it again, so that iOS opens its keyboard`, async t => {
+    pasteRefused(t)
+    const app = await open(t)
+    app.state({ focused: field() })
+    const done = focusing(app)
+    act(app)
+    await new Promise(setImmediate)
+    assert.deepEqual(done, ['blur', 'focus'])
+    assert.ok(focused(app))
+  })
+}
+
+test('a word an input method is still composing is not cut by a press on the strip', async t => {
+  const app = await open(t)
+  app.state({ focused: field() })
+  app.input().fire('compositionstart')
+  app.type('ni')
+  const done = focusing(app)
+  app.el('ask').fire('click')
+  assert.deepEqual(done, ['focus'])
+  app.input().fire('compositionend')
+  app.el('ask').fire('click')
+  assert.deepEqual(done, ['focus', 'blur', 'focus'])
+})
+
+test('a turned phone sends the box the picture now has at full height', async t => {
+  const app = await open(t)
+  app.state()
+  app.turn(560, 390, 56)
+  assert.deepEqual(app.sent(), [{ t: 'size', w: 560, h: 334 }])
+  app.turn(390, 655, 56)
+  assert.deepEqual(app.sent().at(-1), { t: 'size', w: 390, h: 599 })
+})
+
+test('a keyboard that opens or closes changes the height alone, and nothing is sent', async t => {
+  const app = await open(t)
+  app.state({ focused: field() })
+  app.resize(300)
+  app.pass(500)
+  app.resize(655)
+  app.pass(500)
+  assert.deepEqual(app.sent(), [])
 })

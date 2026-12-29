@@ -395,6 +395,23 @@ func TestTheScreenTakesTheShapeOfThePageInControl(t *testing.T) {
 	s.eventually("the size of the page that took control", func() bool { return slices.Contains(sizes(), "size 1000x1674") })
 }
 
+func TestATurnedPhoneReshapesTheScreenOnlyUnderThePageInControl(t *testing.T) {
+	s := newStack(t)
+	turned := func(size string) bool { return slices.Contains(s.hand.seen(&s.hand.input), size) }
+	a := s.controlling("a")
+	b := s.openSized("b", 600, 900)
+	b.until("the first state", first)
+	// b has no control: its box is kept, and the screen left alone.
+	b.send(wire.PageMessage{T: "size", W: 900, H: 600, N: 2})
+	a.send(wire.PageMessage{T: "size", W: 560, H: 336})
+	// (336/560*500 = 300 px of page, 87 of Chrome's bars) x 2
+	s.eventually("the screen to turn", func() bool { return turned("size 1000x774") })
+	a.until("the new screen", func(m map[string]any) bool { return m["screen"].(map[string]any)["h"] == 300.0 })
+	if turned("size 1000x840") {
+		t.Error("a page without control reshaped the screen")
+	}
+}
+
 func TestChromeIsRestartedForANewerOneOnlyWhenNobodyUsesIt(t *testing.T) {
 	s := newStack(t)
 	restarted := func() bool { return slices.Contains(s.hand.seen(&s.hand.calls), "/restart") }

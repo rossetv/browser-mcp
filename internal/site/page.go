@@ -23,6 +23,7 @@ const (
 	outdatedFrom = 7 * 24 * time.Hour
 	maxMessage   = 256 << 10 // a long paste, as hand takes it
 	maxPageID    = 64
+	resized      = "size" // a page's message: its picture's box has a new width
 )
 
 // message is a page's message. Adds goes with give: the sites the page was last
@@ -135,8 +136,13 @@ func (s *Site) hello(c *client, m message, ready chan<- struct{}) {
 	if err := s.Wheel.Hello(c.ctx, c.page, m.Ask); err != nil {
 		s.Log.Warn("a link did not give control")
 	}
+	s.reshape(c)
+}
+
+// reshape fits the screen to the page's box, unless the browser is locked or
+// another page has control.
+func (s *Site) reshape(c *client) {
 	v := s.Wheel.View(c.page, nil)
-	// The screen is not reshaped under another page that has control.
 	if v.Holder == wire.HolderLocked || (v.Holder == wire.HolderPerson && !v.Mine) {
 		return
 	}
@@ -220,6 +226,10 @@ func (s *Site) carryOut(c *client, m message) {
 		}
 	case wire.Give:
 		s.give(c, m.Adds)
+	case resized:
+		c.box = [2]int{m.W, m.H}
+		s.reshape(c)
+		s.send(c, false)
 	case wire.Close, wire.Tap, wire.Scroll, wire.Down, wire.Move, wire.Up, wire.Text, wire.Key:
 		s.touch(c, m.PageMessage)
 	}

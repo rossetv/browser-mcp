@@ -7,6 +7,7 @@ import { edits, keyboardFor } from './typing.js'
 import { joined, view } from './view.js'
 
 const $ = id => document.getElementById(id)
+const TURNED = 300         // ms for a turned phone or a dragged window to come to rest
 const app = $('app'), live = $('live'), stream = $('stream'), picture = $('picture')
 
 const page = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
@@ -18,7 +19,8 @@ let pending = null         // 'take' or 'lock', until the gate answers
 let named = []             // the sites the line on screen names
 let stale = false          // the last failure still stands in the states that come
 let unsure = false         // what was typed or pressed last may not have arrived
-let size = null            // the picture's box at full height, which hello sends
+let size = null            // the picture's box at full height, which the gate shapes the screen to
+let turning = null
 let shift = 0, boxHeight = 0, aim = false
 let tapped = 0             // how far down the page the last tap was
 let did = ''               // the kind of the person's last touch or key, never what it held
@@ -103,6 +105,7 @@ function place() {
 /* Typing. */
 
 let input = field('input'), typed = ''
+let composing = false      // an input method is in the middle of a word
 
 function act(message) {
   did = message.t
@@ -114,6 +117,8 @@ function field(tag) {
   el.className = 'typing'
   el.setAttribute('aria-label', 'Type into the page')
   el.tabIndex = -1
+  el.addEventListener('compositionstart', () => { composing = true })
+  el.addEventListener('compositionend', () => { composing = false })
   el.addEventListener('input', () => {
     for (const edit of edits(typed, el.value)) act(edit)
     typed = el.value
@@ -141,6 +146,14 @@ function field(tag) {
 
 function forget() {
   input.value = typed = ''
+  composing = false
+}
+
+// For a press. iOS opens no keyboard for a field that already has the focus, so it is let go
+// first; not in the middle of a word, when the keyboard is open anyway.
+function wake() {
+  if (document.activeElement === input && !composing) input.blur()
+  input.focus({ preventScroll: true })
 }
 
 // iOS keeps the keyboard it has for a field that only changes, so a password would be typed on
@@ -215,7 +228,7 @@ const touch = createTouch({
       // A field already known opens the keyboard here, inside the tap itself. One in a frame does not say where it is.
       if (message.t === 'tap' && shown && (shown.w === undefined ||
         (message.x >= shown.x && message.x <= shown.x + shown.w && message.y >= shown.y && message.y <= shown.y + shown.h))) {
-        input.focus({ preventScroll: true })
+        wake()
       }
     }
     act(message)
@@ -383,10 +396,10 @@ $('paste').addEventListener('click', async () => {
   } catch {
     $('ask').textContent = 'Hold the field and choose Paste'
     hold()
-    input.focus({ preventScroll: true })
+    wake()
   }
 })
-$('ask').addEventListener('click', () => input.focus({ preventScroll: true }))
+$('ask').addEventListener('click', wake)
 
 function handedBack(address) {
   link.end()
@@ -413,18 +426,38 @@ function frame() {
 window.visualViewport?.addEventListener('resize', frame)
 window.visualViewport?.addEventListener('scroll', frame)
 frame()
+
+// The picture's box as it is with no keyboard over it: the layout viewport keeps its height under one.
+function fullBox() {
+  const w = stream.clientWidth
+  if (!w) return null
+  const above = stream.getBoundingClientRect().top - app.getBoundingClientRect().top
+  return { w, h: Math.round(document.documentElement.clientHeight - above) }
+}
+
+// A new width is a turned phone or a resized window. A keyboard changes the height alone.
+function reshape() {
+  const box = fullBox()
+  if (!box || box.w === size?.w) return
+  size = box
+  link.send({ t: 'size', ...size })
+}
+
 new ResizeObserver(() => {
   if (state && !live.hidden && !$('bar').hidden) drawAddress(view(state, connected, pending).address)
   place()
+  if (stream.clientWidth && stream.clientWidth !== size?.w) {
+    clearTimeout(turning)
+    turning = setTimeout(reshape, TURNED)
+  }
 }).observe(stream)
 
 const link = createLink({
   url: socketURL('/ws'),
   hello() {
-    // The screen is set from this once: a box shrunk by the keyboard must not be sent later.
-    // In control there is no strip under the picture, and a screen without the picture has no box.
-    const w = stream.clientWidth
-    if (w && size?.w !== w) size = { w, h: stream.clientHeight + $('entry').offsetHeight }
+    // A screen without the picture has no box.
+    const box = fullBox()
+    if (box && box.w !== size?.w) size = box
     return { page, ask, ...size }
   },
   receive(message) {
