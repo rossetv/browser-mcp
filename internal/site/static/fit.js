@@ -14,7 +14,7 @@ export function shiftFor({ field, box, page, typing }) {
 export function cutStart(before, fits) {
   for (let cut = 0; cut <= before.length; cut++) {
     const rest = before.slice(cut)
-    const shown = cut ? '…' + (rest === '.' ? '' : rest) : rest
+    const shown = cut ? '…' + rest.replace(/^\./, '') : rest
     if (fits(shown)) return shown
   }
   // The site's own name matters more than the mark of the cut.

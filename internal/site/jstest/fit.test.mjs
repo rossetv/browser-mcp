@@ -39,6 +39,7 @@ test('an address that fits is shown whole', () => {
   assert.equal(cutStart('accounts.', () => true), 'accounts.')
 })
 
-test('a sub-domain cut to nothing leaves no dot after the mark of the cut', () => {
+test('a cut that falls on a dot leaves none after the mark of the cut', () => {
+  assert.equal(cutStart('www.a.', s => s.length <= 4), '…a.')
   assert.equal(cutStart('www.', s => s.length <= 2), '…')
 })
