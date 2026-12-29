@@ -3,37 +3,45 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
 	"browser-mcp/internal/chromefiles"
+	"browser-mcp/internal/config"
 	"browser-mcp/internal/egress"
 	"browser-mcp/internal/hand"
 	"browser-mcp/internal/wire"
 )
 
 const usage = `usage: browser-mcp <command>
+  gate           serve the owner's page and Claude's tools
+  idle           succeed when nobody is using the browser
   hand           run the screen and Chrome
   native         pass the extension's messages to hand (Chrome starts this)
   egress         run the proxy that is the only way out
   update         fetch Chrome, then keep it up to date
-  health <what>  check hand, egress or update`
+  health <what>  check gate, hand, egress or update`
 
 // Replaced by tests, which hold what the egress command is started with.
 var serveEgress = egress.Run
 
-// handURL is hand on this machine, as its health check reaches it.
-var handURL = "http://127.0.0.1:7000"
+// Where the health checks reach each program on this machine.
+var (
+	handURL    = "http://127.0.0.1:7000"
+	selfURL    = "http://" + selfAddr
+	egressAddr = "127.0.0.1:" + egress.Port
+)
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
@@ -43,32 +51,48 @@ func main() {
 	case errors.Is(err, errUsage):
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
+	case errors.Is(err, errInUse):
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	case err != nil && !errors.Is(err, context.Canceled):
 		slog.Error("stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-var errUsage = errors.New("usage")
+var (
+	errUsage = errors.New("usage")
+	errInUse = errors.New("the browser is in use")
+)
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return errUsage
 	}
 	switch args[0] {
+	case "gate":
+		return serveGate(ctx)
+	case "idle":
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return ask(ctx, "/idle")
 	case "hand":
 		return hand.Run(ctx, hand.Options{})
 	case "native":
 		// Chrome adds arguments of its own, which are of no use.
 		return hand.Native(os.Stdin, os.Stdout)
 	case "egress":
-		return serveEgress(ctx, egressOptions(os.Getenv))
-	case "update":
-		o, err := updateOptions(os.Getenv)
+		o, err := config.LoadEgress()
 		if err != nil {
 			return err
 		}
-		return chromefiles.Run(ctx, o)
+		return serveEgress(ctx, o)
+	case "update":
+		hour, err := config.LoadUpdateHour()
+		if err != nil {
+			return err
+		}
+		return chromefiles.Run(ctx, chromefiles.Options{Hour: hour})
 	case "health":
 		if len(args) != 2 {
 			return errUsage
@@ -80,35 +104,12 @@ func run(ctx context.Context, args []string) error {
 	return errUsage
 }
 
-// egressOptions reads the proxy's settings. Options.Map stays empty: it sends
-// made-up names to any address, unjudged, and is for tests alone.
-func egressOptions(getenv func(string) string) egress.Options {
-	list := func(name string) []string {
-		return strings.FieldsFunc(getenv(name), func(r rune) bool { return r == ',' || r == ' ' })
-	}
-	return egress.Options{
-		Resolvers:    list("BROWSER_MCP_RESOLVER"),
-		BlockedSites: list("BROWSER_MCP_BLOCKED_SITES"),
-		BlockedHomes: list("BROWSER_MCP_BLOCKED_HOMES"),
-	}
-}
-
-func updateOptions(getenv func(string) string) (chromefiles.Options, error) {
-	o := chromefiles.Options{Hour: 4}
-	if s := getenv("BROWSER_MCP_UPDATE_HOUR"); s != "" {
-		hour, err := strconv.Atoi(s)
-		if err != nil || hour < 0 || hour > 23 {
-			return o, errors.New("BROWSER_MCP_UPDATE_HOUR must be an hour from 0 to 23")
-		}
-		o.Hour = hour
-	}
-	return o, nil
-}
-
 func health(ctx context.Context, what string) error {
 	switch what {
+	case "gate":
+		return ask(ctx, "/health")
 	case "egress":
-		return egress.Check(ctx)
+		return egressHealth(ctx)
 	case "update":
 		return chromefiles.Health(chromefiles.Options{})
 	case "hand":
@@ -138,6 +139,55 @@ func handHealth(ctx context.Context) error {
 	}
 	if s.Chrome == wire.ChromeDown {
 		return errors.New("chrome is down")
+	}
+	return nil
+}
+
+// ask puts a question to the gate running in this container.
+func ask(ctx context.Context, path string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, selfURL+path, nil)
+	if err != nil {
+		return err
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = res.Body.Close()
+	switch res.StatusCode {
+	case http.StatusOK:
+		return nil
+	case http.StatusConflict:
+		return errInUse
+	}
+	return fmt.Errorf("the gate answered %d", res.StatusCode)
+}
+
+// egressHealth passes once the proxy judges addresses. Until the blocked homes are looked up it
+// refuses everything, and an update would start only to fail.
+func egressHealth(ctx context.Context) error {
+	var d net.Dialer
+	c, err := d.DialContext(ctx, "tcp", egressAddr)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = c.Close() }()
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := c.SetDeadline(deadline); err != nil {
+			return err
+		}
+	}
+	// A name no resolver is asked for, so the answer is 502 unless everything is refused.
+	if _, err := io.WriteString(c, "CONNECT -.invalid:443 HTTP/1.1\r\nHost: -.invalid:443\r\n\r\n"); err != nil {
+		return err
+	}
+	res, err := http.ReadResponse(bufio.NewReader(c), &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		return err
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusBadGateway {
+		return errors.New("the proxy refuses everything: a blocked home is not looked up yet")
 	}
 	return nil
 }

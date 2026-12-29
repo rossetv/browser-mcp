@@ -46,18 +46,6 @@ COPY --chmod=755 image/test/native.py /usr/local/bin/browser-mcp
 RUN python3 -I /opt/test/allow.py
 USER 10001:10001
 
-# The first version's gate, to try from a phone on the same Wi-Fi: deploy/bare/try.sh.
-FROM build AS bare-build
-RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o /out/bare ./cmd/bare
-
-FROM base AS bare
-USER root
-RUN apt-get update && apt-get install -y --no-install-recommends qrencode && rm -rf /var/lib/apt/lists/*
-COPY --from=build /out/browser-mcp /usr/local/bin/browser-mcp
-COPY --from=bare-build /out/bare /usr/local/bin/bare
-USER 10001:10001
-ENTRYPOINT ["/usr/local/bin/bare"]
-
 FROM base
 COPY --from=build /out/browser-mcp /usr/local/bin/browser-mcp
 ENTRYPOINT ["/usr/local/bin/browser-mcp"]
