@@ -134,9 +134,16 @@ async function open(t, search = '') {
     pass(ms)
     el('stream').fire('pointerup', at)
   }
+  const scroll = (from, to) => {
+    const at = y => ({ pointerId: 1, clientX: 100, clientY: y })
+    el('stream').fire('pointerdown', at(from))
+    el('stream').fire('pointermove', at(to))
+    pass(200)
+    el('stream').fire('pointerup', at(to))
+  }
   connect()
   const submit = () => el('entry').fire('submit')
-  return { el, sockets, socket, connect, submit, state, input, type, add, key, sent, resize, press, pass }
+  return { el, sockets, socket, connect, submit, state, input, type, add, key, sent, resize, press, scroll, pass }
 }
 
 const field = (more = {}) => ({ kind: 'text', code: false, x: 40, y: 200, w: 200, h: 40, ...more })
@@ -190,29 +197,62 @@ test('a field that grows as it is typed in keeps its text, downward or upward', 
   assert.equal(app.input().value, 'one')
 })
 
-for (const key of ['Enter', 'Tab']) {
-  test(`a field reached with ${key} is brought above the keyboard`, async t => {
-    const app = await open(t)
-    app.state({ focused: field() })
-    globalThis.viewers[0].draw('page')
-    app.resize(300)
-    const before = app.el('picture').style.transform
-    clock += 5000
-    app.key(key)
-    app.state({ focused: field({ y: 700 }) })
-    assert.notEqual(app.el('picture').style.transform, before)
-  })
-}
-
-test('a field that only moved, as in a scroll, leaves the picture where it is', async t => {
+// A field above a keyboard that is open, and where the picture then stands.
+async function typingIn(t) {
   const app = await open(t)
   app.state({ focused: field() })
   globalThis.viewers[0].draw('page')
   app.resize(300)
-  const before = app.el('picture').style.transform
-  clock += 5000
+  return { app, at: () => app.el('picture').style.transform }
+}
+
+for (const key of ['Enter', 'Tab']) {
+  test(`a field reached with ${key} is brought above the keyboard, however slow the site`, async t => {
+    const { app, at } = await typingIn(t)
+    const before = at()
+    app.key(key)
+    app.pass(5000)
+    app.state({ focused: field({ y: 700 }) })
+    assert.notEqual(at(), before)
+  })
+}
+
+test('a field the site moves on to by itself is brought above the keyboard', async t => {
+  const { app, at } = await typingIn(t)
+  const before = at()
+  app.type('1')
   app.state({ focused: field({ y: 700 }) })
-  assert.equal(app.el('picture').style.transform, before)
+  assert.notEqual(at(), before)
+})
+
+test('the person\'s own scroll leaves the picture where it is, until they type again', async t => {
+  const { app, at } = await typingIn(t)
+  const before = at()
+  app.scroll(200, 100)
+  app.state({ focused: field({ y: 700 }) })
+  assert.equal(at(), before)
+  app.type('a')
+  app.state({ focused: field({ y: 710 }) })
+  assert.notEqual(at(), before)
+})
+
+test('a new field is brought above the keyboard after a scroll too', async t => {
+  const { app, at } = await typingIn(t)
+  const before = at()
+  app.scroll(200, 100)
+  app.state({ focused: field({ kind: 'password', y: 700 }) })
+  assert.notEqual(at(), before)
+})
+
+test('a keyboard put away stays away when the site moves the field, until a press', async t => {
+  const { app } = await typingIn(t)
+  app.type('a')
+  app.input().blur()
+  app.state({ focused: field({ y: 300 }) })
+  assert.ok(!focused(app))
+  app.press(100, 600, 50)
+  app.state({ focused: field({ y: 700 }) })
+  assert.ok(focused(app))
 })
 
 test('a field of another kind gets a fresh one of ours, focused, and drops the old one', async t => {

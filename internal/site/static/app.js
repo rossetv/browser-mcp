@@ -19,8 +19,8 @@ let named = []             // the sites the line on screen names
 let stale = false          // the last failure still stands in the states that come
 let size = null            // the picture's box at full height, which hello sends
 let shift = 0, boxHeight = 0, aim = false
-let tapped = { at: -Infinity, y: 0 }
-let stepped = -Infinity    // when Enter or Tab last asked for the next field
+let tapped = 0             // how far down the page the last tap was
+let did = ''               // the kind of the person's last touch or key, never what it held
 
 const scale = () => stream.clientWidth / (state?.screen?.w || 500)
 const bars = () => (state?.bars || 0) * scale()
@@ -88,8 +88,8 @@ function place() {
   boxHeight = box
   const k = scale()
   const pageHeight = Math.max(0, ...Array.from(picture.children, el => el.offsetHeight - bars()))
-  const field = shown && { y: (shown.y ?? tapped.y) * k, h: (shown.h || 0) * k }
-  // Only at a new field, a tap or a new box: a scroll of the person's own is left alone.
+  const field = shown && { y: (shown.y ?? tapped) * k, h: (shown.h || 0) * k }
+  // Only at a new field, one that moved or a new box: a scroll of the person's own is left alone.
   if (!field) shift = 0
   else if (aim || resized) {
     shift = shiftFor({ field, box, page: pageHeight, typing: !!size && box < size.h - 150 })
@@ -103,16 +103,26 @@ function place() {
 
 let input = field('input'), typed = ''
 
+function act(message) {
+  did = message.t
+  link.send(message)
+}
+
 function field(tag) {
   const el = document.createElement(tag)
   el.className = 'typing'
   el.setAttribute('aria-label', 'Type into the page')
   el.tabIndex = -1
   el.addEventListener('input', () => {
-    for (const edit of edits(typed, el.value)) link.send(edit)
+    for (const edit of edits(typed, el.value)) act(edit)
     typed = el.value
     if (el.classList.contains('hold')) release()
   })
+  const press = (e, k) => {
+    e.preventDefault()
+    act({ t: 'key', k })
+    forget()
+  }
   el.addEventListener('keydown', e => {
     // Safari's Enter that confirms an input method's candidate says only 229.
     if (e.isComposing || e.keyCode === 229) return
@@ -120,11 +130,7 @@ function field(tag) {
     const passed = ['Enter', 'Tab', 'Escape'].includes(k) ||
       // Ours is empty but the page's field may not be, or the cursor moves off what we know.
       (k === 'Backspace' && !el.value) || k === 'ArrowLeft' || k === 'ArrowRight'
-    if (!passed) return
-    e.preventDefault()
-    link.send({ t: 'key', k })
-    forget()
-    if (k === 'Enter' || k === 'Tab') stepped = performance.now()
+    if (passed) press(e, k)
   })
   stream.append(el)
   return el
@@ -155,7 +161,7 @@ function hold() {
   // Property by property: a content policy of 'self' refuses a whole style written at once.
   Object.assign(input.style, at
     ? { left: `${at.x}px`, top: `${at.y}px`, width: `${at.w}px`, height: `${at.h}px` }
-    : { top: `${tapped.y * k - shift - 16}px` })
+    : { top: `${tapped * k - shift - 16}px` })
 }
 
 function release() {
@@ -166,7 +172,6 @@ function release() {
 
 function follow(focused) {
   const fresh = !!focused && (!shown || shown.kind !== focused.kind || shown.code !== focused.code)
-  const justTapped = performance.now() - tapped.at < 1500
   // Another field of the same kind starts further along or lower. One that only grew keeps its left edge and top or foot.
   const moved = !!focused && !!shown && !fresh &&
     (shown.x !== focused.x || (shown.y !== focused.y && shown.y + shown.h !== focused.y + focused.h))
@@ -181,10 +186,10 @@ function follow(focused) {
     forget()
   }
   shown = focused
-  if (focused && (fresh || justTapped || (moved && performance.now() - stepped < 1500))) {
-    aim = true
-    input.focus({ preventScroll: true })
-  }
+  if (!fresh && !moved) return
+  if (fresh || (did !== 'scroll' && did !== 'move')) aim = true
+  // A keyboard the person put away stays away until they press on a field again.
+  if (fresh || ['tap', 'down', 'up'].includes(did)) input.focus({ preventScroll: true })
 }
 
 /* Touch. */
@@ -200,7 +205,7 @@ const touch = createTouch({
   send(message) {
     // A press that is held moves the browser's cursor as a tap does.
     if (message.t === 'tap' || message.t === 'down') {
-      tapped = { at: performance.now(), y: message.y }
+      tapped = message.y
       // The browser's cursor may move, so what we typed no longer says what is before it.
       forget()
       release()
@@ -210,7 +215,7 @@ const touch = createTouch({
         input.focus({ preventScroll: true })
       }
     }
-    link.send(message)
+    act(message)
   },
 })
 
@@ -364,7 +369,7 @@ $('close').addEventListener('click', () => {
 $('paste').addEventListener('click', async () => {
   try {
     const s = await navigator.clipboard.readText()
-    if (s) link.send({ t: 'text', s })
+    if (s) act({ t: 'text', s })
     forget()
   } catch {
     $('ask').textContent = 'Hold the field and choose Paste'
