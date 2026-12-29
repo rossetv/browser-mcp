@@ -287,3 +287,12 @@ func TestSizeOffersExtendedDesktopSizeBeforeAsking(t *testing.T) {
 		0, 0, 0, 0, 0, 0, 0, 0, 3, 232, 6, 238, 0, 0, 0, 0,
 	})
 }
+
+// A phone turned sideways leaves about 200 px for the picture, which must hold the whole page.
+func TestAPageAsLowAsATurnedPhonesBoxIsNotCut(t *testing.T) {
+	h := newHand(t)
+	got, err := h.in.Size(t.Context(), 560, 170)
+	if err != nil || got != (wire.Screen{W: 500, H: 152}) {
+		t.Fatalf("Size = %+v, %v", got, err)
+	}
+}

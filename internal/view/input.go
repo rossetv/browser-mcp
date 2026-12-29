@@ -23,8 +23,9 @@ const (
 	// The screen has two of its pixels to each CSS px.
 	scale = 2
 	// width is the page's width in CSS px, the narrowest Chrome goes.
-	width                = 500
-	minHeight, maxHeight = 300, 2000
+	width = 500
+	// A page no higher than 150 lies whole in the box of a phone held sideways, less its bars and a strip.
+	minHeight, maxHeight = 150, 2000
 	// notch is the distance in CSS px that one click of the wheel scrolls.
 	notch = 120
 	// maxScroll bounds what one message can ask for.

@@ -20,6 +20,7 @@ let named = []             // the sites the line on screen names
 let stale = false          // the last failure still stands in the states that come
 let unsure = false         // what was typed or pressed last may not have arrived
 let size = null            // the picture's box at full height, which the gate shapes the screen to
+let stripsInSize = 0       // the height of the strips that size leaves out
 let turning = null
 let shift = 0, boxHeight = 0, aim = false
 let tapped = 0             // how far down the page the last tap was
@@ -435,29 +436,51 @@ function fullBox() {
   return { w, h: Math.round(document.documentElement.clientHeight - above) }
 }
 
-// A new width is a turned phone or a resized window. A keyboard changes the height alone.
-function reshape() {
-  const box = fullBox()
-  if (!box || box.w === size?.w) return
+// The strips over the picture. The one under it comes with the keyboard, and is not counted.
+const stripHeight = () => $('second').offsetHeight + $('first').offsetHeight + $('unsure').offsetHeight
+
+// The box the screen should now have, or null where the one it has still holds. A new width is a
+// turned phone or a resized window. A strip counts for itself alone: the height is not read
+// again, as some browsers lower it under a keyboard.
+function newBox() {
+  const w = stream.clientWidth
+  if (!w) return null
+  if (w !== size?.w) return fullBox()
+  const taller = stripHeight() - stripsInSize
+  return taller ? { w, h: size.h - taller } : null
+}
+
+function keepBox(box) {
   size = box
+  stripsInSize = stripHeight()
+}
+
+function soon() {
+  clearTimeout(turning)
+  turning = setTimeout(reshape, TURNED)
+}
+
+function reshape() {
+  // The page under a finger must not move.
+  if (touch.held()) return soon()
+  const box = newBox()
+  if (!box) return
+  keepBox(box)
   link.send({ t: 'size', ...size })
 }
 
 new ResizeObserver(() => {
   if (state && !live.hidden && !$('bar').hidden) drawAddress(view(state, connected, pending).address)
   place()
-  if (stream.clientWidth && stream.clientWidth !== size?.w) {
-    clearTimeout(turning)
-    turning = setTimeout(reshape, TURNED)
-  }
+  if (newBox()) soon()
 }).observe(stream)
 
 const link = createLink({
   url: socketURL('/ws'),
   hello() {
     // A screen without the picture has no box.
-    const box = fullBox()
-    if (box && box.w !== size?.w) size = box
+    const box = newBox()
+    if (box) keepBox(box)
     return { page, ask, ...size }
   },
   receive(message) {

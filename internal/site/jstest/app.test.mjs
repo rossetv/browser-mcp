@@ -586,3 +586,45 @@ test('a keyboard that opens or closes changes the height alone, and nothing is s
   app.pass(500)
   assert.deepEqual(app.sent(), [])
 })
+
+// A strip over the picture, as high as given, or gone at 0.
+function strip(app, id, height) {
+  Object.defineProperty(app.el(id), 'offsetHeight', { configurable: true, value: height })
+  app.resize(655 - height)
+  app.pass(500)
+}
+
+for (const id of ['second', 'first', 'unsure']) {
+  test(`the screen follows the "${id}" strip that comes over the picture, and again when it goes`, async t => {
+    const app = await open(t)
+    app.state()
+    strip(app, id, 57)
+    strip(app, id, 0)
+    assert.deepEqual(app.sent(), [{ t: 'size', w: 390, h: 598 }, { t: 'size', w: 390, h: 655 }])
+  })
+}
+
+test('a strip that comes while a keyboard is up counts for itself alone', async t => {
+  const app = await open(t)
+  app.state({ focused: field() })
+  // Some browsers shrink the layout viewport under a keyboard too.
+  globalThis.document.documentElement.clientHeight = 300
+  app.resize(300)
+  app.pass(500)
+  assert.deepEqual(app.sent(), [])
+  strip(app, 'second', 57)
+  assert.deepEqual(app.sent(), [{ t: 'size', w: 390, h: 598 }])
+})
+
+test('the screen is not reshaped under a finger that is down', async t => {
+  const app = await open(t)
+  app.state()
+  const at = { pointerId: 1, clientX: 100, clientY: 200 }
+  app.el('stream').fire('pointerdown', at)
+  strip(app, 'second', 57)
+  app.pass(2000)
+  assert.ok(!app.sent().some(m => m.t === 'size'))
+  app.el('stream').fire('pointerup', at)
+  app.pass(500)
+  assert.deepEqual(app.sent().at(-1), { t: 'size', w: 390, h: 598 })
+})

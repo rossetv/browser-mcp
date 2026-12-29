@@ -43,6 +43,7 @@ export function createTouch({ send, toPage, scale, now = () => performance.now()
   }
 
   return {
+    held: () => !!finger,
     down(p) {
       // A second finger is nobody's gesture.
       if (finger) return this.cancel()
