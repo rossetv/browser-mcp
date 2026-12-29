@@ -18,3 +18,7 @@ regexes = [
   '''(?i)^git@github\.com$''',
   '''(?i)^support@github\.com$''',
 ]
+
+[[rules.allowlists]]
+description = "upstream authors in the copyright lines of a vendored file that stays as published"
+paths = ['''^internal/site/static/novnc/core/crypto/des\.js$''']
