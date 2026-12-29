@@ -213,6 +213,18 @@ test('a field that only moved, as in a scroll, leaves the picture where it is', 
   assert.equal(app.el('picture').style.transform, before)
 })
 
+test('a field of another kind gets a fresh one of ours, focused, the old one emptied first', async t => {
+  const app = await open(t)
+  app.state({ focused: field() })
+  const old = app.input()
+  app.type('one')
+  app.state({ focused: field({ kind: 'password', y: 300 }) })
+  assert.notEqual(app.input(), old)
+  assert.ok(focused(app))
+  assert.equal(old.parent, null)
+  assert.equal(old.value, '')
+})
+
 test('the Enter that confirms an input method candidate is not sent on', async t => {
   const app = await open(t)
   app.state({ focused: field() })

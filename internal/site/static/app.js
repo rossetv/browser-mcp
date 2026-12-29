@@ -131,17 +131,19 @@ function forget() {
   input.value = typed = ''
 }
 
+// iOS keeps the keyboard it has for a field that only changes, so a password would be typed on
+// one that suggests words. Each kind gets a new field, focused before the old one goes.
 function configure(focused) {
-  const tag = focused.kind === 'lines' ? 'TEXTAREA' : 'INPUT'
-  input.blur()
-  if (input.tagName !== tag) {
-    input.remove()
-    input = field(tag.toLowerCase())
-  }
+  const old = input, lines = focused.kind === 'lines'
+  // Emptied first: iOS offers to keep a password that leaves the page inside its field.
+  old.value = ''
+  input = field(lines ? 'textarea' : 'input')
   for (const [name, value] of Object.entries(keyboardFor(focused))) {
-    if (name !== 'type' || tag === 'INPUT') input.setAttribute(name, value)
+    if (name !== 'type' || !lines) input.setAttribute(name, value)
   }
   forget()
+  input.focus({ preventScroll: true })
+  old.remove()
 }
 
 // Where the page's field is, so that holding it offers the phone's Paste.
