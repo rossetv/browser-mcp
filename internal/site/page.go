@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -18,7 +17,7 @@ import (
 
 const (
 	resend       = 10 * time.Second
-	look         = time.Second // how often Claude's address is looked at
+	look         = 100 * time.Millisecond // how often Claude's page is looked at
 	writeLimit   = 10 * time.Second
 	outdatedFrom = 7 * 24 * time.Hour
 	maxMessage   = 256 << 10 // a long paste, as hand takes it
@@ -461,7 +460,8 @@ func (s *Site) stateFor(page string) wire.PageState {
 	}
 	var front string
 	if browser.Page != nil {
-		front, m.Popup = browser.Page.URL, browser.Page.Popup
+		front = browser.Page.URL
+		m.Popup = browser.Page.Popup && !s.Drive.Opened(browser.Page.Target)
 	}
 	switch v.Holder {
 	case wire.HolderPerson:
@@ -470,21 +470,16 @@ func (s *Site) stateFor(page string) wire.PageState {
 			m.Back = v.Mine && browser.Page.Back
 		}
 	case wire.HolderClaude:
-		address, clean := s.Where()
-		// Claude's tab may be behind one a page has opened. Of the clean window
-		// Chrome says nothing.
-		shown := !clean && front != ""
-		if shown {
-			address = front
-		}
-		// The page takes no address for "nothing open", which an empty tab is.
-		if address != "" && address != "about:blank" && !strings.HasPrefix(address, "chrome://new") {
-			m.Address, m.Clean = view.Address(address), clean
-			if shown {
-				m.Address = inFront(browser.Page)
-			} else if !clean && m.Address != nil {
-				m.Address.Secure = false
+		claudes, clean := s.Drive.Front()
+		// Of the clean window Chrome says nothing, and of its own it knows best.
+		if !clean {
+			claudes.Loaded = false
+			if front != "" {
+				claudes = *browser.Page
 			}
+		}
+		if claudes.URL != "" {
+			m.Address, m.Clean = inFront(&claudes), clean
 		}
 	}
 	return m

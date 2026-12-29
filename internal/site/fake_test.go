@@ -129,7 +129,7 @@ type fakeHand struct {
 
 func newFakeHand() *fakeHand {
 	return &fakeHand{
-		state:   wire.State{Chrome: wire.ChromeUp, Version: "1", Newest: "1", Page: &wire.Page{URL: front}, Bars: 87},
+		state:   wire.State{Chrome: wire.ChromeUp, Version: "1", Newest: "1", Page: &wire.Page{URL: front, Loaded: true}, Bars: 87},
 		changed: make(chan struct{}), held: map[string]chan struct{}{}, broken: map[string]bool{},
 		arrived: make(chan string, 16),
 	}
@@ -309,15 +309,28 @@ type stack struct {
 	hand  *fakeHand
 	clock *clock
 
-	mu    sync.Mutex
-	where string
-	clean bool
+	mu     sync.Mutex
+	where  wire.Page
+	clean  bool
+	opened string // the tab in which Claude opened an address
 }
 
 func (s *stack) setWhere(url string, clean bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.where, s.clean = url, clean
+	s.where, s.clean = wire.Page{URL: url, Loaded: true}, clean
+}
+
+func (s *stack) Front() (wire.Page, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.where, s.clean
+}
+
+func (s *stack) Opened(target string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return target == s.opened
 }
 
 func newStack(t *testing.T) *stack {
@@ -332,12 +345,7 @@ func newStack(t *testing.T) *stack {
 	s.url = "http://" + server.Listener.Addr().String()
 	site, err := New(Options{
 		URL: s.url, Access: access.New(team, audiences, owner), Wheel: s.wheel, Hand: client,
-		Where: func() (string, bool) {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			return s.where, s.clean
-		},
-		Log: slog.New(slog.DiscardHandler),
+		Drive: s, Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatal(err)

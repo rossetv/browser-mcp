@@ -143,7 +143,7 @@ func (d *Driver) activate(ctx context.Context, l *link, p *page) error {
 	d.current = p.id
 	d.tabOf(p.id).earlier = false
 	d.mu.Unlock()
-	return l.c.Browser().ActivateTarget(ctx, p.id)
+	return d.raise(ctx, l, p.id)
 }
 
 // act runs one act on the page shown, and reads the page once it has settled.

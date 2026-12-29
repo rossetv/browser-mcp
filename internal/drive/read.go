@@ -61,7 +61,7 @@ func (d *Driver) Read(ctx context.Context, part int) (string, error) {
 		return "", err
 	}
 	// The person watches the tab that is in front.
-	if err := l.c.Browser().ActivateTarget(ctx, p.id); err != nil {
+	if err := d.raise(ctx, l, p.id); err != nil {
 		return "", err
 	}
 	d.mu.Lock()

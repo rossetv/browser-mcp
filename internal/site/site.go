@@ -31,10 +31,17 @@ type Options struct {
 	Access *access.Checker
 	Wheel  *wheel.Wheel
 	Hand   *handclient.Client
-	// Where is the address of Claude's page and whether that is in the clean
-	// window, "" when not known. It must not block.
-	Where func() (address string, clean bool)
-	Log   *slog.Logger
+	Drive  Drive
+	Log    *slog.Logger
+}
+
+// Drive is what Claude's side knows of the tabs. Neither call may block.
+type Drive interface {
+	// Front is the page on the screen while Claude has control, and whether that is
+	// in the clean window. Its address is "" when not known.
+	Front() (page wire.Page, clean bool)
+	// Opened says Claude opened an address in the tab with DevTools' name target.
+	Opened(target string) bool
 }
 
 // Site serves the page. Run must be running beside it.

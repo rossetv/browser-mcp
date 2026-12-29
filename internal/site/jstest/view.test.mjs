@@ -41,9 +41,18 @@ test('a lost connection is told before a lock, and a lock before Chrome starting
   assert.equal(view(state({ chrome: 'down' }), true).screen, 'starting')
 })
 
-test('nothing is said to be open only while Claude has control', () => {
-  assert.equal(view(state({ holder: 'claude', mine: false, address: null }), true).screen, 'nothing')
-  assert.equal(view(state({ address: null }), true).screen, 'live')
+test('nothing is said to be open only over an empty tab while Claude has control', () => {
+  const claudes = { holder: 'claude', mine: false }
+  for (const site of ['chrome:', 'about:blank']) {
+    const address = { before: '', site, after: '', secure: false }
+    assert.equal(view(state({ ...claudes, address }), true).screen, 'nothing')
+    assert.equal(view(state({ address }), true).screen, 'live')
+    assert.equal(view(state({ ...claudes, address }), true, 'take').address, 'No page open')
+  }
+  // As when Chrome has just started again: which page is in front is not known yet.
+  const unknown = view(state({ ...claudes, address: null }), true)
+  assert.equal(unknown.screen, 'live')
+  assert.equal(unknown.address, 'Checking the address')
 })
 
 test('in control of an empty tab an address can be typed, and nowhere else in control', () => {

@@ -1,0 +1,6 @@
+<!doctype html><title>Opener</title>
+<p>Forty rooms by the harbour, each with a bed, a desk and a view.</p>
+<script>
+let opened
+fetch('/when').then(() => { opened = open('', '_blank'); return fetch('/when') }).then(() => { opened.location = '/next' })
+</script>

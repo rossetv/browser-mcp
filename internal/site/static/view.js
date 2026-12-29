@@ -23,12 +23,12 @@ export function view(state, connected, pending) {
     : taking ? 'Taking control.'
     : state.holder === 'person' ? 'In use on your other page.'
     : bad || (claude ? 'Live. Claude has control.' : '')
+  const blank = claude && /^(about|chrome):/.test(state.address?.site || '')
   const second = mine && !!state.popup
   // Chrome's own pages have a scheme where a web page has its site.
   const empty = mine && !second && /^[a-z-]+:/.test(state.address?.site || '')
   const shared = { ...bare, off: !!pending, entry: claude || empty }
-  // With Claude in control, no address means that no page is open.
-  if (claude && !state.address && !taking) return { ...shared, screen: 'nothing', who: bad, bad: !!bad }
+  if (claude && blank && !taking) return { ...shared, screen: 'nothing', who: bad, bad: !!bad }
   return {
     ...shared,
     control: mine,
@@ -37,7 +37,7 @@ export function view(state, connected, pending) {
     watch: !mine,
     // Chrome's own address for a page that did not load says nothing to anybody.
     address: state.address?.site === 'chrome-error:' ? 'Page did not load'
-      : empty ? 'No page open' : state.address || 'Checking the address',
+      : empty || blank ? 'No page open' : state.address || 'Checking the address',
     who,
     bad: stuck || (!taking && !!bad),
     give: mine,

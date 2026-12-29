@@ -53,7 +53,7 @@ func newGate(cfg config.Gate, state, handURL string) (*gate, error) {
 	checker := access.New(cfg.Team,
 		map[access.Part]string{access.Site: cfg.AudienceSite, access.MCP: cfg.AudienceMCP}, cfg.Owner)
 
-	s, err := site.New(site.Options{URL: cfg.Site, Access: checker, Wheel: w, Hand: hc, Where: d.Where})
+	s, err := site.New(site.Options{URL: cfg.Site, Access: checker, Wheel: w, Hand: hc, Drive: d})
 	if err != nil {
 		return nil, err
 	}

@@ -354,7 +354,12 @@ func TestWhatThePageIsTold(t *testing.T) {
 		return a["site"] == "harbourstays.example" && m["clean"] == false
 	})
 	s.hand.set(func(w *wire.State) { w.Page = &wire.Page{URL: "chrome://newtab/"} })
-	p.until("nothing open", func(m map[string]any) bool { return m["address"] == nil })
+	p.until("an empty tab", func(m map[string]any) bool {
+		a, _ := m["address"].(map[string]any)
+		return a["site"] == "chrome:"
+	})
+	s.hand.set(func(w *wire.State) { w.Page = nil })
+	p.until("no page known", func(m map[string]any) bool { return m["address"] == nil })
 
 	p.send(wire.PageMessage{T: wire.Take})
 	m = p.until("control", mine)
@@ -493,7 +498,7 @@ func TestAHandBackAddsOnlyWhatThePageShowed(t *testing.T) {
 	s := newStack(t)
 	p := s.controlling("phone")
 	// The site moved between the last state and the press.
-	s.hand.set(func(st *wire.State) { st.Page = &wire.Page{URL: "https://bayrooms.example/"} })
+	s.hand.set(func(st *wire.State) { st.Page = &wire.Page{URL: "https://bayrooms.example/", Loaded: true} })
 	p.sendRaw(`{"t":"give","adds":["harbourstays.example"]}`)
 	p.until("given", func(m map[string]any) bool { return m["t"] == wire.GivenType })
 	if s.wheel.Added("bayrooms.example") {
@@ -584,6 +589,40 @@ func TestClaudesPageThatDidNotLoadIsShownByTheAddressAskedFor(t *testing.T) {
 	})
 }
 
+func TestATabThatClaudeOpenedAnAddressInIsNoSecondPage(t *testing.T) {
+	s := newStack(t)
+	p := s.controlling("phone")
+	shows := func(target string) {
+		s.hand.set(func(w *wire.State) { w.Page = &wire.Page{URL: front, Popup: true, Target: target, Loaded: true} })
+	}
+	popup := func(is bool) func(map[string]any) bool {
+		return func(m map[string]any) bool { return m["popup"] == is }
+	}
+	shows("opened by a page")
+	p.until("a second page", popup(true))
+	s.mu.Lock()
+	s.opened = "gone on in"
+	s.mu.Unlock()
+	shows("gone on in")
+	p.until("no second page", popup(false))
+}
+
+func TestTheBarFollowsClaudeAtOnce(t *testing.T) {
+	s := newStack(t)
+	s.setWhere("https://harbourstays.example/", true)
+	p := s.open("phone", "")
+	at := func(site string) func(map[string]any) bool {
+		return func(m map[string]any) bool {
+			a, _ := m["address"].(map[string]any)
+			return a["site"] == site
+		}
+	}
+	p.until("the first page", at("harbourstays.example"))
+	s.setWhere("https://bayrooms.example/", true)
+	s.clock.advance(100 * time.Millisecond)
+	p.until("the next one", at("bayrooms.example"))
+}
+
 func TestWhileClaudeHasControlTheAddressIsThatOfThePageShown(t *testing.T) {
 	s := newStack(t)
 	// A page has opened a tab by itself, and Claude's own is behind it.
@@ -599,7 +638,7 @@ func TestWhileClaudeHasControlTheAddressIsThatOfThePageShown(t *testing.T) {
 	p := s.open("phone", "")
 	p.until("the page in front", at("harbourstays.example", true))
 	shows(&wire.Page{URL: "about:blank", Loaded: true})
-	p.until("nothing open", func(m map[string]any) bool { return m["address"] == nil })
+	p.until("an empty tab", at("about:blank", false))
 	shows(nil)
 	p.until("Claude's page, with no page known to be in front", at("bayrooms.example", false))
 }

@@ -21,6 +21,7 @@ import (
 	"browser-mcp/internal/cdp"
 	"browser-mcp/internal/egress"
 	"browser-mcp/internal/view"
+	"browser-mcp/internal/wire"
 )
 
 // Options is what a Driver is made with.
@@ -238,6 +239,8 @@ type page struct {
 	opener      string
 	s           *cdp.Session
 	url         string // of the committed document, "" until there is one
+	failed      string // the address that Chrome shows an error page of its own for
+	loaded      bool   // the document was seen to load, and is no error page
 	loading     bool
 	dialog      *dialog
 	opening     chan struct{} // closed while a dialog is open
@@ -404,6 +407,10 @@ func (d *Driver) setup(ctx context.Context, l *link, s *cdp.Session) error {
 	if p.opener != "" && p.opener == d.current {
 		d.opened = p.id
 	}
+	// A page opens another in front of itself, but not in front of the other window.
+	if top := l.pages[d.top]; p.opener != "" && s.Waiting && top != nil && top.context == p.context {
+		d.top = p.id
+	}
 	d.mu.Unlock()
 	if err := s.FetchEnable(ctx, cdp.FetchPattern{URLPattern: "*", ResourceType: "Document"}); err != nil {
 		return err
@@ -502,6 +509,7 @@ func (d *Driver) event(l *link, e cdp.Event) {
 			Loader   string `json:"loaderId"`
 			URL      string `json:"url"`
 			Fragment string `json:"urlFragment"`
+			Failed   string `json:"unreachableUrl"`
 		} `json:"frame"`
 		URL     string `json:"url"`
 		Type    string `json:"type"`
@@ -529,6 +537,7 @@ func (d *Driver) event(l *link, e cdp.Event) {
 		if m.Frame.ID == id && m.Frame.ParentID == "" {
 			before := p.url
 			p.url = m.Frame.URL + m.Frame.Fragment
+			p.failed, p.loaded = m.Frame.Failed, m.Frame.Failed == ""
 			d.left(id, m.Frame.Loader)
 			d.passed(p, p.url) // the site's own worker may have answered it
 			// A load that began before this connection is the person's.
@@ -1108,6 +1117,17 @@ func (d *Driver) pick(ctx context.Context, l *link) (*page, error) {
 	return d.pageOf(ctx, l, pick)
 }
 
+// raise brings a tab to the front of the screen.
+func (d *Driver) raise(ctx context.Context, l *link, id string) error {
+	err := l.c.Browser().ActivateTarget(ctx, id)
+	if err == nil {
+		d.mu.Lock()
+		d.top = id
+		d.mu.Unlock()
+	}
+	return err
+}
+
 // frame is a document of a session.
 type frame struct {
 	ID       string `json:"id"`
@@ -1230,6 +1250,49 @@ func (d *Driver) Where() (address string, clean bool) {
 	return p.url, d.isClean(p.context)
 }
 
+// Front is the page on the screen, which one that a page has opened may cover
+// Claude's with, and whether it is in the clean window. Its address is "" when not
+// known. It never waits.
+func (d *Driver) Front() (page wire.Page, clean bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	l := d.live()
+	if l == nil {
+		return page, false
+	}
+	p := l.pages[d.top]
+	// A blank page is of the one that opened it, and one that closes gives way to it.
+	for p != nil && p.opener != "" && (p.over() || p.url == "" || isBlank(p.url)) {
+		p = l.pages[p.opener]
+	}
+	if p == nil || p.over() {
+		p = l.pages[d.current]
+	}
+	if p == nil {
+		return page, false
+	}
+	return wire.Page{URL: cmp.Or(p.failed, p.url), Loaded: p.loaded}, d.isClean(p.context)
+}
+
+// over says a page is gone, or about to be.
+func (p *page) over() bool {
+	select {
+	case <-p.s.Gone():
+		return true
+	default:
+		return p.closing
+	}
+}
+
+// Opened says Claude opened an address in the tab with this target id, so that it
+// is no longer the page that another one opened. It never waits.
+func (d *Driver) Opened(target string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	t := d.tabs[target]
+	return t != nil && t.opened
+}
+
 // Tab is the address of the page Claude is on, and the target id of its tab,
 // which is "" in the clean window: that is no tab for the person. It waits only
 // where the connection was cut since, and must be made again to know.
@@ -1306,7 +1369,7 @@ func (d *Driver) Attach(ctx context.Context, target string) error {
 	if slices.ContainsFunc(web, func(t cdp.TargetInfo) bool { return t.TargetID == target }) {
 		left = target
 		// A page may have opened another in front of it since.
-		if err := l.c.Browser().ActivateTarget(ctx, left); err != nil {
+		if err := d.raise(ctx, l, left); err != nil {
 			return err
 		}
 	}
