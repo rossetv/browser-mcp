@@ -87,32 +87,56 @@ func TestAnAddressTypedInControlIsOpenedAndAdded(t *testing.T) {
 	}
 }
 
-func TestASiteWhosePageDidNotLoadIsNotAdded(t *testing.T) {
-	r := newRig(t)
-	r.take("microsoft.com")
-	shows := func(address string, loaded bool) []string {
-		return r.View("p1", &wire.Page{URL: address, Loaded: loaded}).Adds
+func TestASiteIsAddedUnlessItsPagesOnlyFailed(t *testing.T) {
+	const microsoft = "https://login.microsoftonline.com/common"
+	type screen struct {
+		url    string // "" for one not known, as while a page loads in a new tab
+		loaded bool
 	}
-	if got := shows("https://microsoft.com/", false); len(got) > 0 {
-		t.Errorf("Adds = %q", got)
-	}
-	// One that did load is not forgotten for a later page of it that does not.
-	want := []string{"microsoft.com", "microsoftonline.com"}
-	for _, loaded := range []bool{true, false} {
-		if got := shows("https://microsoft.com/", loaded); !slices.Equal(got, want) {
-			t.Errorf("loaded %v: Adds = %q, want %q", loaded, got, want)
-		}
-	}
-	// Nor is another site that was asked for.
-	if got := shows("https://bayrooms.example/", false); !slices.Equal(got, want) {
-		t.Errorf("Adds = %q, want %q", got, want)
-	}
-
-	r.must(r.Take(ctx, "p1", "typed.example"))
-	r.f.screen, r.f.broken = "https://typed.example/", true
-	r.must(r.Give(ctx, "p1"))
-	if len(r.sites) > 0 {
-		t.Errorf("sites added = %q", r.sites)
+	office := []string{"microsoftonline.com", "office.com"}
+	for name, x := range map[string]struct {
+		typed   string
+		before  string // the page in front when they took over
+		screens []screen
+		restart bool // of the gate, before the last screen
+		adds    []string
+	}{
+		"failed":                       {typed: "typo.example", screens: []screen{{"https://typo.example/", false}}},
+		"failed, then a new tab":       {typed: "typo.example", screens: []screen{{"https://typo.example/", false}, {"chrome://newtab/", false}}},
+		"failed, then one not known":   {typed: "typo.example", screens: []screen{{"https://typo.example/", false}, {}}},
+		"failed, then another":         {typed: "typo.example", screens: []screen{{"https://typo.example/", false}, {shop, true}}, adds: []string{"harbourstays.example"}},
+		"a provider's, all failed":     {typed: "office.com", screens: []screen{{"https://www.office.com/", false}, {microsoft, false}}},
+		"failed, then loaded":          {typed: "harbourstays.example", screens: []screen{{shop, false}, {shop, true}}, adds: []string{"harbourstays.example"}},
+		"loaded, then failed":          {typed: "harbourstays.example", screens: []screen{{shop, true}, {shop, false}}, adds: []string{"harbourstays.example"}},
+		"signed in, then failed":       {typed: "office.com", screens: []screen{{microsoft, true}, {"https://www.office.com/", false}}, adds: office},
+		"signed in, then another's":    {typed: "office.com", screens: []screen{{microsoft, true}, {"https://harbour.sharepoint.com/", false}}, adds: []string{"microsoftonline.com", "office.com", "sharepoint.com"}},
+		"still loading":                {typed: "harbourstays.example", screens: []screen{{}}, adds: []string{"harbourstays.example"}},
+		"loading over a failed other":  {typed: "harbourstays.example", screens: []screen{{"https://typo.example/", false}}, adds: []string{"harbourstays.example"}},
+		"loaded before they took over": {typed: "harbourstays.example", before: shop, screens: []screen{{shop, false}}, adds: []string{"harbourstays.example"}},
+		"loaded before a restart":      {typed: "office.com", screens: []screen{{microsoft, true}, {"https://www.office.com/", false}}, restart: true, adds: office},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.f.screen = x.before
+			r.take(x.typed)
+			var got []string
+			for i, at := range x.screens {
+				if x.restart && i == len(x.screens)-1 {
+					r.restart()
+					r.must(r.Hello(ctx, "p1", ""))
+				}
+				r.f.screen, r.f.broken = at.url, !at.loaded
+				state, _ := r.f.State(ctx)
+				got = r.View("p1", state.Page).Adds
+			}
+			r.must(r.Give(ctx, "p1"))
+			if !slices.Equal(got, r.sites) && len(got)+len(r.sites) > 0 {
+				t.Errorf("the page said %q, and added are %q", got, r.sites)
+			}
+			if slices.Sort(got); !slices.Equal(got, x.adds) {
+				t.Errorf("adds %q, want %q", got, x.adds)
+			}
+		})
 	}
 }
 

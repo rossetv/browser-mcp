@@ -117,8 +117,9 @@ type Wheel struct {
 	sites  []string
 	asked  []string // the sites a hand-back adds besides the one on screen
 	failed bool
-	// seen are the sites that a page was loaded of while the person has control.
-	seen map[string]bool
+	// loads says, by provider, whether a page was seen to load since the person took
+	// over, or only to fail. It is nil after a restart, when nobody can tell.
+	loads map[string]bool
 
 	page      string // the person's page in control
 	connected map[string]int
@@ -142,7 +143,7 @@ func New(path string, hand Hand, drive Drive, now func() time.Time) *Wheel {
 	w := &Wheel{
 		path: path, hand: hand, drive: drive, now: now, settle: settleLimit,
 		holder: s.Holder, asked: s.Asked, sites: s.Sites, before: lastUse(path),
-		connected: map[string]int{}, calls: map[*call]struct{}{}, seen: map[string]bool{}, changed: make(chan struct{}),
+		connected: map[string]int{}, calls: map[*call]struct{}{}, changed: make(chan struct{}),
 	}
 	if w.holder == wire.HolderPerson {
 		w.touched = now()
@@ -225,30 +226,23 @@ func (w *Wheel) Added(site string) bool {
 }
 
 func (w *Wheel) adds(screen *wire.Page) []string {
+	if screen != nil && w.loads != nil {
+		of, _ := provider(siteOf(screen.URL))
+		w.loads[of] = w.loads[of] || screen.Loaded
+	}
 	adds := []string{}
 	add := func(site string) {
-		if site != "" && !slices.Contains(w.sites, site) && !slices.Contains(adds, site) {
+		of, _ := provider(site)
+		loaded, known := w.loads[of]
+		if site != "" && (loaded || !known) && !slices.Contains(w.sites, site) && !slices.Contains(adds, site) {
 			adds = append(adds, site)
 		}
 	}
-	// A page that did not load gives nothing to go on with, unless its site did before.
-	broken := ""
-	if screen != nil {
-		here := siteOf(screen.URL)
-		if screen.Loaded {
-			w.seen[here] = true
-		}
-		if !w.seen[here] {
-			broken, _ = provider(here)
-		}
-	}
 	for _, site := range w.asked {
-		if of, _ := provider(site); of != broken {
-			add(site)
-		}
+		add(site)
 	}
 	// A pop-up window is mostly a sign-in or a payment of the page behind it.
-	if screen != nil && !screen.Window && broken == "" {
+	if screen != nil && !screen.Window {
 		add(onScreen(screen.URL, w.asked))
 	}
 	return adds
@@ -636,12 +630,17 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 		return w.fail(err)
 	}
 
+	loads := map[string]bool{}
+	if s, err := w.hand.State(ctx); err == nil && s.Page != nil && s.Page.Loaded {
+		of, _ := provider(siteOf(s.Page.URL))
+		loads[of] = true
+	}
 	if err := w.cut(ctx, wire.HolderPerson, asked); err != nil {
 		return w.fail(err)
 	}
 	w.mu.Lock()
 	w.holder, w.moving, w.failed = wire.HolderPerson, "", false
-	w.asked, w.page, w.touched, w.seen = asked, page, w.now(), map[string]bool{}
+	w.asked, w.page, w.touched, w.loads = asked, page, w.now(), loads
 	w.link, w.handed = link{}, false
 	w.signal()
 	w.mu.Unlock()
