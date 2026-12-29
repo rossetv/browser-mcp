@@ -230,9 +230,21 @@ func TestAHeldButtonIsLetGoOnceTheBarsAreLost(t *testing.T) {
 
 func TestPlainTextIsTypedWithShiftWhereTheKeyNeedsIt(t *testing.T) {
 	h := newHand(t)
-	h.do(t, wire.PageMessage{T: wire.Text, S: "aZ@1-?\r\nb\n\t\x00"}, wire.PageMessage{T: wire.Key, K: wire.KeyBackspace})
+	h.do(t, wire.PageMessage{T: wire.Text, S: "aZ@1-?b\x00"}, wire.PageMessage{T: wire.Key, K: wire.KeyBackspace})
 	check(t, h.sent(t), press('a'), shift('Z'), shift('@'), press('1'), press('-'), shift('?'),
-		press(0xff0d), press('b'), press(0xff0d), press(0xff09), press(0xff08))
+		press('b'), press(0xff08))
+}
+
+func TestTextWithALineBreakOrATabGoesWholeIntoTheFieldAndPressesNothing(t *testing.T) {
+	h := newHand(t)
+	texts := []string{"one\ntwo", "one\r\ntwo", "one\rtwo", "sam@example.com\t123456"}
+	for _, s := range texts {
+		h.do(t, wire.PageMessage{T: wire.Text, S: s})
+	}
+	check(t, h.sent(t))
+	if !slices.Equal(h.inserted, texts) {
+		t.Fatalf("inserted %q", h.inserted)
+	}
 }
 
 func TestTextBeyondASCIIGoesWholeIntoTheField(t *testing.T) {

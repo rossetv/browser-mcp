@@ -304,19 +304,17 @@ func clicks(owed *float64, delta float64) int {
 	return n
 }
 
-// text types s. Xvnc drops or swaps characters outside ASCII, so a text that
-// has one goes whole into the focused field instead, its line breaks as they are.
+// text types s and presses neither Enter nor Tab: those are keys. A text with a
+// line break or a tab goes whole into the focused field instead, as does one with
+// a character outside ASCII, which Xvnc drops or swaps.
 func (in *Input) text(ctx context.Context, s string) error {
-	if strings.IndexFunc(s, func(r rune) bool { return r >= utf8.RuneSelf }) >= 0 {
+	if strings.ContainsAny(s, "\r\n\t") ||
+		strings.IndexFunc(s, func(r rune) bool { return r >= utf8.RuneSelf }) >= 0 {
 		return in.insert(ctx, s)
 	}
 	var msg []byte
-	for _, r := range strings.ReplaceAll(s, "\r\n", "\n") {
+	for _, r := range s {
 		switch {
-		case r == '\n' || r == '\r':
-			msg = appendPress(msg, keys[wire.KeyEnter])
-		case r == '\t':
-			msg = appendPress(msg, keys[wire.KeyTab])
 		case r < ' ' || r == 0x7f:
 		case strings.ContainsRune(shifted, r):
 			msg = appendKey(msg, keyShift, true)
