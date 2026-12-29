@@ -1,0 +1,832 @@
+// Package drive is Claude's hands in Chrome: it opens, reads and acts on pages,
+// and keeps the signed-in window on the sites its owner added.
+//
+// Nothing given to it is ever run as a script, and no method reads cookies or
+// storage, uploads or downloads.
+package drive
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"browser-mcp/internal/cdp"
+	"browser-mcp/internal/view"
+)
+
+// Options is what a Driver is made with.
+type Options struct {
+	// URL is the DevTools WebSocket of Chrome's browser endpoint.
+	URL string
+	// Added says whether the owner added a site, named by its registrable
+	// domain. It is asked while pages load, so it must not wait for anything
+	// that is waiting for the Driver.
+	Added func(site string) bool
+}
+
+var (
+	// ErrStale is for a ref whose element is gone.
+	ErrStale = errors.New("that is no longer there: read the page again")
+	// ErrDialog is for an act while the page shows a dialog.
+	ErrDialog = errors.New("the page shows a dialog: answer it first")
+	errGone   = errors.New("that tab is closing")
+	errStuck  = errors.New("that tab did not answer")
+)
+
+// Blocked is the refusal of a site the owner has not added, in the signed-in window.
+type Blocked struct{ Site string }
+
+func (b *Blocked) Error() string {
+	return quote(b.Site) + " is not a site the person added, so it is not shown in the signed-in window. " +
+		"Open its address again to see it in a clean window without any logins, " +
+		"or ask the person, who presses the button again themselves."
+}
+
+const (
+	callTimeout = 30 * time.Second
+	endTimeout  = 5 * time.Second
+)
+
+// Driver drives the browser for one task at a time.
+type Driver struct {
+	o Options
+
+	ops sync.Mutex // held over one operation, never by the event handler
+
+	mu      sync.Mutex
+	link    *link
+	stop    context.Context // cancelled by Stop
+	cancel  context.CancelFunc
+	clean   string // the task's clean browser context, "" if none
+	current string // the target shown
+	opened  string // a pop-up the current operation brought
+	refs    map[refKey]int
+	byRef   map[int]ref
+	secrets map[secretKey]bool
+	tabs    map[string]int
+	notes   []string // for the next Read
+}
+
+// link is one connection to Chrome.
+type link struct {
+	c     *cdp.Conn
+	pages map[string]*page // by target id
+}
+
+// page is what is known of one page target. Driver.mu guards it, all but calls.
+type page struct {
+	id, context string
+	opener      string
+	s           *cdp.Session
+	url         string // of the committed document, "" until there is one
+	loading     bool
+	dialog      *dialog
+	opening     chan struct{} // closed while a dialog is open
+	closing     bool
+	calls       sync.WaitGroup
+}
+
+type dialog struct{ kind, message, prompt string }
+
+// New makes a Driver. It connects at the first use.
+func New(o Options) *Driver {
+	d := &Driver{o: o, refs: map[refKey]int{}, byRef: map[int]ref{}, secrets: map[secretKey]bool{}, tabs: map[string]int{}}
+	d.stop, d.cancel = context.WithCancel(context.Background())
+	return d
+}
+
+// begin takes the turn for one operation, which Stop cancels.
+func (d *Driver) begin(ctx context.Context) (context.Context, func()) {
+	d.mu.Lock()
+	stop := d.stop
+	d.mu.Unlock()
+	ctx, cancel := context.WithCancel(ctx)
+	unhook := context.AfterFunc(stop, cancel)
+	d.ops.Lock()
+	return ctx, func() {
+		d.ops.Unlock()
+		unhook()
+		cancel()
+	}
+}
+
+// Stop cancels the operations under way and waiting.
+func (d *Driver) Stop() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.cancel()
+	d.stop, d.cancel = context.WithCancel(context.Background())
+}
+
+// Detach drops the connection to Chrome.
+func (d *Driver) Detach() {
+	d.mu.Lock()
+	l := d.link
+	d.link = nil
+	d.mu.Unlock()
+	if l != nil {
+		l.c.Close()
+	}
+}
+
+// connected gives the link to Chrome, dialling if there is none. The turn is held.
+func (d *Driver) connected(ctx context.Context) (*link, error) {
+	d.mu.Lock()
+	l := d.link
+	d.mu.Unlock()
+	if l != nil {
+		select {
+		case <-l.c.Done():
+		default:
+			return l, nil
+		}
+	}
+	l = &link{pages: map[string]*page{}}
+	c, err := cdp.Dial(ctx, d.o.URL, cdp.Options{
+		Setup:  func(ctx context.Context, s *cdp.Session) error { return d.setup(ctx, l, s) },
+		Events: func(e cdp.Event) { d.event(l, e) },
+	})
+	if err != nil {
+		return nil, fmt.Errorf("the browser cannot be reached: %w", err)
+	}
+	d.mu.Lock()
+	l.c = c
+	d.mu.Unlock()
+	if err := d.dropContexts(ctx, l); err != nil {
+		c.Close()
+		return nil, err
+	}
+	d.mu.Lock()
+	d.link = l
+	// The elements of the last connection cannot be acted on through this one.
+	clear(d.refs)
+	clear(d.byRef)
+	d.mu.Unlock()
+	return l, nil
+}
+
+// dropContexts disposes of every browser context that is not the task's own.
+func (d *Driver) dropContexts(ctx context.Context, l *link) error {
+	ids, err := l.c.Browser().GetBrowserContexts(ctx)
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	clean := d.clean
+	d.mu.Unlock()
+	found := false
+	for _, id := range ids {
+		if id == clean {
+			found = true
+			continue
+		}
+		if err := l.c.Browser().DisposeBrowserContext(ctx, id); err != nil {
+			return err
+		}
+	}
+	if !found {
+		d.mu.Lock()
+		d.clean = ""
+		d.mu.Unlock()
+	}
+	return nil
+}
+
+// setup holds a new page's loads before it runs.
+func (d *Driver) setup(ctx context.Context, l *link, s *cdp.Session) error {
+	t := s.Target
+	if t.Type != "page" || ownPage(t.URL) {
+		return nil
+	}
+	p := &page{id: t.TargetID, context: t.BrowserContextID, opener: t.OpenerID, s: s, opening: make(chan struct{})}
+	if t.URL != "about:blank" {
+		p.url = t.URL
+	}
+	d.mu.Lock()
+	l.pages[p.id] = p
+	if p.opener != "" && p.opener == d.current {
+		d.opened = p.id
+	}
+	d.mu.Unlock()
+	if err := s.FetchEnable(ctx, cdp.FetchPattern{URLPattern: "*", ResourceType: "Document"}); err != nil {
+		return err
+	}
+	// A tab opened with no opener answers this only once it runs, which is
+	// after setup, so setup does not wait for long.
+	enabled := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+		defer cancel()
+		enabled <- s.PageEnable(ctx)
+	}()
+	select {
+	case err := <-enabled:
+		return err
+	case <-time.After(time.Second):
+		return nil
+	}
+}
+
+// ownPage says the target is one of Chrome's own, such as a list of suggestions.
+func ownPage(u string) bool {
+	if strings.HasPrefix(u, "chrome://new") {
+		return false
+	}
+	return strings.HasPrefix(u, "chrome:") || strings.HasPrefix(u, "chrome-") && !strings.HasPrefix(u, "chrome-error:") ||
+		strings.HasPrefix(u, "devtools:")
+}
+
+// event runs on the connection's one event goroutine, so it waits for nothing.
+func (d *Driver) event(l *link, e cdp.Event) {
+	id := e.Session.Target.TargetID
+	d.mu.Lock()
+	p := l.pages[id]
+	d.mu.Unlock()
+	if p == nil || p.s != e.Session {
+		return
+	}
+	var m struct {
+		RequestID string `json:"requestId"`
+		Request   struct {
+			URL string `json:"url"`
+		} `json:"request"`
+		FrameID string `json:"frameId"`
+		Frame   struct {
+			ID       string `json:"id"`
+			ParentID string `json:"parentId"`
+			URL      string `json:"url"`
+			Fragment string `json:"urlFragment"`
+		} `json:"frame"`
+		URL     string `json:"url"`
+		Type    string `json:"type"`
+		Message string `json:"message"`
+		Default string `json:"defaultPrompt"`
+	}
+	if json.Unmarshal(e.Params, &m) != nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	switch e.Method {
+	case "Fetch.requestPaused":
+		d.paused(l, p, m.RequestID, m.FrameID, m.Request.URL)
+	case "Page.frameNavigated":
+		if m.Frame.ID == id && m.Frame.ParentID == "" {
+			p.url = m.Frame.URL + m.Frame.Fragment
+		}
+	case "Page.navigatedWithinDocument":
+		if m.FrameID == id {
+			p.url = m.URL
+		}
+	case "Page.frameStartedLoading", "Page.frameStoppedLoading":
+		if m.FrameID == id {
+			p.loading = e.Method == "Page.frameStartedLoading"
+		}
+	case "Page.javascriptDialogOpening":
+		if p.dialog == nil {
+			close(p.opening)
+		}
+		p.dialog = &dialog{kind: m.Type, message: m.Message, prompt: m.Default}
+	case "Page.javascriptDialogClosed":
+		if p.dialog != nil {
+			p.dialog = nil
+			p.opening = make(chan struct{})
+		}
+	}
+}
+
+// paused is the first lock: a top frame of the signed-in window loads only a
+// site that was added. d.mu is held.
+func (d *Driver) paused(l *link, p *page, requestID, frameID, address string) {
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	clean := p.context == d.clean && d.clean != ""
+	top := frameID == p.id
+	// A new window has no document yet, and is closed with its load.
+	fresh := p.url == "" || p.url == "about:blank"
+	go func() {
+		defer cancel()
+		if !top || clean || d.added(address) {
+			_ = p.s.ContinueRequest(ctx, requestID)
+			return
+		}
+		d.note((&Blocked{siteOf(address)}).Error())
+		if p.s.FailRequest(ctx, requestID, "Aborted") != nil || !fresh {
+			return
+		}
+		if d.others(l, p.id) {
+			d.closePage(ctx, l, p)
+		}
+	}()
+}
+
+// others says there is another signed-in page, so that closing that one leaves Chrome one.
+func (d *Driver) others(l *link, id string) bool {
+	d.mu.Lock()
+	c := l.c
+	d.mu.Unlock()
+	// There is nothing to ask with while the connection is still being made.
+	if c == nil {
+		return false
+	}
+	targets, err := c.Browser().GetTargets(context.Background())
+	if err != nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, t := range targets {
+		if t.Type == "page" && t.TargetID != id && !ownPage(t.URL) && t.BrowserContextID != d.clean {
+			return true
+		}
+	}
+	return false
+}
+
+// added says whether an address is one of an added site.
+func (d *Driver) added(address string) bool {
+	u, err := url.Parse(address)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	site := siteOf(address)
+	return site != "" && d.o.Added(site)
+}
+
+func siteOf(address string) string {
+	a := view.Address(address)
+	if a == nil {
+		return ""
+	}
+	return a.Site
+}
+
+func (d *Driver) note(s string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, n := range d.notes {
+		if n == s {
+			return
+		}
+	}
+	if len(d.notes) < 5 {
+		d.notes = append(d.notes, s)
+	}
+}
+
+// call runs one call on a page. The caller stops waiting when ctx ends or a
+// dialog opens, but the call is left to be answered, and is counted until then,
+// so that a tab is never closed under it.
+func (d *Driver) call(ctx context.Context, p *page, f func(context.Context) error) error {
+	d.mu.Lock()
+	switch {
+	case p.closing:
+		d.mu.Unlock()
+		return errGone
+	case p.dialog != nil:
+		d.mu.Unlock()
+		return ErrDialog
+	}
+	opening := p.opening
+	p.calls.Add(1)
+	d.mu.Unlock()
+	done := make(chan error, 1)
+	go func() {
+		defer p.calls.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+		defer cancel()
+		done <- f(ctx)
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-opening:
+		return ErrDialog
+	}
+}
+
+// end dismisses a page's dialog, never accepting it, and waits for the calls on
+// the page to be answered.
+func (d *Driver) end(ctx context.Context, p *page) error {
+	ctx, cancel := context.WithTimeout(ctx, endTimeout)
+	defer cancel()
+	answered := make(chan struct{})
+	go func() {
+		p.calls.Wait()
+		close(answered)
+	}()
+	d.mu.Lock()
+	open := p.dialog != nil
+	d.mu.Unlock()
+	busy := false
+	select {
+	case <-answered:
+	default:
+		// A dialog may be open that Chrome has not told of yet.
+		busy = true
+	}
+	if open || busy {
+		if p.s.HandleDialog(ctx, false, "") == nil {
+			d.note("A dialog was open and was dismissed.")
+		}
+	}
+	if busy {
+		// A load that is still waiting for its server is answered only if stopped.
+		_ = p.s.Call(ctx, "Page.stopLoading", nil, nil)
+	}
+	select {
+	case <-answered:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// DismissDialog dismisses, never accepts, any open dialog, and waits for what
+// waited for it. It is for before Claude is cut off.
+func (d *Driver) DismissDialog(ctx context.Context) error {
+	d.mu.Lock()
+	var pages []*page
+	if d.link != nil {
+		for _, p := range d.link.pages {
+			pages = append(pages, p)
+		}
+	}
+	d.mu.Unlock()
+	var errs []error
+	for _, p := range pages {
+		errs = append(errs, d.end(ctx, p))
+	}
+	return errors.Join(errs...)
+}
+
+func (d *Driver) closePage(ctx context.Context, l *link, p *page) {
+	d.mu.Lock()
+	p.closing = true
+	d.mu.Unlock()
+	_ = d.end(ctx, p)
+	if l.c.Browser().CloseTarget(ctx, p.id) == nil {
+		d.mu.Lock()
+		delete(l.pages, p.id)
+		d.mu.Unlock()
+	}
+}
+
+// web lists the pages there are, in both windows, and numbers new ones.
+func (d *Driver) web(ctx context.Context, l *link) ([]cdp.TargetInfo, error) {
+	targets, err := l.c.Browser().GetTargets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var web []cdp.TargetInfo
+	for _, t := range targets {
+		if t.Type != "page" || ownPage(t.URL) {
+			continue
+		}
+		d.mu.Lock()
+		p := l.pages[t.TargetID]
+		closing := p != nil && p.closing
+		d.mu.Unlock()
+		if closing {
+			continue
+		}
+		web = append(web, t)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, t := range web {
+		if d.tabs[t.TargetID] == 0 {
+			d.tabs[t.TargetID] = len(d.tabs) + 1
+		}
+	}
+	return web, nil
+}
+
+// pageOf is the set up page of a target.
+func (d *Driver) pageOf(ctx context.Context, l *link, id string) (*page, error) {
+	_, err := l.c.Session(ctx, id)
+	if ctx.Err() != nil || errors.Is(err, cdp.ErrClosed) {
+		return nil, err
+	}
+	d.mu.Lock()
+	p := l.pages[id]
+	d.mu.Unlock()
+	if err == nil && p != nil {
+		return p, nil
+	}
+	// A tab that cannot be set up, as with a dialog left open, would jam every call.
+	if !d.others(l, id) {
+		if _, err := l.c.Browser().CreateTarget(ctx, "about:blank", "", false); err != nil {
+			return nil, err
+		}
+	}
+	if err := l.c.Browser().CloseTarget(ctx, id); err != nil {
+		return nil, err
+	}
+	d.note("A tab did not answer and was closed.")
+	return nil, errStuck
+}
+
+// shown is the page Claude is on, or another where that one is gone.
+func (d *Driver) shown(ctx context.Context, l *link) (p *page, err error) {
+	for range 3 {
+		if p, err = d.pick(ctx, l); !errors.Is(err, errStuck) {
+			break
+		}
+	}
+	return p, err
+}
+
+func (d *Driver) pick(ctx context.Context, l *link) (*page, error) {
+	web, err := d.web(ctx, l)
+	if err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	current, clean := d.current, d.clean
+	var opener string
+	if p := l.pages[current]; p != nil {
+		opener = p.opener
+	}
+	d.mu.Unlock()
+	var pick string
+	for _, t := range web {
+		switch {
+		case t.TargetID == current:
+			return d.pageOf(ctx, l, current)
+		case t.TargetID == opener:
+			pick = opener
+		case pick == "" && (clean == "" || t.BrowserContextID != clean):
+			pick = t.TargetID
+		}
+	}
+	if pick == "" && len(web) > 0 {
+		pick = web[0].TargetID
+	}
+	if pick == "" {
+		if pick, err = l.c.Browser().CreateTarget(ctx, "about:blank", "", false); err != nil {
+			return nil, err
+		}
+	}
+	d.mu.Lock()
+	d.current = pick
+	d.mu.Unlock()
+	return d.pageOf(ctx, l, pick)
+}
+
+// frame is a document of a session.
+type frame struct {
+	ID       string `json:"id"`
+	Loader   string `json:"loaderId"`
+	URL      string `json:"url"`
+	Fragment string `json:"urlFragment"`
+	Origin   string `json:"securityOrigin"`
+}
+
+type frameTree struct {
+	Frame    frame       `json:"frame"`
+	Children []frameTree `json:"childFrames"`
+}
+
+func (t frameTree) find(id string) *frame {
+	if t.Frame.ID == id {
+		return &t.Frame
+	}
+	for _, c := range t.Children {
+		if f := c.find(id); f != nil {
+			return f
+		}
+	}
+	return nil
+}
+
+func (d *Driver) frames(ctx context.Context, p *page, s *cdp.Session) (frameTree, error) {
+	var r struct {
+		FrameTree frameTree `json:"frameTree"`
+	}
+	err := d.call(ctx, p, func(ctx context.Context) error { return s.Call(ctx, "Page.getFrameTree", nil, &r) })
+	return r.FrameTree, err
+}
+
+var errNotLoaded = errors.New("this page did not load")
+
+// check is the second lock: before anything of a signed-in page is given or
+// touched, its top document must be of an added site. It returns that document.
+func (d *Driver) check(ctx context.Context, p *page) (frame, error) {
+	d.mu.Lock()
+	clean := d.clean != "" && p.context == d.clean
+	open := p.dialog != nil
+	known := p.url
+	d.mu.Unlock()
+	var f frame
+	if open {
+		// The page answers nothing while its dialog is open.
+		f = frame{URL: known}
+		if known == "" {
+			f.URL = "about:blank"
+		}
+	} else {
+		t, err := d.frames(ctx, p, p.s)
+		if err != nil {
+			return f, err
+		}
+		f = t.Frame
+		f.URL += f.Fragment
+	}
+	switch {
+	case strings.HasPrefix(f.URL, "chrome-error:"):
+		return f, errNotLoaded
+	case clean, strings.HasPrefix(f.URL, "chrome://new"):
+		return f, nil
+	case f.URL == "about:blank" || strings.HasPrefix(f.URL, "blob:"):
+		// Such a page is of whoever made it.
+		if (f.Origin == "" || f.Origin == "://" || f.Origin == "null") && f.URL == "about:blank" {
+			return f, nil
+		}
+		if d.added(f.Origin) {
+			return f, nil
+		}
+		return f, &Blocked{siteOf(f.Origin)}
+	case d.added(f.URL):
+		return f, nil
+	}
+	return f, &Blocked{siteOf(f.URL)}
+}
+
+// Where is the address of the page Claude is on, and whether it is in the clean
+// window. It is "" when not known, and never waits.
+func (d *Driver) Where() (address string, clean bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.link == nil {
+		return "", false
+	}
+	p := d.link.pages[d.current]
+	if p == nil {
+		return "", false
+	}
+	return p.url, d.clean != "" && p.context == d.clean
+}
+
+// Attach connects anew, after a hand-back: it goes to the tab at address, the
+// one the person left, and closes the other signed-in tabs on sites not added.
+func (d *Driver) Attach(ctx context.Context, address string) error {
+	ctx, done := d.begin(ctx)
+	defer done()
+	d.Detach()
+	l, err := d.connected(ctx)
+	if err != nil {
+		return err
+	}
+	web, err := d.web(ctx, l)
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	clean := d.clean
+	d.mu.Unlock()
+	signedIn := func(t cdp.TargetInfo) bool { return clean == "" || t.BrowserContextID != clean }
+	left := ""
+	for _, t := range web {
+		if signedIn(t) && t.URL == address {
+			left = t.TargetID
+			break
+		}
+	}
+	var other []cdp.TargetInfo
+	kept := left != ""
+	for _, t := range web {
+		switch {
+		case !signedIn(t) || t.TargetID == left:
+		case d.added(t.URL) || t.URL == "about:blank" || strings.HasPrefix(t.URL, "chrome://new"):
+			kept = true
+		default:
+			other = append(other, t)
+		}
+	}
+	if !kept {
+		if left, err = l.c.Browser().CreateTarget(ctx, "about:blank", "", false); err != nil {
+			return err
+		}
+	}
+	d.mu.Lock()
+	d.current = left
+	d.mu.Unlock()
+	for _, t := range other {
+		p, err := d.pageOf(ctx, l, t.TargetID)
+		if errors.Is(err, errStuck) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		d.closePage(ctx, l, p)
+	}
+	return nil
+}
+
+// DisposeClean ends the clean window, and all it remembers.
+func (d *Driver) DisposeClean(ctx context.Context) error {
+	ctx, done := d.begin(ctx)
+	defer done()
+	return d.disposeClean(ctx)
+}
+
+func (d *Driver) disposeClean(ctx context.Context) error {
+	d.mu.Lock()
+	clean := d.clean
+	d.mu.Unlock()
+	if clean == "" {
+		return nil
+	}
+	// Dialling disposes of every context but the task's own.
+	l, err := d.connected(ctx)
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	clean = d.clean
+	var pages []*page
+	for _, p := range l.pages {
+		if p.context == clean {
+			p.closing = true
+			pages = append(pages, p)
+		}
+	}
+	d.mu.Unlock()
+	if clean == "" {
+		return nil
+	}
+	for _, p := range pages {
+		if err := d.end(ctx, p); err != nil {
+			return err
+		}
+	}
+	if err := l.c.Browser().DisposeBrowserContext(ctx, clean); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.clean = ""
+	for _, p := range pages {
+		delete(l.pages, p.id)
+	}
+	return nil
+}
+
+// Close ends the task: the clean window goes, and all signed-in tabs but one.
+func (d *Driver) Close(ctx context.Context) error {
+	ctx, done := d.begin(ctx)
+	defer done()
+	if err := d.disposeClean(ctx); err != nil {
+		return err
+	}
+	l, err := d.connected(ctx)
+	if err != nil {
+		return err
+	}
+	keep, err := d.shown(ctx, l)
+	if err != nil {
+		return err
+	}
+	web, err := d.web(ctx, l)
+	if err != nil {
+		return err
+	}
+	for _, t := range web {
+		if t.TargetID == keep.id {
+			continue
+		}
+		p, err := d.pageOf(ctx, l, t.TargetID)
+		if errors.Is(err, errStuck) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		d.closePage(ctx, l, p)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.notes = nil
+	clear(d.refs)
+	clear(d.byRef)
+	d.tabs = map[string]int{keep.id: 1}
+	return nil
+}
+
+// quote makes a page's words one quoted string, which cannot pass for ours.
+func quote(s string) string {
+	const longest = 500
+	if r := []rune(s); len(r) > longest {
+		s = string(r[:longest]) + "…"
+	}
+	return strconv.Quote(s)
+}

@@ -1,0 +1,17 @@
+<!doctype html><title>Form</title>
+<form action="/done">
+<label>Name <input name="name" value="old words"></label>
+<label>Secret <input type="password" id="secret"></label>
+<label>Code <input type="password" autocomplete="current-password" id="shown" value="hunter2-shown"></label>
+<button type="button" onclick="for (const i of document.querySelectorAll('input[type=password]')) i.type = 'text'">Show</button>
+<label>Size <select name="size"><option value="s">Small</option><option value="l">Large</option></select></label>
+<input type="date" name="day" aria-label="Day">
+<input type="file" aria-label="Upload">
+<textarea name="note" aria-label="Note"></textarea>
+<button>Send</button>
+</form>
+<div style="height:3000px"></div><p>the bottom</p>
+<script>
+addEventListener('scroll', () => { document.title = 'scrolled' }, { once: true })
+addEventListener('keydown', e => { if (e.key === 'Escape') document.title = 'escaped' })
+</script>
