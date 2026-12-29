@@ -62,17 +62,25 @@ func (d *Driver) left(tab, loader string) {
 	}
 }
 
+// address has the words that stand beside a post code, in a label or in a field's name.
+const address = `(enter|your|the|delivery|shipping|billing|home|address|addr|postal|post|area|city|region|state|district` +
+	`|location|check|input|field|txt|text|form|id)`
+
 var (
 	// secretRe is for the words of a name.
 	secretRe = regexp.MustCompile(`passw|\bpass (wo?r?d|phrase)|passphrase|\bpwd` +
 		`|\b(one ?time|sms|login|log ?in|sign ?in|verif(y|ication)|auth(enticat(e|ion|or)|ori[sz]ation)?|2 ?fa|two ?factor|two ?step) ?(pass|pin|code)` +
 		`|\b[th]?otps?\b|\botc\b|\bm ?fa\b|\b2 ?fa\b|\bdigit \d`)
 	// These are of a sign-in where nothing says what else they are for.
-	codeRe = regexp.MustCompile(`pass ?code|\bpin( \d+| number)?$|\b\d digit ([a-z]+ )?code`)
+	codeRe = regexp.MustCompile(`pass ?code|\b\d digit ([a-z]+ )?code`)
 	// otherRe is for the codes that a booking or an address needs, and so stay readable.
-	otherRe = regexp.MustCompile(`\b(\d digit )?(zip|post|postal|pin|area|region|country|city|station|airport|branch|sort|bank` +
-		`|booking|reservation|reference|ref|boarding|ticket|flight|trip|order|tracking|store|product|promo|discount|voucher|coupon|gift` +
-		`|(boarding|day|week|season|ski|travel|bus|rail|park|parking) pass) ?(code|pin)s?\b`)
+	otherRe = regexp.MustCompile(`\b(\d digit )?((zip|post|postal|area|region|country|city|station|airport|branch|sort` +
+		`|booking|reservation|reference|ref|boarding|ticket|flight|trip|order|tracking|product|promo|discount|voucher|coupon|gift) ?code` +
+		`|(boarding|day|week|season|ski|travel|bus|rail|park|parking) pass code)s?\b`)
+	// A PIN is a secret, whatever it is for. Only India's post code is called a PIN
+	// code too, which is one where nothing but an address is told of beside it.
+	pinRe     = regexp.MustCompile(`\bpin(s|codes?)?\b`)
+	postPinRe = regexp.MustCompile(`^(` + address + ` )*pin ?codes?( (` + address + `|\d+))*$`)
 	// A code to sign in with may be called a security code too, so that alone is
 	// for a field that is not known to hold one.
 	cardCodeRe   = regexp.MustCompile(`cv[cv]|\bcvn\b|\bcsc\b|card (security|verification)|\b3 digit`)
@@ -95,7 +103,7 @@ func plainly(s string) string {
 // of a code to sign in with.
 func namesSecret(s string) bool {
 	s = plainly(s)
-	return secretRe.MatchString(s) || codeRe.MatchString(otherRe.ReplaceAllString(s, ""))
+	return secretRe.MatchString(s) || pinRe.MatchString(s) && !postPinRe.MatchString(s) || codeRe.MatchString(otherRe.ReplaceAllString(s, ""))
 }
 
 // content is what a field holds that is not given as it stands.
