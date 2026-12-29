@@ -14,8 +14,8 @@ import (
 // saved is what outlives a restart.
 type saved struct {
 	Holder wire.Holder `json:"holder"`
-	// Asked is the site a hand-back adds besides the one on screen.
-	Asked string   `json:"asked,omitempty"`
+	// Asked are the sites a hand-back adds besides the one on screen.
+	Asked []string `json:"asked,omitempty"`
 	Sites []string `json:"sites"`
 }
 

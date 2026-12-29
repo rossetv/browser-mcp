@@ -86,6 +86,7 @@ type call struct {
 
 type link struct {
 	id, url, target string
+	asked           []string
 	at              time.Time
 }
 
@@ -110,7 +111,7 @@ type Wheel struct {
 	// moving is where control is going while a change is under way.
 	moving wire.Holder
 	sites  []string
-	asked  string
+	asked  []string // the sites a hand-back adds besides the one on screen
 	failed bool
 
 	page      string // the person's page in control
@@ -121,7 +122,7 @@ type Wheel struct {
 
 	task   string
 	called time.Time
-	opened string // the site the task last asked to open, by its one name
+	errand errand
 	link   link
 	handed bool // handed back since the last link or take
 	calls  map[*call]struct{}
@@ -224,10 +225,12 @@ func (w *Wheel) adds(screen *wire.Page) []string {
 			adds = append(adds, site)
 		}
 	}
-	add(w.asked)
+	for _, site := range w.asked {
+		add(site)
+	}
 	// A pop-up window is mostly a sign-in or a payment of the page behind it.
 	if screen != nil && !screen.Window {
-		if site := siteOf(screen.URL); !signIn[site] || site == w.asked {
+		if site := siteOf(screen.URL); !signsIn(site) {
 			add(site)
 		}
 	}
@@ -349,12 +352,13 @@ func (w *Wheel) Use(ctx context.Context, task string) (context.Context, func() e
 	}, nil
 }
 
-// Opened notes the address the task asked to open.
+// Opened notes the address the task asks to open, before it is opened. Empty, it
+// takes that back.
 func (w *Wheel) Opened(task, address string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if task == w.task {
-		w.opened = named(siteOf(address))
+		w.errand.open(address)
 	}
 }
 
@@ -364,7 +368,8 @@ func (w *Wheel) Visited(task, address string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if task == w.task {
-		w.visited(address)
+		w.errand.goOn(address)
+		w.errand.opening = false
 	}
 }
 
@@ -372,14 +377,7 @@ func (w *Wheel) Visited(task, address string) {
 func (w *Wheel) Passed(address string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.visited(address)
-}
-
-func (w *Wheel) visited(address string) {
-	// Another name of the provider that Claude opened is still that provider.
-	if site := siteOf(address); site != "" && !signIn[site] && named(site) != w.opened {
-		w.opened = site
-	}
+	w.errand.goOn(address)
 }
 
 // stopCalls ends every call of Claude's and returns those still to finish.
@@ -395,7 +393,7 @@ func (w *Wheel) stopCalls(why error) []chan struct{} {
 
 func (w *Wheel) endTask() {
 	w.stopCalls(ErrEnded)
-	w.task, w.opened, w.link, w.handed = "", "", link{}, false
+	w.task, w.errand, w.link, w.handed = "", errand{}, link{}, false
 	if w.now().Sub(w.touched) >= taskIdle {
 		// Nobody has used it lately but the task.
 		_ = os.Remove(w.path + markSuffix)
@@ -475,7 +473,7 @@ func (w *Wheel) Ask(ctx context.Context, task string) (string, error) {
 	if err := w.whose(task); err != nil {
 		return "", err
 	}
-	w.link, w.handed = link{id: rand.Text(), url: address, target: target, at: w.now()}, false
+	w.link, w.handed = link{id: rand.Text(), url: address, target: target, asked: w.errand.asked(address), at: w.now()}, false
 	return w.link.id, nil
 }
 
@@ -591,7 +589,7 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 		w.mu.Unlock()
 		return nil
 	}
-	address, target, opened := w.link.url, w.link.target, w.opened
+	address, target, asked := w.link.url, w.link.target, w.link.asked
 	w.mu.Unlock()
 
 	if typed != "" {
@@ -599,22 +597,19 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 		if address, err = typedAddress(typed); err != nil {
 			return w.fail(err)
 		}
-		target = ""
+		target, asked = "", askedByTyping(address)
 	}
 	w.tidy(ctx, w.leave(wire.HolderPerson))
 	if typed == "" && !byLink {
 		address, target = w.claudes(ctx)
+		w.mu.Lock()
+		asked = w.errand.asked(address)
+		w.mu.Unlock()
 	}
 	if err := w.closeClean(ctx); err != nil {
 		return w.fail(err)
 	}
 
-	site := siteOf(address)
-	asked := site
-	// A sign-in provider is added only when it was what was asked for.
-	if signIn[site] && typed == "" && named(site) != opened {
-		asked = ""
-	}
 	if err := w.cut(ctx, wire.HolderPerson, asked); err != nil {
 		return w.fail(err)
 	}
@@ -626,6 +621,7 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 	w.mu.Unlock()
 
 	// The person has control from here, whether or not the page opens.
+	site := siteOf(address)
 	if site == "" {
 		return nil
 	}
@@ -650,7 +646,7 @@ func (w *Wheel) goTo(ctx context.Context, typed string) error {
 	if err != nil {
 		return w.fail(err)
 	}
-	asked := siteOf(address)
+	asked := askedByTyping(address)
 	w.mu.Lock()
 	next := saved{Holder: w.holder, Asked: asked, Sites: w.sites}
 	w.mu.Unlock()
@@ -711,7 +707,7 @@ func whole(ctx context.Context) (context.Context, context.CancelFunc) {
 
 // cut saves the new holder, then cuts Claude off and waits for that to be so.
 // On a failure Claude keeps control.
-func (w *Wheel) cut(ctx context.Context, to wire.Holder, asked string) error {
+func (w *Wheel) cut(ctx context.Context, to wire.Holder, asked []string) error {
 	w.mu.Lock()
 	before := saved{Holder: w.holder, Asked: w.asked, Sites: w.sites}
 	next := saved{Holder: to, Asked: asked, Sites: w.sites}
@@ -750,13 +746,13 @@ func (w *Wheel) Lock(ctx context.Context) error {
 		return ErrPerson
 	}
 	w.tidy(ctx, w.leave(wire.HolderLocked))
-	if err := w.cut(ctx, wire.HolderLocked, ""); err != nil {
+	if err := w.cut(ctx, wire.HolderLocked, nil); err != nil {
 		return w.fail(err)
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.holder, w.moving, w.failed = wire.HolderLocked, "", false
-	w.asked, w.link, w.handed, w.touched = "", link{}, false, w.now()
+	w.asked, w.link, w.handed, w.touched = nil, link{}, false, w.now()
 	w.signal()
 	return nil
 }
@@ -822,7 +818,7 @@ func (w *Wheel) give(ctx context.Context, page string, shown func(string) bool) 
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.holder, w.moving, w.asked, w.page, w.failed = wire.HolderClaude, "", "", "", false
+	w.holder, w.moving, w.asked, w.page, w.failed = wire.HolderClaude, "", nil, "", false
 	w.handed = true
 	w.called, w.touched = w.now(), w.now()
 	w.signal()

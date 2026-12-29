@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -569,19 +570,32 @@ func TestAProviderIsAddedOnlyWhenItWasTheSiteAskedFor(t *testing.T) {
 	t.Parallel()
 	const provider, shop = "https://accounts.google.com/o/auth", "https://harbourstays.example/"
 	for name, x := range map[string]struct {
+		way   []string // where the address opened leads before its page
+		fails bool     // the page did not load, so that Claude is where it was
 		pages []string // where Claude is after each call that follows the opening
 		adds  []string
 	}{
+		"opened, led through a shop":        {way: []string{shop}, adds: []string{"harbourstays.example"}},
+		"not opened, on a shop's sign-in":   {fails: true, adds: []string{}},
 		"opened, redirected to its sign-in": {adds: []string{"google.com"}},
-		"left for a shop and come back to":  {pages: []string{shop, provider}, adds: []string{}},
+		"left for a shop and come back to":  {pages: []string{shop, provider}, adds: []string{"harbourstays.example"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := newRig(t)
 			r.browser.goTo(provider)
+			r.browser.during = func(context.Context) {
+				for _, at := range x.way {
+					r.wheel.Passed(at)
+				}
+			}
+			if x.fails {
+				r.browser.fail = errors.New("the page did not load")
+			}
 			a := r.call("open_page", map[string]any{"url": "https://google.com/"})
 			_, rest, _ := strings.Cut(a.text, `task word is "`)
 			task, _, _ := strings.Cut(rest, `"`)
+			r.browser.fail = nil
 			for _, at := range x.pages {
 				r.browser.goTo(at)
 				r.call("click", map[string]any{"task": task, "ref": 1})

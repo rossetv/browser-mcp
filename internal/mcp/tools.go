@@ -245,12 +245,14 @@ func (s *server) open(ctx context.Context, in openIn) *sdk.CallToolResult {
 			// Tabs left by a task that never called finish; Open says if the browser is out of reach.
 			_, _ = s.Browser.Close(ctx)
 		}
+		s.Wheel.Opened(task, in.URL)
 		text, err := s.Browser.Open(ctx, in.URL)
 		if err != nil {
+			// Claude may still be where it was, such as on a shop's sign-in with this very provider.
+			s.Wheel.Opened(task, "")
 			return nil, err
 		}
 		_, clean := s.Browser.Where()
-		s.Wheel.Opened(task, in.URL)
 		if clean {
 			return say(signInFirst+"\n"+next, text), nil
 		}

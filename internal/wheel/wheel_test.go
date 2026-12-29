@@ -572,7 +572,7 @@ func TestSitesAddedByAHandBack(t *testing.T) {
 			adds: []string{"harbourstays.example", "other.example"}},
 		"a provider on screen at the hand-back":    {claude: air, byLink: true, screen: google, adds: []string{"airbnb.com"}},
 		"a provider on screen when they took over": {claude: google, screen: google, adds: []string{}},
-		"a provider the link led to, not opened":   {claude: google, opened: air, byLink: true, screen: google, adds: []string{}},
+		"a provider the link led to, not opened":   {claude: google, opened: air, byLink: true, screen: google, adds: []string{"airbnb.com"}},
 		"a provider Claude asked for":              {claude: google, opened: "https://google.com/", byLink: true, screen: google, adds: []string{"google.com"}},
 		"a provider they typed":                    {typed: "accounts.google.com", screen: google, adds: []string{"google.com"}},
 		"the screen not known":                     {claude: air, byLink: true, adds: []string{"airbnb.com"}},
