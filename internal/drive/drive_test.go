@@ -164,6 +164,14 @@ func newRig(t *testing.T) *rig {
 			case <-release:
 			}
 			return
+		case "/later":
+			// Longer than a page is given to stop changing.
+			select {
+			case <-time.After(2 * time.Second):
+				_, _ = io.WriteString(w, "forty rooms found")
+			case <-release:
+			}
+			return
 		case "/go":
 			http.Redirect(w, req, r.there+"/other", http.StatusFound)
 			return
@@ -782,4 +790,17 @@ func TestAPageThatWasOnlyBusyIsReadOnceItAnswers(t *testing.T) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+func TestOpeningWaitsForAPageThatIsNotFinished(t *testing.T) {
+	r := newRig(t)
+	const unfinished = "still looks unfinished"
+	for _, path := range []string{"/skeleton", "/blank"} {
+		got := r.ok(r.Open(r.ctx, r.here+path))
+		r.has(got, "forty rooms found")
+		r.lacks(got, unfinished)
+	}
+	r.has(r.ok(r.Open(r.ctx, r.here+"/endless")), "Harbour Stays", unfinished)
+	// A page that is simply short is not waited for, or it would be called unfinished.
+	r.lacks(r.ok(r.Open(r.ctx, r.here+"/next")), unfinished)
 }

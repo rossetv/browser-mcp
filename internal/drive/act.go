@@ -14,6 +14,8 @@ import (
 const (
 	quiet   = 500 * time.Millisecond
 	longest = 10 * time.Second
+	// fill is how much longer an opened page that looks unfinished is given.
+	fill = 5 * time.Second
 )
 
 // Open goes to an address: in the signed-in window for an added site, and in the
@@ -46,7 +48,7 @@ func (d *Driver) Open(ctx context.Context, address string) (string, error) {
 	if err != nil && !aborted && !errors.Is(err, ErrDialog) {
 		return "", fmt.Errorf("the page did not load: %w", err)
 	}
-	return d.after(ctx, l)
+	return d.after(ctx, l, true)
 }
 
 // tabFor picks a tab of the window wanted, or makes one.
@@ -135,13 +137,15 @@ func (d *Driver) act(ctx context.Context, do func(context.Context, *link, *page)
 	if err := do(ctx, l, p); err != nil && !errors.Is(err, ErrDialog) {
 		return "", err
 	}
-	return d.after(ctx, l)
+	return d.after(ctx, l, false)
 }
 
-// after waits for the page to settle, follows a pop-up, and reads.
-func (d *Driver) after(ctx context.Context, l *link) (string, error) {
+// after waits for the page to settle, follows a pop-up, and reads. A page just
+// opened is waited for longer while it looks unfinished.
+func (d *Driver) after(ctx context.Context, l *link, opened bool) (string, error) {
 	start := time.Now()
 	calm := start
+	var settled time.Time
 	var p *page
 	for {
 		var err error
@@ -155,13 +159,26 @@ func (d *Driver) after(ctx context.Context, l *link) (string, error) {
 		}
 		loading, open := p.loading, p.dialog != nil
 		d.mu.Unlock()
-		if open || time.Since(start) >= longest {
+		if open {
 			break
 		}
+		settledNow := false
 		if loading {
 			calm = time.Now()
-		} else if since, ok := d.quietFor(ctx, p); ok && since >= quiet && time.Since(calm) >= quiet {
-			break
+		} else if since, ok := d.quietFor(ctx, p); ok {
+			settledNow = since >= quiet && time.Since(calm) >= quiet
+		}
+		if settledNow || time.Since(start) >= longest {
+			if !opened || !d.unfinished(ctx, p) {
+				break
+			}
+			if settled.IsZero() {
+				settled = time.Now()
+			}
+			if time.Since(settled) >= fill {
+				d.note("This page still looks unfinished: read it again in a moment.")
+				break
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -173,6 +190,52 @@ func (d *Driver) after(ctx context.Context, l *link) (string, error) {
 		return "", err
 	}
 	return d.read(ctx, l, p, 1)
+}
+
+// A skeleton is told from a page that is simply short by saying it is busy, by
+// an animation without end, or by showing nothing at all.
+const looksUnfinished = `function() {
+	if (this.readyState !== 'complete') return true
+	const roots = [this]
+	let length = 0, things = false, busy = false
+	for (let i = 0; i < roots.length; i++) {
+		for (const el of roots[i].querySelectorAll('*')) {
+			if (el.shadowRoot) roots.push(el.shadowRoot)
+			if (!el.checkVisibility({ visibilityProperty: true })) continue
+			for (const n of el.childNodes) if (n.nodeType === 3) length += n.data.trim().length
+			things ||= el.matches('input, textarea, select, iframe, video, canvas, img[alt]:not([alt=""])')
+			busy ||= el.matches('[aria-busy="true"], progress:not([value]), [role="progressbar"]:not([aria-valuenow])')
+		}
+	}
+	const endless = () => this.getAnimations().some(a =>
+		a.playState === 'running' && a.effect?.getComputedTiming().iterations === Infinity)
+	return length === 0 && !things || length < 500 && (busy || endless())
+}`
+
+// unfinished says the page has next to nothing on it yet. It is false where the
+// page may not be read.
+func (d *Driver) unfinished(ctx context.Context, p *page) bool {
+	if _, err := d.check(ctx, p); err != nil {
+		return false
+	}
+	var yes bool
+	err := d.onDocument(ctx, p, looksUnfinished, &yes)
+	return err == nil && yes
+}
+
+// onDocument runs a function of ours on the page's document.
+func (d *Driver) onDocument(ctx context.Context, p *page, function string, result any) error {
+	return d.call(ctx, p, func(ctx context.Context) error {
+		root, err := p.s.GetDocument(ctx)
+		if err != nil {
+			return err
+		}
+		object, err := p.s.ResolveNode(ctx, root.BackendNodeID)
+		if err != nil {
+			return err
+		}
+		return p.s.CallFunctionOn(ctx, object, function, result)
+	})
 }
 
 // The observer lives in a world of our own, which the page cannot see.
@@ -192,17 +255,7 @@ const sinceChange = `function() {
 // quietFor is how long the page's document has not changed.
 func (d *Driver) quietFor(ctx context.Context, p *page) (time.Duration, bool) {
 	var ms float64
-	err := d.call(ctx, p, func(ctx context.Context) error {
-		root, err := p.s.GetDocument(ctx)
-		if err != nil {
-			return err
-		}
-		object, err := p.s.ResolveNode(ctx, root.BackendNodeID)
-		if err != nil {
-			return err
-		}
-		return p.s.CallFunctionOn(ctx, object, sinceChange, &ms)
-	})
+	err := d.onDocument(ctx, p, sinceChange, &ms)
 	return time.Duration(ms * float64(time.Millisecond)), err == nil
 }
 
@@ -544,7 +597,7 @@ func (d *Driver) SwitchTab(ctx context.Context, n int) (string, error) {
 	if err := d.activate(ctx, l, p); err != nil {
 		return "", err
 	}
-	return d.after(ctx, l)
+	return d.after(ctx, l, false)
 }
 
 // AnswerDialog accepts or dismisses the page's dialog; text is for a prompt.
@@ -581,7 +634,7 @@ func (d *Driver) AnswerDialog(ctx context.Context, accept bool, text string) (st
 		p.dialog, p.opening = nil, make(chan struct{})
 	}
 	d.mu.Unlock()
-	return d.after(ctx, l)
+	return d.after(ctx, l, false)
 }
 
 // Picture photographs what the page shows, as a JPEG at one pixel for each CSS px.
@@ -612,17 +665,7 @@ func (d *Driver) Picture(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	var ratio float64
-	err = d.call(ctx, p, func(ctx context.Context) error {
-		root, err := p.s.GetDocument(ctx)
-		if err != nil {
-			return err
-		}
-		object, err := p.s.ResolveNode(ctx, root.BackendNodeID)
-		if err != nil {
-			return err
-		}
-		return p.s.CallFunctionOn(ctx, object, `function() { return this.defaultView.devicePixelRatio }`, &ratio)
-	})
+	err = d.onDocument(ctx, p, `function() { return this.defaultView.devicePixelRatio }`, &ratio)
 	if err != nil || ratio <= 0 {
 		return nil, fmt.Errorf("the page could not be photographed: %w", err)
 	}
