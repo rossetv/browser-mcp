@@ -87,7 +87,7 @@ class El {
 let clock = 0, instance = 0
 
 // A fresh copy of the page, in control, with its sockets and timers in our hands.
-async function open(t) {
+async function open(t, search = '') {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   clock = 10_000
   const ids = {}, sockets = [], resized = []
@@ -98,7 +98,8 @@ async function open(t) {
   Object.assign(globalThis, {
     document: { getElementById: el, createElement: tag => new El(tag), activeElement: null },
     window: {},
-    location: { protocol: 'https:', host: 'harbourstays.example', search: '' },
+    location: { protocol: 'https:', host: 'harbourstays.example', pathname: '/', search },
+    history: { replaceState: (_, __, url) => { location.search = url.slice(1) } },
     performance: { now: () => clock },
     MutationObserver: class { observe() {} },
     ResizeObserver: class { constructor(run) { resized.push(run) } observe() {} },
@@ -134,7 +135,8 @@ async function open(t) {
     el('stream').fire('pointerup', at)
   }
   connect()
-  return { el, sockets, socket, connect, state, input, type, add, key, sent, resize, press, pass }
+  const submit = () => el('entry').fire('submit')
+  return { el, sockets, socket, connect, submit, state, input, type, add, key, sent, resize, press, pass }
 }
 
 const field = (more = {}) => ({ kind: 'text', code: false, x: 40, y: 200, w: 200, h: 40, ...more })
@@ -291,4 +293,66 @@ test('a locked browser leaves no picture behind', async t => {
   app.pass(1000)
   app.state()
   assert.ok(!onShow(app).includes('page'))
+})
+
+const claude = more => ({ holder: 'claude', mine: false, ...more })
+const who = app => app.el('who').textContent
+
+test('control is claimed only once the gate confirms the take, with everything off until then', async t => {
+  const app = await open(t)
+  app.state(claude())
+  app.el('take').fire('click')
+  app.state(claude())
+  assert.deepEqual(app.sent(), [{ t: 'take' }])
+  assert.equal(who(app), 'Taking control.')
+  assert.ok(app.el('take').disabled && app.el('lock').disabled && app.el('site').disabled)
+  app.state()
+  assert.ok(who(app).includes("can't see") && !app.el('give').hidden)
+})
+
+test('a take that fails says so, and an earlier failure does not count for the next try', async t => {
+  const app = await open(t)
+  app.state(claude())
+  app.el('take').fire('click')
+  app.state(claude({ failed: true }))
+  assert.ok(who(app).includes('Try again'))
+  assert.ok(!app.el('take').disabled)
+  app.el('take').fire('click')
+  app.state(claude({ failed: true }))
+  assert.equal(who(app), 'Taking control.')
+  app.state(claude())
+  app.state(claude({ failed: true }))
+  assert.ok(who(app).includes('Try again'))
+})
+
+test('the locked screen shows only once the gate confirms the lock', async t => {
+  const app = await open(t)
+  app.state(claude())
+  app.el('lock').fire('click')
+  assert.ok(app.el('locked').hidden)
+  assert.ok(app.el('lock').disabled)
+  app.state(claude({ holder: 'locked' }))
+  assert.ok(!app.el('locked').hidden)
+})
+
+test('a typed address is sent with https, kept as typed with a scheme, and not without a dot', async t => {
+  const app = await open(t)
+  app.state(claude())
+  for (const typed of ['harbourstays', ' harbourstays.example ', 'http://bayrooms.example/in']) {
+    app.el('site').value = typed
+    app.submit()
+    app.state(claude({ failed: true }))
+    app.state(claude())
+  }
+  assert.deepEqual(app.sent(), [
+    { t: 'take', url: 'https://harbourstays.example' },
+    { t: 'take', url: 'http://bayrooms.example/in' },
+  ])
+})
+
+test('the link goes in hello, and leaves the address so that a reload does not ask again', async t => {
+  const app = await open(t, '?ask=abc')
+  app.state(claude())
+  assert.equal(app.sockets[0].sent[0].ask, 'abc')
+  assert.equal(location.search, '')
 })

@@ -33,3 +33,20 @@ test('an unknown address is not replaced by the last one', () => {
 test('two sites are joined with "and"', () => {
   assert.deepEqual(joined(['harbourstays.example', 'bayrooms.example']), ['harbourstays.example', ' and ', 'bayrooms.example'])
 })
+
+test('a lost connection is told before a lock, and a lock before Chrome starting', () => {
+  const all = state({ holder: 'locked', mine: false, chrome: 'down' })
+  assert.ok(view(all, false).lost)
+  assert.equal(view(all, true).screen, 'locked')
+  assert.equal(view(state({ chrome: 'down' }), true).screen, 'starting')
+})
+
+test('nothing is said to be open only while Claude has control', () => {
+  assert.equal(view(state({ holder: 'claude', mine: false, address: null }), true).screen, 'nothing')
+  assert.equal(view(state({ address: null }), true).screen, 'live')
+})
+
+test('a page whose control another has taken offers to take it, with no strip', () => {
+  const v = view(state({ mine: false }), true)
+  assert.ok(!v.give && !v.off && !v.entry)
+})

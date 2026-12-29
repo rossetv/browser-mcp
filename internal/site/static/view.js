@@ -1,20 +1,35 @@
-// What the bar and the strips show, from the gate's last state.
-export function view(state, connected) {
-  if (!state) return { control: false, lost: false, address: 'Connecting', who: '', give: true, adds: [], second: false }
+const bare = { screen: 'live', control: false, watch: false, lost: false, address: '', who: '', bad: false, give: false, off: true, entry: false, adds: [], second: false }
+
+// What the page shows, from the gate's last state. `pending` is a take or lock not yet answered.
+export function view(state, connected, pending) {
+  if (!state) return { ...bare, address: 'Connecting' }
   const mine = state.holder === 'person' && state.mine
+  // The bar stays as it was, with everything off.
   if (!connected) {
-    return { control: false, lost: true, address: 'Connection lost', who: 'Trying again by itself.', give: mine, adds: [], second: false }
+    return { ...bare, lost: true, address: 'Connection lost', who: 'Trying again by itself.', give: mine, entry: state.holder !== 'person' }
   }
+  if (state.holder === 'locked') return { ...bare, screen: 'locked' }
+  if (['getting', 'starting', 'down'].includes(state.chrome)) return { ...bare, screen: 'starting' }
+  const claude = state.holder === 'claude'
+  const taking = pending === 'take'
+  const bad = claude && state.failed ? 'Claude still has control. Try again.'
+    : claude && state.outdated ? 'Chrome has not been updated for a week.' : ''
   // "Claude can't see this" only once the gate has said this page is in control.
   const who = mine ? "Live. Claude can't see this."
-    : state.holder === 'claude' ? 'Live. Claude has control.'
-    : state.holder === 'person' ? 'In use on your other page.' : ''
+    : taking ? 'Taking control.'
+    : state.holder === 'person' ? 'In use on your other page.'
+    : bad || (claude ? 'Live. Claude has control.' : '')
   const second = mine && !!state.popup
+  const shared = { ...bare, off: !!pending, entry: claude }
+  // With Claude in control, no address means that no page is open.
+  if (claude && !state.address && !taking) return { ...shared, screen: 'nothing', who: bad, bad: !!bad }
   return {
+    ...shared,
     control: mine,
-    lost: false,
+    watch: !mine,
     address: state.address || 'Checking the address',
     who,
+    bad: !taking && !!bad,
     give: mine,
     second,
     adds: mine && !second ? state.adds || [] : [],

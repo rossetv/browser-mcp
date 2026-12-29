@@ -6,12 +6,17 @@ h1{font-family:"Inter Tight",Inter,system-ui,sans-serif;line-height:1.1;margin:0
 p{margin:8px 0}
 .who{font-size:13px;color:var(--quiet)}
 .pill{display:inline-block;font-size:13px;font-weight:600;border-radius:999px;padding:2px 10px;border:1px solid currentColor}
-.ok{color:var(--ok)}
+.ok{color:var(--ok)}.warn{color:var(--warn)}
 .btn{display:inline-block;font:inherit;font-weight:600;font-size:15px;text-decoration:none;border-radius:8px;padding:10px 14px;margin-top:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
 .btn.p{background:#0a6ed1;color:#fff;border-color:#0a6ed1}
 .btn:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 .btn:disabled{opacity:.5;cursor:default}
 .cap{font-size:14px;color:var(--quiet)}
+.bad{color:var(--acc)}
+.field{-webkit-appearance:none;appearance:none;font:inherit;line-height:1.45;border:1px solid var(--line);border-radius:8px;padding:10px;min-height:45px;background:var(--card);color:var(--ink);user-select:text;-webkit-user-select:text}
+.field::placeholder{color:var(--quiet);opacity:1}
+.field:focus{outline:2px solid var(--blue);outline-offset:-1px;caret-color:var(--blue)}
+.field:disabled{opacity:.5;cursor:default}
 [hidden]{display:none!important}
 
 /* Its top and height follow the visual viewport, so the bar stays in sight above a phone's keyboard. */
@@ -30,12 +35,18 @@ p{margin:8px 0}
 .strip{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 12px;border-top:1px solid var(--line);background:var(--bg);user-select:none;-webkit-user-select:none}
 .strip .cap{margin:0;overflow-wrap:anywhere}
 .strip.second{border-top:0;border-bottom:1px solid var(--line)}
+.entry .field{flex:1}
+.entry.on{flex-wrap:wrap;padding:10px 12px}
+.entry.on .field,.entry.on .btn{flex:1 0 100%}
+#nothing{flex:1;min-height:0;overflow:auto;width:100%;margin:0;padding:20px 16px}
+#nothing h1{font-size:26px}
 .back{overflow:auto}
 .back .screen{width:100%;padding:20px 16px;margin:0}
 .back h1{font-size:26px}
 
 .stream{flex:1;min-height:0;position:relative;overflow:hidden;background:#fff;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
-.live.lost .stream{opacity:.4;pointer-events:none}
+.live.watch .stream,.live.lost .stream{pointer-events:none}
+.live.lost .stream{opacity:.4}
 /* The viewer's own boxes give way, so the picture is as wide as ours and keeps its shape. */
 .picture{pointer-events:none}
 .picture>canvas{position:absolute;top:0;left:0}

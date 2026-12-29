@@ -10,7 +10,7 @@
 <body>
 <main id="app">
   <section class="live" id="live" aria-label="The browser, live">
-    <div class="bar">
+    <div class="bar" id="bar">
       <div class="site">
         <div class="addr">
           <svg id="padlock" width="12" height="14" viewBox="0 0 12 14" fill="none" stroke="currentColor" stroke-width="1.6" role="img" aria-label="Secure" hidden><rect x="1" y="6" width="10" height="7" rx="1.5" fill="currentColor"/><path d="M3 6V4a3 3 0 0 1 6 0v2"/></svg>
@@ -18,7 +18,8 @@
         </div>
         <p class="who" id="who" aria-live="polite"></p>
       </div>
-      <button type="button" class="btn p" id="give" disabled>Give back to Claude</button>
+      <button type="button" class="btn p" id="give" disabled hidden>Give back to Claude</button>
+      <button type="button" class="btn p" id="take" disabled>Take control</button>
     </div>
     <div class="strip second" id="second" hidden><p class="cap">A second page is open.</p><button type="button" class="btn" id="close">Close it</button></div>
     <div class="strip second" id="first" hidden><p class="cap" id="adds" aria-live="polite"></p></div>
@@ -27,7 +28,39 @@
       <div class="picture" id="picture"></div>
     </div>
 
+    <div class="screen" id="nothing" hidden>
+      <h1>Nothing open yet</h1>
+      <p aria-live="polite"><span class="pill ok">Ready</span></p>
+      <p class="bad" id="note" aria-live="polite" hidden></p>
+      <p>Ask Claude for something in the Claude app, and you can watch it here.</p>
+      <p>Or type a site's address below and sign in now. Claude is then already signed in when you ask.</p>
+    </div>
+
+    <form class="strip entry" id="entry" novalidate hidden>
+      <input class="field" id="site" type="text" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="A site's address" placeholder="Type a site's address to sign in">
+      <button type="button" class="btn" id="lock">Lock</button>
+      <button type="submit" class="btn p" id="visit" disabled hidden>Open and take control</button>
+    </form>
+
     <div class="strip" id="strip" hidden><p class="cap" id="ask">Copied a code or password?</p><button type="button" class="btn" id="paste">Paste</button></div>
+  </section>
+
+  <section class="back" id="locked" hidden>
+    <div class="screen">
+      <h1>The browser is locked</h1>
+      <p aria-live="polite"><span class="pill warn">Claude is stopped</span></p>
+      <p>Claude can't see or use it until you unlock it here. You stay signed in to your sites.</p>
+      <p><button type="button" class="btn p" id="unlock">Unlock</button></p>
+      <p class="cap">Unlock gives control back to Claude.</p>
+    </div>
+  </section>
+  <section class="back" id="starting" hidden>
+    <div class="screen">
+      <h1>Chrome is starting</h1>
+      <p aria-live="polite"><span class="pill warn">Not ready yet</span></p>
+      <p>It was just installed or updated, or the server restarted. This page goes on by itself.</p>
+      <p class="cap">You stay signed in to your sites.</p>
+    </div>
   </section>
 
   <section class="back" id="back" hidden>

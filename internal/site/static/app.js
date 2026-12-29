@@ -14,6 +14,8 @@ const ask = new URLSearchParams(location.search).get('ask') || undefined
 const socketURL = path => `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}${path}`
 
 let state = null, connected = false, shown = null
+let pending = null         // 'take' or 'lock', until the gate answers
+let stale = false          // the last failure still stands in the states that come
 let size = null            // the picture's box at full height, which hello sends
 let shift = 0, boxHeight = 0, aim = false
 let tapped = { at: -Infinity, y: 0 }
@@ -223,18 +225,36 @@ stream.addEventListener('pointercancel', () => touch.cancel())
 stream.addEventListener('contextmenu', e => { if (e.target !== input) e.preventDefault() })
 
 // A press on the picture or on our strips must not take the keyboard away.
-for (const el of [stream, $('strip'), $('second')]) {
-  el.addEventListener('mousedown', e => { if (e.target !== input) e.preventDefault() })
+for (const el of [stream, $('strip'), $('second'), $('entry')]) {
+  el.addEventListener('mousedown', e => { if (e.target !== input && e.target !== $('site')) e.preventDefault() })
 }
 
 /* The bar and the strips. */
 
 function draw() {
-  const v = view(state, connected)
+  const v = view(state, connected, pending)
+  live.hidden = v.screen === 'locked' || v.screen === 'starting'
+  $('locked').hidden = v.screen !== 'locked'
+  $('starting').hidden = v.screen !== 'starting'
   live.classList.toggle('lost', v.lost)
+  live.classList.toggle('watch', v.watch)
+  const nothing = v.screen === 'nothing'
+  $('nothing').hidden = !nothing
+  $('bar').hidden = stream.hidden = nothing
+  $('note').hidden = !(nothing && v.who)
+  $('note').textContent = nothing ? v.who : ''
+  $('who').hidden = !v.who
   $('who').textContent = v.who
-  $('give').hidden = !v.give && !v.lost && !!state
+  $('who').classList.toggle('bad', v.bad)
+  $('give').hidden = !v.give
   $('give').disabled = !v.control
+  $('take').hidden = v.give
+  $('take').disabled = $('lock').disabled = v.off
+  $('entry').hidden = !v.entry
+  // A field switched off while it has the focus does not everywhere say that it lost it.
+  if (v.off || !v.entry) siteField.blur()
+  siteField.disabled = v.off
+  entry()
 
   $('second').hidden = !v.second
 
@@ -250,7 +270,7 @@ function draw() {
   }
 
   $('strip').hidden = !(v.control && state.focused)
-  drawAddress(v.address)
+  if (!nothing) drawAddress(v.address)
   follow(v.control ? state.focused || null : null)
   place()
 }
@@ -280,6 +300,48 @@ function drawAddress(address) {
   })
   el.classList.toggle('long', el.scrollWidth > el.clientWidth)
 }
+
+/* Watching: taking control, locking, and the address to sign in at. */
+
+const siteField = $('site')
+
+// While the address is typed, its strip holds it and "Open and take control" alone.
+function entry() {
+  const on = document.activeElement === siteField
+  $('entry').classList.toggle('on', on)
+  $('lock').hidden = on
+  $('visit').hidden = !on
+  $('visit').disabled = siteField.disabled || !siteField.value.includes('.')
+}
+
+function request(t, more) {
+  pending = t
+  stale = !!state.failed
+  link.send({ t, ...more })
+  siteField.blur()
+  draw()
+}
+
+function answered(message) {
+  const failed = message.failed && !stale
+  stale &&= !!message.failed
+  if (!pending) return
+  const taken = message.holder === 'person' && (pending === 'lock' || message.mine)
+  if (!failed && !taken && message.holder !== 'locked') return
+  if (taken && pending === 'take') siteField.value = ''
+  pending = null
+}
+
+for (const type of ['focus', 'blur', 'input']) siteField.addEventListener(type, entry)
+$('entry').addEventListener('submit', e => {
+  e.preventDefault()
+  const typed = siteField.value.trim()
+  if (pending || !connected || !typed.includes('.')) return
+  request('take', { url: /^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : `https://${typed}` })
+})
+$('take').addEventListener('click', () => request('take'))
+$('lock').addEventListener('click', () => request('lock'))
+$('unlock').addEventListener('click', () => link.send({ t: 'unlock' }))
 
 $('give').addEventListener('click', () => {
   $('give').disabled = true
@@ -330,7 +392,7 @@ window.visualViewport?.addEventListener('resize', frame)
 window.visualViewport?.addEventListener('scroll', frame)
 frame()
 new ResizeObserver(() => {
-  if (state && !live.hidden) drawAddress(view(state, connected).address)
+  if (state && !live.hidden && !$('bar').hidden) drawAddress(view(state, connected, pending).address)
   place()
 }).observe(stream)
 
@@ -338,7 +400,9 @@ const link = createLink({
   url: socketURL('/ws'),
   hello() {
     // The screen is set from this once: a box shrunk by the keyboard must not be sent later.
-    if (size?.w !== stream.clientWidth) size = { w: stream.clientWidth, h: stream.clientHeight }
+    // In control there is no strip under the picture, and a screen without the picture has no box.
+    const w = stream.clientWidth
+    if (w && size?.w !== w) size = { w, h: stream.clientHeight + $('entry').offsetHeight }
     return { page, ask, ...size }
   },
   receive(message) {
@@ -346,12 +410,16 @@ const link = createLink({
     if (message.t !== 'state') return
     connected = true
     state = message
+    answered(message)
+    // A reload must not ask again.
+    if (ask && location.search) history.replaceState(null, '', location.pathname)
     if (state.holder === 'locked') unwatch()
     draw()
     watch()
   },
   lost() {
     connected = false
+    pending = null
     touch.cancel()
     // The picture's connection is likely as dead as this one, and would not say so.
     drop()
