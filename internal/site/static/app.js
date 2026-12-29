@@ -123,6 +123,8 @@ function field(tag) {
     act({ t: 'key', k })
     forget()
   }
+  // Some phones' Enter has no name as a key, only 229, and shows itself as this alone.
+  el.addEventListener('beforeinput', e => { if (e.inputType === 'insertLineBreak') press(e, 'Enter') })
   el.addEventListener('keydown', e => {
     // Safari's Enter that confirms an input method's candidate says only 229.
     if (e.isComposing || e.keyCode === 229) return

@@ -273,6 +273,18 @@ test('the Enter that confirms an input method candidate is not sent on', async t
   assert.deepEqual(app.sent(), [])
 })
 
+test('an Enter the phone reports only as a line break is sent as the key, once', async t => {
+  const app = await open(t)
+  app.state({ focused: field({ kind: 'lines' }) })
+  app.type('hi')
+  let stopped = false
+  app.key('Unidentified', { keyCode: 229 })
+  app.input().fire('beforeinput', { inputType: 'insertLineBreak', preventDefault() { stopped = true } })
+  assert.deepEqual(app.sent(), [{ t: 'text', s: 'hi' }, { t: 'key', k: 'Enter' }])
+  assert.ok(stopped)
+  assert.equal(app.input().value, '')
+})
+
 test('what is typed once the connection is lost is never sent', async t => {
   const app = await open(t)
   app.state({ focused: field() })
