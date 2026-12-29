@@ -159,8 +159,10 @@ func TestWhatATakeOverWithNoLinkAdds(t *testing.T) {
 		left string
 		adds []string
 	}{
-		"on a site and one it leads to":          {[]string{"https://airbnb.com/", "https://www.airbnb.ie/"}, "", "https://bayrooms.example/", []string{"airbnb.com", "airbnb.ie", "bayrooms.example"}},
-		"on a provider's own page":               {[]string{"https://github.com/harbour", "https://github.com/login?return_to=x"}, "", "https://github.com/", []string{"github.com"}},
+		"on a site and one it leads to": {[]string{"https://airbnb.com/", "https://www.airbnb.ie/"}, "", "https://bayrooms.example/", []string{"airbnb.com", "airbnb.ie", "bayrooms.example"}},
+		"on a provider's own page":      {[]string{"https://github.com/harbour", "https://github.com/login?return_to=x"}, "", "https://github.com/", []string{"github.com"}},
+		"on Outlook, through Microsoft's own": {[]string{"https://outlook.com/", "https://outlook.live.com/mail/",
+			"https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=1&redirect_uri=https%3A%2F%2Foutlook.live.com%2F"}, "", inbox, []string{"live.com", "microsoftonline.com", "outlook.com"}},
 		"on a provider's that a shop leads to":   {[]string{shop, "https://github.com/harbour"}, "", "https://github.com/", []string{}},
 		"in a provider's sign-in with another":   {[]string{"https://www.linkedin.com/", "https://accounts.google.com/"}, "", "https://accounts.google.com/", []string{}},
 		"in a shop's sign-in that Claude opened": {[]string{signIn}, "", "https://accounts.google.com/", []string{}},

@@ -614,8 +614,9 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 		w.mu.Lock()
 		if !w.linkLive() { // so no request of Claude's says what it needs
 			var alone []string
-			if len(w.passed) == 1 && !signsInToAnother(address) {
-				alone = w.passed // no other site led to it, so a provider's page is there for itself
+			of, _ := provider(siteOf(address))
+			if !slices.ContainsFunc(w.passed, func(site string) bool { its, _ := provider(site); return its != of }) && !signsInToAnother(address) {
+				alone = w.passed // nobody else's site led to it, so a provider's page is there for itself
 			}
 			asked = asking(onScreen(address, alone), w.passed)
 		}
