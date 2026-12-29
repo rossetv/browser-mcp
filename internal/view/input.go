@@ -58,6 +58,9 @@ const shifted = "ABCDEFGHIJKLMNOPQRSTUVWXYZ~!@#$%^&*()_+{}|:\"<>?"
 
 var errOutside = errors.New("view: outside the page")
 
+// ErrNotReady says that it is not yet known how high Chrome's bars are.
+var ErrNotReady = errors.New("view: the browser is not ready")
+
 // Input is the person's way into the browser. It asks for no picture, and keeps
 // and logs nothing of what is typed.
 type Input struct {
@@ -137,7 +140,7 @@ func (in *Input) handshake() error {
 }
 
 // Size makes the screen as high as a picture box of boxW by boxH asks, and gives
-// the size of the page in CSS px.
+// the size of the page in CSS px. It gives ErrNotReady while the bars are unknown.
 func (in *Input) Size(ctx context.Context, boxW, boxH int) (wire.Screen, error) {
 	if boxW <= 0 || boxH <= 0 {
 		return wire.Screen{}, errors.New("view: no size")
@@ -172,7 +175,8 @@ func (in *Input) Size(ctx context.Context, boxW, boxH int) (wire.Screen, error) 
 }
 
 // Do carries out one tap, scroll, down, move, up, text or key of the page. No
-// error holds what was typed.
+// error holds what was typed. While the bars are unknown, what needs a place on
+// the page gives ErrNotReady.
 func (in *Input) Do(ctx context.Context, m wire.PageMessage) error {
 	in.mu.Lock()
 	defer in.mu.Unlock()
@@ -345,6 +349,7 @@ func (in *Input) send(msg []byte) error {
 }
 
 // bars asks hand how high Chrome's bars are now: a pop-up's are not a tab's.
+// With no page, 0 means unknown; a full-screen page has 0 and a page.
 func (in *Input) bars(ctx context.Context) (int, error) {
 	var state wire.State
 	res, err := in.call(ctx, http.MethodGet, "/state", nil)
@@ -357,6 +362,9 @@ func (in *Input) bars(ctx context.Context) (int, error) {
 	}
 	if err := json.NewDecoder(res.Body).Decode(&state); err != nil {
 		return 0, fmt.Errorf("view: state: %w", err)
+	}
+	if state.Page == nil && state.Bars == 0 {
+		return 0, ErrNotReady
 	}
 	return state.Bars, nil
 }

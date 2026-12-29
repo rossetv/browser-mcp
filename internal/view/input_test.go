@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,7 +19,7 @@ import (
 	"browser-mcp/internal/wire"
 )
 
-// hand stands in for hand and the screen behind it, with bars of 87 px.
+// hand stands in for hand and the screen behind it, at first with bars of 87 px.
 type hand struct {
 	in       *Input
 	received chan []byte
@@ -26,14 +27,17 @@ type hand struct {
 	mu       sync.Mutex
 	inserted []string
 	refuse   bool
+	state    wire.State
 }
 
 func newHand(t *testing.T) *hand {
 	t.Helper()
-	h := &hand{received: make(chan []byte, 1)}
+	h := &hand{received: make(chan []byte, 1), state: wire.State{Bars: 87}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /state", func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(wire.State{Bars: 87})
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(h.state)
 	})
 	mux.HandleFunc("POST /insert", func(w http.ResponseWriter, r *http.Request) {
 		var body wire.InsertRequest
@@ -84,6 +88,12 @@ func newHand(t *testing.T) *hand {
 	h.in = in
 	t.Cleanup(func() { _ = in.Close() })
 	return h
+}
+
+func (h *hand) report(state wire.State) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.state = state
 }
 
 func (h *hand) do(t *testing.T, messages ...wire.PageMessage) {
@@ -182,6 +192,39 @@ func TestDragHoldsTheButton(t *testing.T) {
 func TestCloseLetsGoOfAHeldButton(t *testing.T) {
 	h := newHand(t)
 	h.do(t, wire.PageMessage{T: wire.Down, X: 10, Y: 10})
+	check(t, h.sent(t), pointer(0, 20, 194), pointer(1, 20, 194), pointer(0, 20, 194))
+}
+
+func TestNothingIsTouchedOrSizedWhileTheBarsAreUnknown(t *testing.T) {
+	h := newHand(t)
+	h.report(wire.State{})
+	for _, m := range []wire.PageMessage{
+		{T: wire.Tap, X: 10, Y: 10},
+		{T: wire.Down, X: 10, Y: 10},
+		{T: wire.Scroll, X: 10, Y: 10, DY: 500},
+	} {
+		if err := h.in.Do(t.Context(), m); !errors.Is(err, ErrNotReady) {
+			t.Errorf("Do(%s) = %v", m.T, err)
+		}
+	}
+	if _, err := h.in.Size(t.Context(), 390, 624); !errors.Is(err, ErrNotReady) {
+		t.Errorf("Size = %v", err)
+	}
+	check(t, h.sent(t))
+}
+
+func TestAFullScreenPageTakesTapsAtItsTop(t *testing.T) {
+	h := newHand(t)
+	h.report(wire.State{Page: &wire.Page{}})
+	h.do(t, wire.PageMessage{T: wire.Tap, X: 10, Y: 10})
+	check(t, h.sent(t), pointer(0, 20, 20), pointer(1, 20, 20), pointer(0, 20, 20))
+}
+
+func TestAHeldButtonIsLetGoOnceTheBarsAreLost(t *testing.T) {
+	h := newHand(t)
+	h.do(t, wire.PageMessage{T: wire.Down, X: 10, Y: 10})
+	h.report(wire.State{})
+	h.do(t, wire.PageMessage{T: wire.Up, X: 30, Y: 30})
 	check(t, h.sent(t), pointer(0, 20, 194), pointer(1, 20, 194), pointer(0, 20, 194))
 }
 
