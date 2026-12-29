@@ -157,8 +157,8 @@ build, run `docker build -t browser-mcp ..` in place of the pull. Each update le
 
 - **To take a site away from Claude**, sign out on the site itself, from your page.
 - The `profile` volume holds your logins, unencrypted, and `data` the sites you added and whether the browser is locked.
-  Nothing backs them up. If they are lost, you sign in again and take control of each site again. The `chrome` volume is
-  downloaded again.
+  Nothing backs them up. If they are lost, sign in to each site again, by Claude's link or by typing its address on your
+  page. The `chrome` volume is downloaded again.
 - `docker compose down` stops it and keeps them. `docker compose down -v` deletes them.
 - After a restart of the machine, it comes back when Docker does. On a Mac, that is only once someone has logged in.
 
