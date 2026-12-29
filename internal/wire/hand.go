@@ -1,0 +1,86 @@
+// Package wire holds what the gate, hand and the person's page say to each other.
+package wire
+
+import "time"
+
+// HandHost is the one Host that hand answers to.
+const HandHost = "browser:7000"
+
+// Chrome is how far Chrome has got.
+type Chrome string
+
+// The states of Chrome.
+const (
+	ChromeGetting  Chrome = "getting"
+	ChromeStarting Chrome = "starting"
+	ChromeUp       Chrome = "up"
+	ChromeDown     Chrome = "down"
+)
+
+// State is what hand answers to GET /state and sends on GET /events.
+type State struct {
+	Chrome  Chrome `json:"chrome"`
+	Version string `json:"version"`
+	Newest  string `json:"newest"`
+	// Checked is when Chrome's version was last checked with success, zero if never.
+	Checked time.Time `json:"checked"`
+	// Page is nil whenever it is not known which page is in front.
+	Page *Page `json:"page"`
+	// Bars is the height of Chrome's own bars in CSS px.
+	Bars    int      `json:"bars"`
+	Focused *Focused `json:"focused"`
+}
+
+// Page is the page in front.
+type Page struct {
+	URL string `json:"url"`
+	// Popup is true for a pop-up, and for a tab opened from another page.
+	Popup bool `json:"popup"`
+}
+
+// Kind is the sort of field that has the focus.
+type Kind string
+
+// The kinds of field.
+const (
+	KindText     Kind = "text"
+	KindEmail    Kind = "email"
+	KindPassword Kind = "password"
+	KindTel      Kind = "tel"
+	KindNumber   Kind = "number"
+	KindSearch   Kind = "search"
+	KindURL      Kind = "url"
+	KindLines    Kind = "lines"
+)
+
+// Focused is the field that has the focus. It never carries the field's value.
+type Focused struct {
+	Kind Kind `json:"kind"`
+	// Code says the site asks for a one-time code.
+	Code bool `json:"code"`
+	// Rect is nil for a field inside a frame.
+	*Rect
+}
+
+// Rect is in CSS px of the page.
+type Rect struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+	W float64 `json:"w"`
+	H float64 `json:"h"`
+}
+
+// ClaudeRequest is the body of POST /claude: whether Claude may reach Chrome.
+type ClaudeRequest struct {
+	In bool `json:"in"`
+}
+
+// OpenRequest is the body of POST /open.
+type OpenRequest struct {
+	URL string `json:"url"`
+}
+
+// InsertRequest is the body of POST /insert: text for the focused field.
+type InsertRequest struct {
+	S string `json:"s"`
+}
