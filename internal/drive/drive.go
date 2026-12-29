@@ -1138,7 +1138,8 @@ func (d *Driver) Tab() (address, target string) {
 
 // Attach connects anew, after a hand-back: it goes to the tab with this target
 // id, the one the person left, and closes the other signed-in tabs on sites not
-// added. That tab, and those that came meanwhile, are the person's from then on.
+// added. All that stay are the person's from then on, and that tab and those that
+// came meanwhile are of the task at hand.
 // An address would not do for an id: several tabs may be at one. Claude is told
 // when the tab is not known.
 func (d *Driver) Attach(ctx context.Context, target string) error {
@@ -1168,9 +1169,11 @@ func (d *Driver) Attach(ctx context.Context, target string) error {
 	anew := len(before) > 0 && !slices.ContainsFunc(web, func(t cdp.TargetInfo) bool { return before[t.TargetID] })
 	d.mu.Lock()
 	for _, t := range web {
+		// Whatever was there while they had control they may have used, and nothing tells.
 		k := d.tabOf(t.TargetID)
+		k.theirs = true
 		if t.TargetID == target || !before[t.TargetID] || !k.earlier {
-			k.theirs, k.earlier = true, anew && t.TargetID != target
+			k.earlier = anew && t.TargetID != target
 		}
 	}
 	d.mu.Unlock()

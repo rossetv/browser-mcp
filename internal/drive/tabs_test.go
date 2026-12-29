@@ -433,6 +433,23 @@ func TestWhatEarlierTasksLeftIsClosedInTurn(t *testing.T) {
 	}
 }
 
+func TestATabThatThePersonHadControlOfIsNotClosedUnsaid(t *testing.T) {
+	r := newRig(t)
+	next := r.here + "/next"
+	r.ok(r.Open(r.ctx, r.here+"/opens"))
+	r.ok(r.Press(r.ctx, "Escape"))
+	r.ends() // 1 is of an earlier task from here on
+	r.ok(r.Open(r.ctx, next))
+	// They may have typed in any of the tabs before they left the last.
+	r.theirs(next+"?left", next, next, next, next, next, next+"?left")
+	r.ends()
+	got := r.ok(r.Open(r.ctx, r.here+"/home"))
+	r.has(got, `Tab 1, signed-in, left from before, the person's: "Opens" was closed to make room`, "Tell the person.")
+	if n := tabs(got); n != 9 { // 8, and the line of the one that was closed
+		t.Errorf("%d tabs in:\n%s", n, got)
+	}
+}
+
 func TestATabThatWasActedOnIsNotClosedInItsTask(t *testing.T) {
 	r := newRig(t)
 	before := 0
