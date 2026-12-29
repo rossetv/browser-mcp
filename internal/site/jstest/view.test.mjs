@@ -72,3 +72,10 @@ test('a hand-back or unlock that did not work is said where the person still is'
   assert.ok(view(state({ holder: 'locked', mine: false, failed: true }), true).who.includes('still locked'))
   assert.equal(view(state({ holder: 'locked', mine: false }), true).who, '')
 })
+
+test('a page that did not load is called that, not by Chrome\'s own address for it, with no padlock', () => {
+  const failed = { address: { before: '', site: 'chrome-error:', after: '', secure: false } }
+  for (const more of [{ holder: 'claude', mine: false }, {}]) {
+    assert.equal(view(state({ ...failed, ...more }), true).address, 'Page did not load')
+  }
+})

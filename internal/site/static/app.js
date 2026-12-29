@@ -8,6 +8,7 @@ import { joined, view } from './view.js'
 
 const $ = id => document.getElementById(id)
 const TURNED = 300         // ms for a turned phone or a dragged window to come to rest
+const LOW = 300            // px: what a keyboard leaves of a phone held sideways is below this
 const app = $('app'), live = $('live'), stream = $('stream'), picture = $('picture')
 
 const page = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
@@ -86,7 +87,13 @@ function unwatch() {
   picture.replaceChildren()
 }
 
+// Under a sideways phone's keyboard, the strips that can wait give way to the field.
+function crowd() {
+  live.classList.toggle('crowded', document.activeElement === input && app.clientHeight < LOW)
+}
+
 function place() {
+  crowd()
   const box = stream.clientHeight
   const resized = box !== boxHeight
   boxHeight = box
@@ -118,6 +125,8 @@ function field(tag) {
   el.className = 'typing'
   el.setAttribute('aria-label', 'Type into the page')
   el.tabIndex = -1
+  el.addEventListener('focus', crowd)
+  el.addEventListener('blur', crowd)
   el.addEventListener('compositionstart', () => { composing = true })
   el.addEventListener('compositionend', () => { composing = false })
   el.addEventListener('input', () => {
@@ -248,7 +257,7 @@ stream.addEventListener('pointercancel', () => touch.cancel())
 stream.addEventListener('contextmenu', e => { if (e.target !== input) e.preventDefault() })
 
 // A press on the picture or on our strips must not take the keyboard away.
-for (const el of [stream, $('strip'), $('second'), $('unsure'), $('entry')]) {
+for (const el of [stream, $('strip'), $('second'), $('unsure'), $('entry'), $('give')]) {
   el.addEventListener('mousedown', e => { if (e.target !== input && e.target !== $('site')) e.preventDefault() })
 }
 
@@ -376,6 +385,8 @@ $('reload').addEventListener('click', () => location.reload())
 $('unlock').addEventListener('click', () => link.send({ t: 'unlock' }))
 
 $('give').addEventListener('click', () => {
+  // What a hand-back adds is read before it is agreed to: out of sight, a press brings it back.
+  if (named.length && live.classList.contains('crowded')) return input.blur()
   $('give').disabled = true
   link.send({ t: 'give', adds: named })
 })
@@ -446,6 +457,8 @@ function newBox() {
   const w = stream.clientWidth
   if (!w) return null
   if (w !== size?.w) return fullBox()
+  // Strips that only give way to the keyboard have not gone.
+  if (live.classList.contains('crowded')) return null
   const taller = stripHeight() - stripsInSize
   return taller ? { w, h: size.h - taller } : null
 }

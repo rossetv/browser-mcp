@@ -80,8 +80,8 @@ class El {
   getContext() { return { drawImage: from => this.marks.push(...from.marks) } }
   getBoundingClientRect() { return { left: 0, top: 0 } }
   setPointerCapture() {}
-  focus() { document.activeElement = this }
-  blur() { if (document.activeElement === this) document.activeElement = null }
+  focus() { document.activeElement = this; this.fire("focus") }
+  blur() { if (document.activeElement === this) { document.activeElement = null; this.fire("blur") } }
 }
 
 let clock = 0, instance = 0
@@ -93,6 +93,7 @@ async function open(t, search = '') {
   const ids = {}, sockets = [], resized = []
   const el = id => ids[id] ??= new El('div')
   Object.assign(el('stream'), { clientWidth: 390, clientHeight: 655 })
+  el('app').clientHeight = 713
   el('stream').append(el('picture'))
   globalThis.viewers = []
   const root = { clientHeight: 655 }
@@ -627,4 +628,54 @@ test('the screen is not reshaped under a finger that is down', async t => {
   app.el('stream').fire('pointerup', at)
   app.pass(500)
   assert.deepEqual(app.sent().at(-1), { t: 'size', w: 390, h: 598 })
+})
+
+// Typing on a box as low as `height`, on a page whose site a hand-back would add.
+async function typingOn(t, height) {
+  const app = await open(t)
+  app.state({ adds: ['harbourstays.example'], popup: true, focused: field() })
+  app.el('app').clientHeight = height
+  app.resize(height - 56)
+  return app
+}
+const crowded = app => app.el('live').classList.contains('crowded')
+
+test('the strips that can wait give way while the person types on a low box, and only then', async t => {
+  const app = await typingOn(t, 180)
+  assert.ok(crowded(app))
+  app.input().blur()
+  assert.ok(!crowded(app), 'the keyboard put away')
+  app.input().focus()
+  app.el('app').clientHeight = 420
+  app.resize(360)
+  assert.ok(!crowded(app), 'room enough under an upright keyboard')
+})
+
+test('a hand-back that adds a site is not sent while its line is out of sight', async t => {
+  const app = await typingOn(t, 180)
+  app.el('give').fire('click')
+  assert.deepEqual(app.sent(), [])
+  assert.ok(!crowded(app) && !focused(app), 'the press brings the line back')
+  app.el('give').fire('click')
+  assert.deepEqual(app.sent(), [{ t: 'give', adds: ['harbourstays.example'] }])
+})
+
+test('a hand-back that adds nothing is sent at once, keyboard up or not', async t => {
+  const app = await typingOn(t, 180)
+  app.state({ focused: field() })
+  app.el('give').fire('click')
+  assert.deepEqual(app.sent(), [{ t: 'give', adds: [] }])
+})
+
+test('the strips that give way to a keyboard do not reshape the screen', async t => {
+  const app = await open(t)
+  app.state()
+  strip(app, 'first', 57)
+  const before = app.sent().length
+  app.state({ adds: ['harbourstays.example'], focused: field() })
+  app.el('app').clientHeight = 180
+  Object.defineProperty(app.el('first'), 'offsetHeight', { configurable: true, value: 0 })
+  app.resize(124)
+  app.pass(500)
+  assert.equal(app.sent().length, before)
 })

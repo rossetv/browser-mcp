@@ -460,7 +460,9 @@ func (s *Site) stateFor(page string) wire.PageState {
 		}
 	case wire.HolderClaude:
 		address, clean := s.Where()
-		if address == "" {
+		// An error page has Chrome's own address: the one asked for is what the page in front has.
+		failed := !clean && strings.HasPrefix(address, "chrome-error:") && browser.Page != nil && !browser.Page.Loaded
+		if address == "" || failed {
 			address = front
 		}
 		// The page takes no address for "nothing open", which an empty tab is.

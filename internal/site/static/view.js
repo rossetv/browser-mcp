@@ -33,7 +33,9 @@ export function view(state, connected, pending) {
     ...shared,
     control: mine,
     watch: !mine,
-    address: empty ? 'No page open' : state.address || 'Checking the address',
+    // Chrome's own address for a page that did not load says nothing to anybody.
+    address: state.address?.site === 'chrome-error:' ? 'Page did not load'
+      : empty ? 'No page open' : state.address || 'Checking the address',
     who,
     bad: stuck || (!taking && !!bad),
     give: mine,

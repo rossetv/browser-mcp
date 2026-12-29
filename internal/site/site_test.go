@@ -548,3 +548,14 @@ func TestAPageThatOnlyWatchesDoesNotMakeClaudesScreenLow(t *testing.T) {
 		t.Errorf("the screen got %v", s.sizes())
 	}
 }
+
+func TestClaudesPageThatDidNotLoadIsShownByTheAddressAskedFor(t *testing.T) {
+	s := newStack(t)
+	s.hand.set(func(w *wire.State) { w.Page = &wire.Page{URL: "https://harbourstays.example/"} })
+	s.setWhere("chrome-error://chromewebdata/", false)
+	p := s.open("phone", "")
+	p.until("the address asked for", func(m map[string]any) bool {
+		a, _ := m["address"].(map[string]any)
+		return a["site"] == "harbourstays.example" && a["secure"] == false
+	})
+}
