@@ -239,6 +239,55 @@ func TestATaskThatCouldNotBeEndedIsNotTheNextOnes(t *testing.T) {
 	r.lacks(r.ok(r.Open(r.ctx, r.here+"/next")), "started again")
 }
 
+func TestThePageOfACleanWindowIsForgottenWithItAndNoOther(t *testing.T) {
+	for name, x := range map[string]struct {
+		added   []string
+		restart func(*rig, *door)
+		kept    bool
+	}{
+		"clean":                         {},
+		"clean, then a new start":       {restart: func(r *rig, d *door) { r.restart(d) }},
+		"clean, a new start, then seen": {restart: func(r *rig, d *door) { r.restart(d); _ = r.Resume(r.ctx) }},
+		"signed in":                     {added: []string{"127.0.0.1"}, kept: true},
+		"signed in, then a new start":   {added: []string{"127.0.0.1"}, restart: func(r *rig, d *door) { r.restart(d) }, kept: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			d := r.throughDoor()
+			r.allow(x.added...)
+			r.ok(r.Open(r.ctx, r.here+"/next"))
+			if x.restart != nil {
+				x.restart(r, d)
+			}
+			if err := r.DisposeClean(r.ctx); err != nil {
+				t.Fatal(err)
+			}
+			want := ""
+			if x.kept {
+				want = r.here + "/next"
+			}
+			if got, _, err := r.Tab(r.ctx); got != want || err != nil {
+				t.Errorf("Tab = %q, %v, want %q", got, err, want)
+			}
+		})
+	}
+
+	// Nor is it known where the window could not be ended.
+	r := newRig(t)
+	d := r.throughDoor()
+	r.allow()
+	r.ok(r.Open(r.ctx, r.here+"/next"))
+	d.close()
+	if err := r.DisposeClean(r.ctx); err == nil {
+		t.Fatal("a window was ended in a Chrome that is not there")
+	}
+	d.open()
+	r.restart(d)
+	if got, _, err := r.Tab(r.ctx); got != "" || err != nil {
+		t.Errorf("Tab = %q, %v", got, err)
+	}
+}
+
 func TestALinkAfterANewStartLeadsToThePageClaudeWasOn(t *testing.T) {
 	r := newRig(t)
 	d := r.throughDoor()

@@ -1419,6 +1419,15 @@ func (d *Driver) DisposeClean(ctx context.Context) error {
 func (d *Driver) disposeClean(ctx context.Context) error {
 	d.mu.Lock()
 	clean := d.clean
+	// First, as what follows can fail: nobody is led to its last page any more.
+	if d.link != nil {
+		if p := d.link.pages[d.current]; p != nil && d.isClean(p.context) {
+			d.current = ""
+		}
+	}
+	if d.lost != nil && d.lost.inClean {
+		d.lost = nil
+	}
 	d.mu.Unlock()
 	if clean == "" {
 		return nil
