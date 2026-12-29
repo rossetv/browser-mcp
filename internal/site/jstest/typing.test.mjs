@@ -51,3 +51,9 @@ test('a number field keeps what is half typed', () => {
   assert.equal(keyboardFor({ kind: 'number' }).type, 'text')
   assert.equal(keyboardFor({ kind: 'number' }).inputmode, 'decimal')
 })
+
+test('a letter with marks of its own takes a Backspace for each, as Chrome deletes them', () => {
+  assert.deepEqual(edits('e\u0301', ''), [back, back])
+  assert.deepEqual(edits('\u0e01\u0e34\u0e48', ''), [back, back, back])
+  assert.deepEqual(edits('\u2764\ufe0f\u845b\u{e0100}1\ufe0f\u20e3', ''), [back, back, back])
+})

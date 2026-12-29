@@ -38,7 +38,8 @@ p{margin:8px 0}
 .live.lost .stream{opacity:.4;pointer-events:none}
 /* The viewer's own boxes give way, so the picture is as wide as ours and keeps its shape. */
 .picture{pointer-events:none}
-.picture>div{display:block!important;height:auto!important;overflow:visible!important}
+.picture>canvas{position:absolute;top:0;left:0}
+.picture>div{display:block!important;position:relative;height:auto!important;overflow:visible!important}
 .picture canvas{display:block;width:100%!important;height:auto!important;margin:0!important}
 
 /* Where the phone's keyboard types. 16px, or iOS zooms in on it. */

@@ -17,40 +17,65 @@ let state = null, connected = false, shown = null
 let size = null            // the picture's box at full height, which hello sends
 let shift = 0, boxHeight = 0, aim = false
 let tapped = { at: -Infinity, y: 0 }
-let closing = null         // the address when "Close it" was pressed
+let stepped = -Infinity    // when Enter or Tab last asked for the next field
 
 const scale = () => stream.clientWidth / (state?.screen?.w || 500)
 const bars = () => (state?.bars || 0) * scale()
 
 /* The picture. */
 
-let rfb = null, retry = null
+let rfb = null, retry = null, canvas = null
+let last = null            // the last picture, which lies under the next viewer's
 
 function watch() {
   if (rfb || !connected || state.holder === 'locked') return
   clearTimeout(retry)
-  picture.replaceChildren()
   const viewer = rfb = new RFB(picture, socketURL('/rfb'))
   viewer.viewOnly = true
   viewer.focusOnClick = false
-  viewer.background = '#fff'
-  const canvas = picture.querySelector('canvas')
+  // See-through until it is drawn on, so the last picture stays in sight till then.
+  viewer.background = 'transparent'
+  canvas = picture.lastElementChild.querySelector('canvas')
   // Its size is the screen's, which is known only once it connects and can change.
-  new MutationObserver(() => place()).observe(canvas, { attributeFilter: ['width', 'height'] })
+  new MutationObserver(() => {
+    if (last && canvas.width && (canvas.width !== last.width || canvas.height !== last.height)) {
+      last.remove()
+      last = null
+    }
+    place()
+  }).observe(canvas, { attributeFilter: ['width', 'height'] })
   viewer.addEventListener('disconnect', () => {
     if (rfb !== viewer) return
     rfb = null
-    // The viewer takes its canvas with it: keep the last picture.
-    picture.replaceChildren(canvas)
+    keep()
     retry = setTimeout(watch, 1000)
   })
 }
 
+// Draws what the viewer showed over the picture kept from those before it.
+function keep() {
+  if (!canvas.width) return
+  if (!last) picture.prepend(last = document.createElement('canvas'))
+  if (last.width !== canvas.width || last.height !== canvas.height) {
+    last.width = canvas.width
+    last.height = canvas.height
+  }
+  last.getContext('2d').drawImage(canvas, 0, 0)
+}
+
+// Lets the viewer go, keeping what it showed.
+function drop() {
+  const viewer = rfb
+  if (!viewer) return
+  rfb = null
+  keep()
+  viewer.disconnect()
+}
+
 function unwatch() {
   clearTimeout(retry)
-  const viewer = rfb
-  rfb = null
-  viewer?.disconnect()
+  drop()
+  last = null
   picture.replaceChildren()
 }
 
@@ -59,7 +84,7 @@ function place() {
   const resized = box !== boxHeight
   boxHeight = box
   const k = scale()
-  const pageHeight = Math.max((picture.firstElementChild?.offsetHeight || 0) - bars(), 0)
+  const pageHeight = Math.max(0, ...Array.from(picture.children, el => el.offsetHeight - bars()))
   const field = shown && { y: (shown.y ?? tapped.y) * k, h: (shown.h || 0) * k }
   // Only at a new field, a tap or a new box: a scroll of the person's own is left alone.
   if (!field) shift = 0
@@ -86,7 +111,8 @@ function field(tag) {
     if (el.classList.contains('hold')) release()
   })
   el.addEventListener('keydown', e => {
-    if (e.isComposing) return
+    // Safari's Enter that confirms an input method's candidate says only 229.
+    if (e.isComposing || e.keyCode === 229) return
     const k = e.key
     const passed = ['Enter', 'Tab', 'Escape'].includes(k) ||
       // Ours is empty but the page's field may not be, or the cursor moves off what we know.
@@ -95,6 +121,7 @@ function field(tag) {
     e.preventDefault()
     link.send({ t: 'key', k })
     forget()
+    if (k === 'Enter' || k === 'Tab') stepped = performance.now()
   })
   stream.append(el)
   return el
@@ -137,6 +164,9 @@ function release() {
 function follow(focused) {
   const fresh = !!focused && (!shown || shown.kind !== focused.kind || shown.code !== focused.code)
   const justTapped = performance.now() - tapped.at < 1500
+  // Another field of the same kind starts further along or lower. One that only grew keeps its left edge and top or foot.
+  const moved = !!focused && !!shown && !fresh &&
+    (shown.x !== focused.x || (shown.y !== focused.y && shown.y + shown.h !== focused.y + focused.h))
   if (!focused) {
     release()
     input.blur()
@@ -144,9 +174,11 @@ function follow(focused) {
   } else if (fresh) {
     release()
     configure(focused)
+  } else if (moved) {
+    forget()
   }
   shown = focused
-  if (focused && (fresh || justTapped)) {
+  if (focused && (fresh || justTapped || (moved && performance.now() - stepped < 1500))) {
     aim = true
     input.focus({ preventScroll: true })
   }
@@ -163,13 +195,15 @@ const touch = createTouch({
   toPage,
   scale,
   send(message) {
-    if (message.t === 'tap') {
+    // A press that is held moves the browser's cursor as a tap does.
+    if (message.t === 'tap' || message.t === 'down') {
       tapped = { at: performance.now(), y: message.y }
       // The browser's cursor may move, so what we typed no longer says what is before it.
       forget()
       release()
-      // A field already known opens the keyboard here, inside the tap itself.
-      if (shown && message.x >= shown.x && message.x <= shown.x + shown.w && message.y >= shown.y && message.y <= shown.y + shown.h) {
+      // A field already known opens the keyboard here, inside the tap itself. One in a frame does not say where it is.
+      if (message.t === 'tap' && shown && (shown.w === undefined ||
+        (message.x >= shown.x && message.x <= shown.x + shown.w && message.y >= shown.y && message.y <= shown.y + shown.h))) {
         input.focus({ preventScroll: true })
       }
     }
@@ -203,8 +237,6 @@ function draw() {
   $('give').disabled = !v.control
 
   $('second').hidden = !v.second
-  if (!v.second || closing !== JSON.stringify(state.address)) closing = null
-  $('close').disabled = closing !== null
 
   $('first').hidden = !v.adds.length
   if (v.adds.length) {
@@ -254,9 +286,10 @@ $('give').addEventListener('click', () => {
   link.send({ t: 'give' })
 })
 $('close').addEventListener('click', () => {
-  closing = JSON.stringify(state.address)
   $('close').disabled = true
   link.send({ t: 'close' })
+  // The next second page can look just like this one, so it is off only long enough to stop a double press.
+  setTimeout(() => { $('close').disabled = false }, 2000)
 })
 $('paste').addEventListener('click', async () => {
   try {
@@ -320,6 +353,8 @@ const link = createLink({
   lost() {
     connected = false
     touch.cancel()
+    // The picture's connection is likely as dead as this one, and would not say so.
+    drop()
     draw()
   },
 })
