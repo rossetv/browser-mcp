@@ -10,7 +10,7 @@ Run `docker compose` commands in `deploy/`. `docker compose ps` shows which serv
 | A log names a setting | Fix it in `.env`, then `docker compose up -d` |
 | "Chrome is starting" stays, the first time | Chrome is being downloaded; `docker compose logs updater` shows a failure, tried again in an hour |
 | `browser` stays unhealthy and Chrome keeps ending | On Ubuntu and the like, [allow user namespaces](hosting.md#4-on-ubuntu-and-others-that-restrict-user-namespaces) |
-| `docker compose up` reports a failed dependency, and `egress` says blocked homes could not be looked up | `gate` and `updater` do not start until every name in `BROWSER_MCP_BLOCKED_HOMES` is found: correct it, then `docker compose up -d` |
+| `docker compose up` reports a failed dependency, and `egress` says blocked homes could not be looked up, or gave only a private address | `gate` and `updater` do not start until every name in `BROWSER_MCP_BLOCKED_HOMES` gives a public address. Correct the name. A private answer often comes from a DNS server at home: give the address itself, or set `BROWSER_MCP_RESOLVER` to one that gives the public one. Then `docker compose up -d` |
 
 ## Your page
 

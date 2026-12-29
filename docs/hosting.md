@@ -52,6 +52,8 @@ and add `https://claude.ai/api/mcp/auth_callback` to the allowed redirect URIs,
 [Claude's callback](https://claude.com/docs/connectors/building/authentication#callback-urls). The grant session
 duration is how long the connector stays signed in.
 
+Leave **Allow localhost clients** and **Allow loopback clients** off: Claude needs neither.
+
 On your page's application:
 
 - **Session duration** is the page's time limit: when it runs out, an open page is disconnected and you sign in again.
@@ -73,12 +75,16 @@ cp .env.example .env
 [there](../deploy/.env.example). An example address, team, tag or email left in place stops the program, and its log
 names it.
 
-Two settings guard your own things, so set them before you start:
+Two settings guard your own things, so set them before you start. Set the second whenever the server is at home.
 
-- `BROWSER_MCP_BLOCKED_SITES`: the names of your other apps. The browser is kept from their public addresses **only
+- `BROWSER_MCP_BLOCKED_SITES`: the names of your other apps, not addresses. The browser is kept from their public addresses **only
   where you list them**. The site's own host is always blocked.
-- `BROWSER_MCP_BLOCKED_HOMES`: if the server is at home, a name that leads to your home's public address, such as a
-  dynamic DNS name. Without it the browser can reach whatever your router opens to the internet.
+- `BROWSER_MCP_BLOCKED_HOMES`: your home's public address, or a name that leads to it. Without it the browser can
+  reach whatever your router opens to the internet, and from inside, many routers also answer there with their admin
+  page.
+  - If your address changes, give a dynamic DNS name; many routers can keep one up to date.
+  - If it is fixed, give the address itself: your router's status page shows it, and so does `curl -4 ifconfig.me`, run
+    at home. With IPv6, add your prefix, such as `2001:db8:1::/56`.
 
 To run your own build instead of the published image, run `docker build -t browser-mcp ..` and set
 `BROWSER_MCP_IMAGE=browser-mcp`.
