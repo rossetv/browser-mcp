@@ -474,6 +474,34 @@ func TestAVersionThatFailedItsTrialIsNotFetchedAgain(t *testing.T) {
 	f.want("100.0.0.1-1 101.0.0.1-1 checked current", "101.0.0.1-1")
 }
 
+func TestAVersionThatFailedItsTrialIsTriedAgainOnceAWeek(t *testing.T) {
+	f := newFake(t)
+	f.mustCheck()
+	f.offer("101.0.0.0-1")
+	good := f.read(filepath.Join(f.ctl, "chrome"))
+	f.chrome("exit 1")
+	fetched := func() int {
+		return strings.Count(f.read(filepath.Join(f.ctl, "apt.log")), " download google-chrome-stable\n")
+	}
+	// Every check asks where the package is, which is a download that is only printed.
+	for _, day := range []struct {
+		hours int
+		tries bool
+	}{{0, true}, {24, false}, {6 * 24, true}, {24, false}} {
+		f.now = f.now.Add(time.Duration(day.hours) * time.Hour)
+		before := fetched()
+		err := f.check()
+		if tried := fetched()-before == 2; tried != day.tries || tried != (err != nil) {
+			t.Errorf("after %d more hours: tried %v, %v", day.hours, tried, err)
+		}
+	}
+
+	f.now = f.now.Add(7 * 24 * time.Hour)
+	f.chrome(good)
+	f.mustCheck()
+	f.want("100.0.0.1-1 101.0.0.0-1 checked current", "101.0.0.0-1")
+}
+
 func TestWithoutAChromeAVersionThatFailedIsFetchedAgain(t *testing.T) {
 	f := newFake(t)
 	f.set("libs", "libnss3.so => not found")

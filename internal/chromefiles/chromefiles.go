@@ -2,7 +2,7 @@
 //
 // Under Options.Dir, "current" links to the folder of the version in use,
 // "checked" holds when the last check that worked was made and "failed" the
-// version that last failed its trial.
+// version that last failed its trial, and when.
 package chromefiles
 
 import (
@@ -27,6 +27,9 @@ const (
 	maxAge     = 7 * 24 * time.Hour
 	retryAfter = time.Hour
 	staleAfter = 24 * time.Hour
+	// tryAgain is when a version that failed its trial gets another: a busy night
+	// may have been the reason.
+	tryAgain = 7 * 24 * time.Hour
 
 	pkg = "google-chrome-stable"
 	// inFolder is where Chrome is inside a version's folder.
@@ -213,8 +216,8 @@ func (o Options) check(ctx context.Context) error {
 		return err
 	}
 	_, missing := os.Stat(filepath.Join(o.Dir, "current", inFolder))
-	failed, err := os.ReadFile(filepath.Join(o.Dir, "failed"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	failed, err := o.failed()
+	if err != nil {
 		return err
 	}
 	have, ok := parseVersion(current)
@@ -224,8 +227,7 @@ func (o Options) check(ctx context.Context) error {
 	case ok && order < 0:
 		slog.Warn("kept Chrome, as an older version was offered", "current", current, "offered", offered)
 	case ok && order == 0 && missing == nil:
-	// It is tried again when a newer one is offered.
-	case missing == nil && strings.TrimSpace(string(failed)) == offered:
+	case missing == nil && failed == offered:
 		slog.Warn("kept Chrome, as the version on offer failed its trial", "current", current, "offered", offered)
 		return nil
 	default:
@@ -242,6 +244,20 @@ func (o Options) check(ctx context.Context) error {
 		slog.Info("Chrome updated", "version", offered)
 	}
 	return writeTime(filepath.Join(o.Dir, "checked"), o.Now())
+}
+
+// failed is the version that failed its trial not long ago, "" for none.
+func (o Options) failed() (string, error) {
+	line, err := os.ReadFile(filepath.Join(o.Dir, "failed"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	if version, at, ok := strings.Cut(strings.TrimSpace(string(line)), " "); ok {
+		if t, err := time.Parse(time.RFC3339, at); err == nil && o.Now().Sub(t) < tryAgain {
+			return version, nil
+		}
+	}
+	return "", nil
 }
 
 // update reads Google's package list, so that apt checks Google's signature,
@@ -294,7 +310,7 @@ func (o Options) install(ctx context.Context, work, deb, version, old string) er
 		err = fmt.Errorf("version %s failed its trial: %w", version, err)
 		// A trial cut short by a stop says nothing about the version.
 		if ctx.Err() == nil {
-			err = errors.Join(err, writeLine(filepath.Join(o.Dir, "failed"), version))
+			err = errors.Join(err, writeLine(filepath.Join(o.Dir, "failed"), version+" "+o.Now().UTC().Format(time.RFC3339)))
 		}
 		return err
 	}
