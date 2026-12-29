@@ -34,10 +34,12 @@ type relay struct {
 // gone, so those are waited for.
 var idleMethods = map[string]bool{
 	"Accessibility.getFullAXTree":     true,
+	"Accessibility.getPartialAXTree":  true,
 	"DOM.describeNode":                true,
 	"DOM.getContentQuads":             true,
 	"DOM.getDocument":                 true,
 	"DOM.getFrameOwner":               true,
+	"DOM.getNodeForLocation":          true,
 	"DOM.resolveNode":                 true,
 	"Fetch.enable":                    true,
 	"Page.enable":                     true,
