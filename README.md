@@ -11,14 +11,17 @@ Ask in the Claude app, for example "look for places to stay in Lisbon on airbnb.
 code or a CAPTCHA, Claude sends you a link:
 
 1. Open it. You see the site's own page, live, and Claude can't see or touch the browser.
-2. Sign in by touch and keyboard. **Paste** puts a copied code or password in the field.
+2. Sign in by touch and keyboard. **Paste** puts a copied code or password in the field; the small arrow at the top
+   goes back a page.
 3. Press **Give back to Claude**. Claude goes on, signed in.
 
 Your page at the site's own address also lets you watch, take control, sign in to a site ahead of time, and **Lock**
 the browser until you unlock it.
 
-Taking control on a site is what lets Claude use it signed in from then on. Every other site opens in a clean window
-with none of your logins. One conversation uses the browser at a time.
+Giving back is what lets Claude use a site signed in from then on, and your page names what will be added before you
+press. A sign-in provider such as Google or Apple that a site only leads you to is not added, unless Claude was asked for
+it, a search led to it or you typed it. Every other site opens in a clean window with none of your logins. One
+conversation uses the browser at a time.
 
 ## Before you install
 
@@ -32,7 +35,7 @@ with none of your logins. One conversation uses the browser at a time.
 - **It does not** store passkeys (sign in another way), solve CAPTCHAs, fake a fingerprint, upload files to a site or
   hand Claude downloads.
 - A payment or sign-in that leaves a signed-in site for another, such as PayPal or your bank, stops Claude. You finish
-  it through the link.
+  it through the link. If Claude asks for you on PayPal's own page, PayPal is added.
 
 ## Set it up
 

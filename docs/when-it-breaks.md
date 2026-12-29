@@ -22,7 +22,7 @@ Run `docker compose` commands in `deploy/`. `docker compose ps` shows which serv
 | "In use on your other page." | Press **Take control** here |
 | "Chrome has not been updated for a week." | `docker compose logs updater`. If the new Chrome failed its trial, [update the program](hosting.md#update), then `docker compose exec updater rm /chrome/failed && docker compose restart updater` to try it again |
 | "Connection lost" | It reconnects by itself; if not, press **Reload**, to sign in to Cloudflare again. Still lost: `docker compose ps` |
-| A white page that stays, then Chrome starts again by itself | Chrome had lost every page, as with too many heavy tabs: close those you do not need |
+| A white page that stays, then Chrome starts again by itself | Chrome had lost every page, as with too many heavy tabs: close those you do not need. Claude is told, and what was filled in may be gone |
 | "Hold the field and choose Paste" | Your phone did not let the page read the clipboard: paste in the field |
 
 ## Claude
@@ -31,14 +31,14 @@ Run `docker compose` commands in `deploy/`. `docker compose ps` shows which serv
 |---|---|
 | The browser is locked | Press **Unlock** on your page |
 | You have control | Press **Give back to Claude**; if Claude stopped waiting, write "done" in the chat |
-| The browser is busy | Another conversation has it, until it finishes or is idle for 20 minutes |
+| The browser is busy | Another conversation has it, until it finishes or is idle for 20 minutes; a link it sent and nobody opened holds it for an hour |
 | The connector does not connect | Check [Managed OAuth and its redirect URI](hosting.md#2-lock-both-doors-with-access), then Cloudflare's security events: a rule or bot protection may block [Anthropic's addresses](https://platform.claude.com/docs/en/api/ip-addresses), which can change |
 
 ## Sites
 
 | You see | Do this |
 |---|---|
-| "The browser may not open this address." | It is your home network, the machine, this site, a listed app, an IPv6-only site, or a port other than 80 and 443. It is meant to be |
+| "The browser may not open this address.", or over HTTPS only a page that does not load | It is your home network, the machine, this site, a listed app, an IPv6-only site, or a port other than 80 and 443. It is meant to be |
 | A passkey is asked for | Choose a password or a code |
 | A site refuses the browser, or shows CAPTCHA after CAPTCHA | Solve it through the link. Some sites may not let this browser in |
 | A site signed you out | Sign in again through your page |
