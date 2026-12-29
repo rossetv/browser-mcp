@@ -3,8 +3,8 @@
 Report a vulnerability [privately](SECURITY.md), not here.
 
 You need Go as in `go.mod`, Node 22.15 or later, [golangci-lint](https://golangci-lint.run),
-[gitleaks](https://github.com/gitleaks/gitleaks), Google Chrome (without it the tests that drive it are skipped) and
-Docker.
+[gitleaks](https://github.com/gitleaks/gitleaks), [jq](https://jqlang.org), Google Chrome (without it the tests that drive
+it are skipped) and Docker.
 
 ```sh
 make dev                           # the whole stack on this machine, with a made-up site and sign-in
