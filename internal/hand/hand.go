@@ -94,6 +94,8 @@ type hand struct {
 	// mayHold is whether Chrome had a relay since it started or was last told to
 	// run its pages.
 	mayHold bool
+	// unwell is set once a restart has not brought back a Chrome that lost its pages.
+	unwell  bool
 	turn    sync.Mutex // one change of in at a time
 	chrome  wire.Chrome
 	version string
@@ -155,6 +157,9 @@ func Run(ctx context.Context, o Options) error {
 	var screens sync.WaitGroup
 	screens.Go(func() { h.supervise(screen, h.xvnc()) })
 	screens.Go(func() { h.supervise(screen, h.openbox()) })
+	look := time.NewTicker(h.poll)
+	defer look.Stop()
+	go h.mind(ctx, look.C, os.DirFS("/proc"))
 	chromeEnded := make(chan struct{})
 	go func() {
 		defer close(chromeEnded)
@@ -210,6 +215,9 @@ func (h *hand) server(base context.Context) *http.Server {
 func (h *hand) state() wire.State {
 	h.mu.Lock()
 	s := wire.State{Chrome: h.chrome, Version: h.version, Page: h.page, Bars: h.bars, Focused: h.focused}
+	if h.unwell && h.ext == nil && s.Chrome == wire.ChromeUp {
+		s.Chrome = wire.ChromeDown
+	}
 	h.mu.Unlock()
 	if dir, err := filepath.EvalSymlinks(filepath.Join(h.ChromeDir, "current")); err == nil {
 		s.Newest = filepath.Base(dir)
