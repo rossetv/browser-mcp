@@ -1,6 +1,7 @@
 package access
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -8,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
@@ -383,4 +385,50 @@ func TestASlowKeyServerDoesNotHoldUpAKeyAlreadyKnown(t *testing.T) {
 	close(release)
 	<-unknown
 	<-known
+}
+
+func TestTheLogSaysWhyWithoutAnyValueAndAFloodDoesNotFillIt(t *testing.T) {
+	t.Parallel()
+	c, _, setClock := start(t)
+	var log bytes.Buffer
+	c.refused.log = slog.New(slog.NewTextHandler(&log, nil))
+	rs256 := func(claims jwt.MapClaims) http.Header {
+		return sign(jwt.SigningMethodRS256, "first", firstKey, claims)
+	}
+	refused := map[string]http.Header{
+		"no proof":        {},
+		"malformed":       {Header: {"mallory@example.com"}},
+		"expired":         rs256(with("exp", noon.Add(-time.Hour).Unix())),
+		"wrong audience":  rs256(with("aud", []string{"tag-mcp"})),
+		"wrong signature": sign(jwt.SigningMethodRS256, "first", secondKey, goodClaims()),
+		"wrong issuer":    rs256(with("iss", "https://mallory.cloudflareaccess.com")),
+		"not the owner":   rs256(with("email", "mallory@example.com")),
+		"no key to check": sign(jwt.SigningMethodRS256, "mallory-key", firstKey, goodClaims()),
+	}
+	for range 3 {
+		for _, h := range refused {
+			mustRefuse(t, c, h)
+		}
+	}
+	lines := strings.Count(log.String(), "\n")
+	if lines != len(refused) {
+		t.Errorf("%d lines for %d kinds of refusal:\n%s", lines, len(refused), &log)
+	}
+	for kind, h := range refused {
+		if !strings.Contains(log.String(), kind) {
+			t.Errorf("the log does not say %q", kind)
+		}
+		for _, secret := range append(strings.Split(h.Get(Header), "."), "mallory", "alex", "tag-") {
+			if secret != "" && strings.Contains(log.String(), secret) {
+				t.Errorf("the log holds %q", secret)
+			}
+		}
+	}
+
+	log.Reset()
+	setClock(noon.Add(logEvery))
+	mustRefuse(t, c, http.Header{})
+	if !strings.Contains(log.String(), "count=3") {
+		t.Errorf("a minute later the log says %q, want the two unsaid and this one", &log)
+	}
 }

@@ -35,6 +35,7 @@ type Checker struct {
 	owner     string
 	audiences map[Part]string
 	keys      *keys
+	refused   *refusals
 	now       func() time.Time
 }
 
@@ -47,6 +48,7 @@ func New(team string, audiences map[Part]string, owner string) *Checker {
 		owner:     strings.ToLower(strings.TrimSpace(owner)),
 		audiences: audiences,
 		keys:      newKeys(issuer + "/cdn-cgi/access/certs"),
+		refused:   newRefusals(),
 		now:       time.Now,
 	}
 }
@@ -57,11 +59,14 @@ type claims struct {
 }
 
 // Owner passes a proof made for this part of the site and for the owner, and gives the time it runs out.
-// Any other request gets ErrRefused.
+// Any other request gets ErrRefused, and only the log says what kind of failure it was.
 func (c *Checker) Owner(h http.Header, part Part) (until time.Time, err error) {
 	audience, proof := c.audiences[part], h.Get(Header)
-	if audience == "" || proof == "" {
-		return time.Time{}, ErrRefused
+	switch {
+	case proof == "":
+		return c.refuse(noProof)
+	case audience == "":
+		return c.refuse(invalid)
 	}
 	var got claims
 	_, err = jwt.ParseWithClaims(proof, &got, c.key,
@@ -73,10 +78,18 @@ func (c *Checker) Owner(h http.Header, part Part) (until time.Time, err error) {
 		jwt.WithTimeFunc(c.now),
 	)
 	email := strings.ToLower(strings.Trim(got.Email, " "))
-	if err != nil || strings.ContainsFunc(got.Email, unaccepted) || email == "" || email != c.owner {
-		return time.Time{}, ErrRefused
+	if err != nil {
+		return c.refuse(kindOf(err))
+	}
+	if strings.ContainsFunc(got.Email, unaccepted) || email == "" || email != c.owner {
+		return c.refuse(notOwner)
 	}
 	return got.ExpiresAt.Time, nil
+}
+
+func (c *Checker) refuse(kind string) (time.Time, error) {
+	c.refused.note(kind, c.now())
+	return time.Time{}, ErrRefused
 }
 
 // unaccepted reports a character an address may not hold: a space other than the ASCII one, text that could
