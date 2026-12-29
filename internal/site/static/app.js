@@ -135,8 +135,6 @@ function forget() {
 // one that suggests words. Each kind gets a new field, focused before the old one goes.
 function configure(focused) {
   const old = input, lines = focused.kind === 'lines'
-  // Emptied first: iOS offers to keep a password that leaves the page inside its field.
-  old.value = ''
   input = field(lines ? 'textarea' : 'input')
   for (const [name, value] of Object.entries(keyboardFor(focused))) {
     if (name !== 'type' || !lines) input.setAttribute(name, value)
