@@ -18,7 +18,7 @@ func TestASecretIsHiddenWhereverThePageShowsIt(t *testing.T) {
 		`link "Lnk [hidden]"`, `gridcell "Pw [hidden]"`, "then [hidden] again",
 		// What only looks like one is left alone.
 		"Book a room", "Floor 1 of 3", "room 1482913 is free",
-		"AB1 2CD", "SUMMER26", "+353", "560001", "HX7Q2Z", "small-print")
+		"AB1 2CD", "SUMMER26", "+353", "HX7Q2Z", "small-print")
 
 	// Its field has gone, and the page still shows it.
 	got = r.ok(r.Click(r.ctx, r.ref(got, `button "Clear"`)))
@@ -190,17 +190,12 @@ func TestAPasswordIsToldFromTheCodesOfABooking(t *testing.T) {
 		"otp": true, "TOTP": true, "mfa": true, "2FA code": true, "6-digit code": true, "4 digit code": true,
 		"6-digit confirmation code": true, "6-digit SMS code": true, "6-digit verification code": true, "digit-3": true,
 		"Booking.com verification code": true, "Two-factor code": true,
-		"Bank PIN": true, "bank_pin": true, "Enter 6-digit PIN code": true, "6-digit PIN code": true, "Store PIN": true,
-		"Your order PIN": true, "Region PIN": true, "Booking PIN": true, "ticket pin": true, "Bank PIN code": true,
-		"PIN code": true, "Enter your PIN code": true, "Your PIN code": true, "PIN code input field": true, "id_pin_code": true,
-		"Enter PIN to sign in": true, "Bank pincode": true, "Login pincode": true, "Confirm pincode": true, "Debit card PIN, city branch": true,
-		"cardPincode": true, "PIN (4 digits)": true, "6-digit bank code": true, "6-digit store code": true, "Parking passcode": true,
+		"PIN (4 digits)": true, "id_pin_code": true, "Enter the PIN we sent to your email address": true,
+		"Delivery PIN code": true, "cardPincode": true,
+		"6-digit bank code": true, "6-digit store code": true, "Parking passcode": true,
 
 		"Boarding pass with name": false, "Day pass weekday": false, "Boarding pass code": false, "Boarding pass number": false,
-		"5-digit ZIP code": false, "6 digit postal code": false, "pincode": false, "Enter your delivery PIN code": false,
-		"PIN code of the area": false, "Delivery address PIN code": false, "Pickup PIN": false, "Postal PIN code": false,
-		"Enter pincode": false, "Pin location": false, "Drop a pin": false, "Map pin": false,
-		"shippingAddress[pincode]": false, "Bank code": false, "6-digit sort code": false,
+		"5-digit ZIP code": false, "6 digit postal code": false, "Bank code": false, "6-digit sort code": false,
 		"postcode": false, "Post code": false, "3-digit area code": false, "6-digit booking code": false, "Booking code": false,
 		"bookingReference": false, "Reservation code": false, "Reference code": false,
 		"6-digit reference code": false, "Confirmation code": false, "Issuing authority code": false, "Sort code": false,
@@ -210,10 +205,6 @@ func TestAPasswordIsToldFromTheCodesOfABooking(t *testing.T) {
 		if got := drive.NamesSecret(name); got != want {
 			t.Errorf("%q is taken for a secret: %v", name, got)
 		}
-	}
-	// What one of its names leaves open, another may tell.
-	if drive.NamesSecret("PIN code", "postalCode", "shipping postal-code") || !drive.NamesSecret("PIN code", "pincode") {
-		t.Error("the names of a field are not taken together")
 	}
 }
 

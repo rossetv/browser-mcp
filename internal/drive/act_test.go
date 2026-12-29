@@ -115,6 +115,7 @@ func TestTheKeysOfAFilledFieldAreHeard(t *testing.T) {
 		{`textbox "Short"`, "abcdef", "abcd"},
 		{`textbox "Card"`, "12345678", "1234 5678"},
 		{`textbox "Digits"`, "12345", "12345"},
+		{`textbox "Pincode"`, "560001", "[hidden]"},
 		{`textbox "Note"`, "one\ntwo", "one\\\\ntwo"},
 		{`textbox "Free"`, "words", "words"},
 	} {

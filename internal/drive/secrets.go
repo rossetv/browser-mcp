@@ -63,26 +63,17 @@ func (d *Driver) left(tab, loader string) {
 }
 
 var (
-	// secretRe is for the words of a name.
+	// secretRe is for the words of a name. India's post code is called a PIN too, and
+	// is hidden with the others: nothing beside a field tells them apart for certain.
 	secretRe = regexp.MustCompile(`passw|\bpass (wo?r?d|phrase)|passphrase|\bpwd` +
 		`|\b(one ?time|sms|login|log ?in|sign ?in|verif(y|ication)|auth(enticat(e|ion|or)|ori[sz]ation)?|2 ?fa|two ?factor|two ?step) ?(pass|pin|code)` +
-		`|\b[th]?otps?\b|\botc\b|\bm ?fa\b|\b2 ?fa\b|\bdigit \d`)
+		`|\b[th]?otps?\b|\botc\b|\bm ?fa\b|\b2 ?fa\b|\bdigit \d|\bpin(s| ?codes?)?\b`)
 	// These are of a sign-in where nothing says what else they are for.
 	codeRe = regexp.MustCompile(`pass ?code|\b\d digit ([a-z]+ )?code`)
 	// otherRe is for the codes that a booking or an address needs, and so stay readable.
 	otherRe = regexp.MustCompile(`\b(\d digit )?((zip|post|postal|area|region|country|city|station|airport|branch|sort` +
 		`|booking|reservation|reference|ref|boarding|ticket|flight|trip|order|tracking|product|promo|discount|voucher|coupon|gift) ?code` +
 		`|(boarding|day|week|season|ski|travel|bus|rail|park|parking) pass code)s?\b`)
-	// A PIN is a secret, whatever it is for. Only India's post code is called one too:
-	// it is told by the words of an address or a parcel beside it, or by being one
-	// word, where nothing beside it is of a sign-in, a bank or a card.
-	pinRe     = regexp.MustCompile(`\bpin(s| ?codes?)?\b`)
-	twoWordRe = regexp.MustCompile(`\bpin(s| codes?)?\b`)
-	postRe    = regexp.MustCompile(`\b(post(al|code)?|zip|deliver(y|ies)?|shipping|address(es)?|addr|street|landmark|locality|village|town` +
-		`|city|state|district|area|pick ?up|parcels?|package|courier)\b`)
-	signInRe = regexp.MustCompile(`passw|\b(log ?in|sign ?in|auth[a-z]*|verif[a-z]*|otp|sms|security|bank[a-z]*|atm|upi|wallet|cards?|debit|credit)\b` +
-		`|\b(confirm|repeat|re ?enter|new|old|forgot|reset) (your )?pin`)
-	mapPinRe = regexp.MustCompile(`\bpin locations?\b|\b(map|drop( a| the)?) pins?\b`)
 	// A code to sign in with may be called a security code too, so that alone is
 	// for a field that is not known to hold one.
 	cardCodeRe   = regexp.MustCompile(`cv[cv]|\bcvn\b|\bcsc\b|card (security|verification)|\b3 digit`)
@@ -103,17 +94,9 @@ func plainly(s string) string {
 
 // namesSecret says whether what a field is called is the name of a password or
 // of a code to sign in with.
-func namesSecret(names ...string) bool {
-	var all []string
-	for _, s := range names {
-		s = plainly(s)
-		if secretRe.MatchString(s) || codeRe.MatchString(otherRe.ReplaceAllString(s, "")) {
-			return true
-		}
-		all = append(all, mapPinRe.ReplaceAllString(s, ""))
-	}
-	s := strings.Join(all, " | ")
-	return pinRe.MatchString(s) && (signInRe.MatchString(s) || twoWordRe.MatchString(s) && !postRe.MatchString(s))
+func namesSecret(name string) bool {
+	s := plainly(name)
+	return secretRe.MatchString(s) || codeRe.MatchString(otherRe.ReplaceAllString(s, ""))
 }
 
 // content is what a field holds that is not given as it stands.
@@ -139,7 +122,7 @@ func contentOf(hides bool, names []string) content {
 		return cardCode
 	case any(cardNumberRe):
 		return cardNumber
-	case hides || namesSecret(names...):
+	case hides || slices.ContainsFunc(names, namesSecret):
 		return secret
 	case any(securityRe):
 		return cardCode

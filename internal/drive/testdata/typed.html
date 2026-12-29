@@ -2,7 +2,7 @@
 <form onsubmit="heard.textContent = 'sent'; return false">
 <input aria-label="Station"><input type="number" step="any" aria-label="Nights"><input aria-label="Short" maxlength="4">
 <input aria-label="Card" oninput="this.value = this.value.replace(/ /g, '').replace(/(.{4})(?=.)/g, '$1 ')">
-<input aria-label="Digits" id="digits">
+<input aria-label="Digits" id="digits"><input aria-label="Pincode">
 <input type="date" aria-label="Day"><textarea aria-label="Note"></textarea>
 <div contenteditable role="textbox" aria-label="Free"></div>
 </form>
