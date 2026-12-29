@@ -184,10 +184,14 @@ func TestAPasswordIsToldFromTheCodesOfABooking(t *testing.T) {
 		"Booking.com verification code": true, "Two-factor code": true,
 		"Bank PIN": true, "bank_pin": true, "Enter 6-digit PIN code": true, "6-digit PIN code": true, "Store PIN": true,
 		"Your order PIN": true, "Region PIN": true, "Booking PIN": true, "ticket pin": true, "Bank PIN code": true,
+		"PIN code": true, "Enter your PIN code": true, "Your PIN code": true, "PIN code input field": true, "id_pin_code": true,
+		"Enter PIN to sign in": true, "Bank pincode": true, "Login pincode": true, "Confirm pincode": true, "Debit card PIN, city branch": true,
 		"cardPincode": true, "PIN (4 digits)": true, "6-digit bank code": true, "6-digit store code": true, "Parking passcode": true,
 
 		"Boarding pass with name": false, "Day pass weekday": false, "Boarding pass code": false, "Boarding pass number": false,
-		"5-digit ZIP code": false, "6 digit postal code": false, "PIN code": false, "pincode": false, "Enter your delivery PIN code": false,
+		"5-digit ZIP code": false, "6 digit postal code": false, "pincode": false, "Enter your delivery PIN code": false,
+		"PIN code of the area": false, "Delivery address PIN code": false, "Pickup PIN": false, "Postal PIN code": false,
+		"Enter pincode": false, "Pin location": false, "Drop a pin": false, "Map pin": false,
 		"shippingAddress[pincode]": false, "Bank code": false, "6-digit sort code": false,
 		"postcode": false, "Post code": false, "3-digit area code": false, "6-digit booking code": false, "Booking code": false,
 		"bookingReference": false, "Reservation code": false, "Reference code": false,
@@ -198,6 +202,10 @@ func TestAPasswordIsToldFromTheCodesOfABooking(t *testing.T) {
 		if got := drive.NamesSecret(name); got != want {
 			t.Errorf("%q is taken for a secret: %v", name, got)
 		}
+	}
+	// What one of its names leaves open, another may tell.
+	if drive.NamesSecret("PIN code", "postalCode", "shipping postal-code") || !drive.NamesSecret("PIN code", "pincode") {
+		t.Error("the names of a field are not taken together")
 	}
 }
 

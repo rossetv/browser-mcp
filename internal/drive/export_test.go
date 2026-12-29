@@ -18,8 +18,8 @@ func (d *Driver) SetClock(now func() time.Time, pass func(time.Duration)) {
 	}
 }
 
-// NamesSecret says what a field of this name is taken for.
-func NamesSecret(name string) bool { return contentOf(false, []string{name}) == secret }
+// NamesSecret says what a field of these names is taken for.
+func NamesSecret(names ...string) bool { return contentOf(false, names) == secret }
 
 // PageShown looks for the page shown with a context of its own.
 func (d *Driver) PageShown(ctx context.Context) (found bool, err error) {
