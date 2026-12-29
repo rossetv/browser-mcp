@@ -173,6 +173,14 @@ type tab struct {
 	known
 }
 
+// blank says a tab is empty, and nobody's work. One that something was pressed
+// for, or that a page opened, may still get its page.
+func (d *Driver) blank(t cdp.TargetInfo) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return isBlank(t.URL) && t.OpenerID == "" && !d.tabOf(t.TargetID).pressed
+}
+
 // free says closing the tab loses nothing that somebody did there.
 func (t *tab) free() bool { return !t.theirs && !t.filled && !t.pressed }
 
@@ -847,24 +855,34 @@ func (d *Driver) newTab(ctx context.Context, l *link, in string, window bool) (s
 	return id, err
 }
 
-// spare are the tabs that may be closed to make room, in turn. One signed-in tab
-// stays, or Chrome would end with the clean window.
+// spare are the tabs that may be closed to make room, in turn, the blank ones
+// first. One signed-in tab stays, or Chrome would end with the clean window.
 func (d *Driver) spare(web []cdp.TargetInfo, not ...string) []cdp.TargetInfo {
+	blank := map[string]bool{}
+	for _, t := range web {
+		blank[t.TargetID] = d.blank(t)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	turn := func(id string) (int, bool) {
+		if blank[id] {
+			return -1, true
+		}
+		return d.tabOf(id).turn()
+	}
 	signedIn := 0
 	var may []cdp.TargetInfo
 	for _, t := range web {
 		if !d.isClean(t.BrowserContextID) {
 			signedIn++
 		}
-		if _, ok := d.tabOf(t.TargetID).turn(); ok && !slices.Contains(not, t.TargetID) {
+		if _, ok := turn(t.TargetID); ok && !slices.Contains(not, t.TargetID) {
 			may = append(may, t)
 		}
 	}
 	slices.SortStableFunc(may, func(a, b cdp.TargetInfo) int {
-		first, _ := d.tabOf(a.TargetID).turn()
-		second, _ := d.tabOf(b.TargetID).turn()
+		first, _ := turn(a.TargetID)
+		second, _ := turn(b.TargetID)
 		return first - second
 	})
 	return slices.DeleteFunc(may, func(t cdp.TargetInfo) bool {
@@ -882,6 +900,9 @@ func (d *Driver) spare(web []cdp.TargetInfo, not ...string) []cdp.TargetInfo {
 // closeSpare closes tabs to make room, and says which.
 func (d *Driver) closeSpare(ctx context.Context, l *link, tabs []cdp.TargetInfo) error {
 	for _, t := range tabs {
+		if d.blank(t) {
+			continue
+		}
 		said := fmt.Sprintf("%s was closed to make room, as the browser has memory for %d tabs.", d.named(l, t, ""), maxTabs)
 		d.mu.Lock()
 		if k := d.tabOf(t.TargetID); k.theirs || k.filled {

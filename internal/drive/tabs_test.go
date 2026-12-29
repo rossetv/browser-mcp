@@ -343,7 +343,9 @@ func TestATabThatHangsIsStillTheOneThatWasLeft(t *testing.T) {
 	got := r.ok(r.Read(r.ctx, 1))
 	r.has(got, "The page does not answer.")
 	r.shows(got, "Left")
-	r.lists(got, "1 2 3")
+	if tabs(got) != 2 {
+		t.Errorf("tabs:\n%s", got)
+	}
 }
 
 func TestATabThatCannotBeToldIsNotTakenInSilence(t *testing.T) {
@@ -480,6 +482,27 @@ func TestATabThatWasActedOnIsNotClosedInItsTask(t *testing.T) {
 		})
 	}
 	r.t = t
+}
+
+func TestABlankTabIsNobodysWork(t *testing.T) {
+	r := newRig(t)
+	r.allow()
+	got := r.ok(r.Open(r.ctx, r.here+"/next"))
+	r.has(got, "Window: clean")
+	r.lists(got, "2")
+
+	// Nor is one that the person left, and it goes first and without a word.
+	r.ends()
+	r.allow("127.0.0.1")
+	next := r.here + "/next"
+	r.theirs(next, next, next, next, next, next, next, next)
+	r.allow()
+	got = r.ok(r.Open(r.ctx, next))
+	r.has(got, "Window: clean")
+	r.lacks(got, "was closed", "about:blank", "New Tab")
+	if tabs(got) != 8 {
+		t.Errorf("tabs:\n%s", got)
+	}
 }
 
 func TestATabWithADialogOrWithNoAnswerIsNotClosed(t *testing.T) {

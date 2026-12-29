@@ -294,6 +294,8 @@ func (d *Driver) list(l *link, tabs []cdp.TargetInfo, shown string) string {
 		note := ""
 		if t.TargetID == shown {
 			note = " (shown)"
+		} else if d.blank(t) {
+			continue
 		}
 		b.WriteString(d.named(l, t, note) + "\n")
 	}
