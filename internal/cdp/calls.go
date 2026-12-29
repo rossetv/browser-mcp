@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // The typed calls. Target calls go to Browser(), the rest to a target's session.
@@ -182,9 +183,12 @@ func (s *Session) HandleDialog(ctx context.Context, accept bool, text string) er
 type Node struct {
 	BackendNodeID   int      `json:"backendNodeId"`
 	NodeName        string   `json:"nodeName"`
+	NodeValue       string   `json:"nodeValue"`  // of a text
 	Attributes      []string `json:"attributes"` // name, value, name, value
 	FrameID         string   `json:"frameId"`
 	ContentDocument *Node    `json:"contentDocument"`
+	Children        []Node   `json:"children"`
+	ShadowRoots     []Node   `json:"shadowRoots"`
 }
 
 // GetDocument returns the root of the session's document.
@@ -203,6 +207,27 @@ func (s *Session) DescribeNode(ctx context.Context, backendNodeID int) (Node, er
 	}
 	err := s.Call(ctx, "DOM.describeNode", params{"backendNodeId": backendNodeID}, &r)
 	return r.Node, err
+}
+
+// FieldText returns what a text field holds, as its user typed it: Chrome keeps
+// that in a shadow tree of its own, masked only when it is drawn.
+func (s *Session) FieldText(ctx context.Context, backendNodeID int) (string, error) {
+	var r struct {
+		Node Node `json:"node"`
+	}
+	err := s.Call(ctx, "DOM.describeNode", params{"backendNodeId": backendNodeID, "depth": -1, "pierce": true}, &r)
+	var b strings.Builder
+	var add func(Node)
+	add = func(n Node) {
+		b.WriteString(n.NodeValue)
+		for _, c := range n.Children {
+			add(c)
+		}
+	}
+	for _, root := range r.Node.ShadowRoots {
+		add(root)
+	}
+	return b.String(), err
 }
 
 // ResolveNode returns an object id for CallFunctionOn, in a JavaScript world of
@@ -243,10 +268,8 @@ func (s *Session) ResolveNode(ctx context.Context, backendNodeID int) (string, e
 // for the same name until the frame's document goes, so asking every time never
 // uses one of an old document.
 func (s *Session) resolveIn(ctx context.Context, frameID string, backendNodeID int) (string, error) {
-	var world struct {
-		ExecutionContextID int `json:"executionContextId"`
-	}
-	if err := s.Call(ctx, "Page.createIsolatedWorld", params{"frameId": frameID, "worldName": "w"}, &world); err != nil {
+	world, err := s.world(ctx, frameID)
+	if err != nil {
 		return "", err
 	}
 	var r struct {
@@ -254,8 +277,16 @@ func (s *Session) resolveIn(ctx context.Context, frameID string, backendNodeID i
 			ObjectID string `json:"objectId"`
 		} `json:"object"`
 	}
-	err := s.Call(ctx, "DOM.resolveNode", params{"backendNodeId": backendNodeID, "executionContextId": world.ExecutionContextID}, &r)
+	err = s.Call(ctx, "DOM.resolveNode", params{"backendNodeId": backendNodeID, "executionContextId": world}, &r)
 	return r.Object.ObjectID, err
+}
+
+func (s *Session) world(ctx context.Context, frameID string) (int, error) {
+	var r struct {
+		ExecutionContextID int `json:"executionContextId"`
+	}
+	err := s.Call(ctx, "Page.createIsolatedWorld", params{"frameId": frameID, "worldName": "w"}, &r)
+	return r.ExecutionContextID, err
 }
 
 // frameOf returns the frame of the document that an object's node is in, or ""
@@ -311,8 +342,7 @@ func (s *Session) Focus(ctx context.Context, backendNodeID int) error {
 
 // AXValue is a value in the accessibility tree.
 type AXValue struct {
-	Type  string `json:"type"`
-	Value any    `json:"value"`
+	Value any `json:"value"`
 }
 
 // AXProperty is a named value, such as checked or disabled.
@@ -321,33 +351,44 @@ type AXProperty struct {
 	Value AXValue `json:"value"`
 }
 
-// AXNode is a node of the accessibility tree.
+// AXNode is a node of the accessibility tree. It names only what is used, as a
+// page can have very many.
 type AXNode struct {
 	NodeID        string       `json:"nodeId"`
-	ParentID      string       `json:"parentId"`
 	ChildIDs      []string     `json:"childIds"`
 	Ignored       bool         `json:"ignored"`
 	Role          AXValue      `json:"role"`
 	Name          AXValue      `json:"name"`
 	Value         AXValue      `json:"value"`
-	Description   AXValue      `json:"description"`
 	Properties    []AXProperty `json:"properties"`
 	BackendNodeID int          `json:"backendDOMNodeId"`
-	FrameID       string       `json:"frameId"`
 }
+
+// AXTree is the accessibility tree of a frame as Chrome sent it. Nodes unpacks
+// it, which takes several times its size, so only what is still wanted should be.
+type AXTree json.RawMessage
 
 // GetAXTree returns the accessibility tree of a frame, or of the session's top
 // frame if frameID is empty.
-func (s *Session) GetAXTree(ctx context.Context, frameID string) ([]AXNode, error) {
+func (s *Session) GetAXTree(ctx context.Context, frameID string) (AXTree, error) {
 	p := params{}
 	if frameID != "" {
 		p["frameId"] = frameID
 	}
+	var raw json.RawMessage
+	err := s.Call(ctx, "Accessibility.getFullAXTree", p, &raw)
+	return AXTree(raw), err
+}
+
+// Nodes returns the tree's nodes, its root first.
+func (t AXTree) Nodes() ([]AXNode, error) {
 	var r struct {
 		Nodes []AXNode `json:"nodes"`
 	}
-	err := s.Call(ctx, "Accessibility.getFullAXTree", p, &r)
-	return r.Nodes, err
+	if err := json.Unmarshal(t, &r); err != nil {
+		return nil, fmt.Errorf("cdp: accessibility tree: %w", err)
+	}
+	return r.Nodes, nil
 }
 
 // MouseEvent is as Input.dispatchMouseEvent takes it.
@@ -414,6 +455,20 @@ func (s *Session) FailRequest(ctx context.Context, requestID, reason string) err
 // function must be a fixed one: nothing from outside is ever run. Where it
 // throws, the error names only the kind: a message can quote the page.
 func (s *Session) CallFunctionOn(ctx context.Context, objectID, function string, result any, args ...any) error {
+	return s.callFunction(ctx, params{"objectId": objectID}, function, result, args)
+}
+
+// CallFunctionIn is CallFunctionOn with the window of a frame as this, in the
+// world that ResolveNode uses.
+func (s *Session) CallFunctionIn(ctx context.Context, frameID, function string, result any, args ...any) error {
+	world, err := s.world(ctx, frameID)
+	if err != nil {
+		return err
+	}
+	return s.callFunction(ctx, params{"executionContextId": world}, function, result, args)
+}
+
+func (s *Session) callFunction(ctx context.Context, p params, function string, result any, args []any) error {
 	list := make([]params, len(args))
 	for i, a := range args {
 		list[i] = params{"value": a}
@@ -428,14 +483,9 @@ func (s *Session) CallFunctionOn(ctx context.Context, objectID, function string,
 			} `json:"exception"`
 		} `json:"exceptionDetails"`
 	}
-	err := s.Call(ctx, "Runtime.callFunctionOn", params{
-		"objectId":            objectID,
-		"functionDeclaration": function,
-		"arguments":           list,
-		"returnByValue":       true,
-		"awaitPromise":        true,
-	}, &r)
-	if err != nil {
+	p["functionDeclaration"], p["arguments"] = function, list
+	p["returnByValue"], p["awaitPromise"] = true, true
+	if err := s.Call(ctx, "Runtime.callFunctionOn", p, &r); err != nil {
 		return err
 	}
 	if e := r.ExceptionDetails; e != nil {

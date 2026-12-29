@@ -1,0 +1,298 @@
+package drive
+
+import (
+	"cmp"
+	"iter"
+	"maps"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"browser-mcp/internal/cdp"
+)
+
+// known is what is known of the secrets of one tab.
+type known struct {
+	loader string // of the page that values are from
+	// values were seen in secret fields of the page, those that went away too.
+	// They are kept for as long as the page is there, and no longer.
+	values map[string]bool
+	// fields hold a secret, on any page of the tab, as going back shows one again.
+	fields map[secretKey]bool
+}
+
+// secretKey names an element across connections, unlike a refKey.
+type secretKey struct {
+	loader string
+	node   int
+}
+
+const (
+	maxValues = 1000 // for one page, which may be hostile
+	hidden    = "[hidden]"
+	// masked is what Chrome gives for each letter of a field that shows none.
+	masked = "•"
+)
+
+// knownOf is what is known of a tab whose page now is loader.
+func (d *Driver) knownOf(tab, loader string) *known {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	k := d.known[tab]
+	if k == nil {
+		k = &known{fields: map[secretKey]bool{}}
+		d.known[tab] = k
+	}
+	if k.loader != loader {
+		k.loader, k.values = loader, map[string]bool{}
+	}
+	return k
+}
+
+func (d *Driver) learn(k *known, values ...string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, v := range values {
+		if v = strings.TrimSpace(v); v != "" && k.values != nil && len(k.values) < maxValues {
+			k.values[v] = true
+		}
+	}
+}
+
+// left forgets the values of a page that its tab has left for another. d.mu is held.
+func (d *Driver) left(tab, loader string) {
+	if k := d.known[tab]; k != nil && k.loader != loader {
+		k.loader, k.values = "", nil
+	}
+}
+
+// forgetOthers forgets the tabs that are gone. d.mu is held.
+func (d *Driver) forgetOthers(there []cdp.TargetInfo) {
+	maps.DeleteFunc(d.known, func(tab string, _ *known) bool {
+		return !slices.ContainsFunc(there, func(t cdp.TargetInfo) bool { return t.TargetID == tab })
+	})
+}
+
+var (
+	// secretRe is for the words of a name. A postcode, a promo code, a country
+	// code, a booking's confirmation code and a card's security code stay
+	// readable: a booking needs them.
+	secretRe = regexp.MustCompile(`pass ?w|pass ?code|pass ?phrase|\bpwd` +
+		`|\b(one ?time|sms|login|log in|sign in|verif[a-z]*|auth[a-z]*|2 ?fa|two factor|two step) (pass|pin|code)` +
+		`|\b[th]?otps?\b|\botc\b|\bm ?fa\b|\b2 ?fa\b|\bpin( \d+| number)?$` +
+		`|\b\d digit ([a-z]+ )?code|\bdigit \d`)
+	humpRe  = regexp.MustCompile(`([a-z])([A-Z])|([A-Z])([A-Z][a-z])`)
+	digitRe = regexp.MustCompile(`([a-z])(\d)|(\d)([a-z])`)
+	gapRe   = regexp.MustCompile(`[^\pL\pN]+`)
+)
+
+// namesSecret says whether what a field is called, such as userOtp1 or "Your
+// one-time code", is the name of a password or of a code to sign in with.
+func namesSecret(s string) bool {
+	s = strings.ToLower(humpRe.ReplaceAllString(s, "$1$3 $2$4"))
+	s = digitRe.ReplaceAllString(s, "$1$3 $2$4")
+	return secretRe.MatchString(strings.TrimSpace(gapRe.ReplaceAllString(s, " ")))
+}
+
+// field is a field with something in it, as findFields gives it.
+type field struct {
+	Secret bool     `json:"secret"`
+	Names  []string `json:"names"`
+	Value  string   `json:"value"`
+}
+
+// findFields runs in a frame's window. It finds the fields that do not show too,
+// as a page often shows a password in a second field, over the one that was typed in.
+const findFields = `function() {
+	const were = this.secrets ??= new WeakSet()
+	const secret = [], other = [], roots = [this.document]
+	const types = ['text', 'email', 'password', 'tel', 'number', 'search', 'url']
+	for (let i = 0; i < roots.length; i++) {
+		for (const el of roots[i].querySelectorAll('*')) {
+			if (el.shadowRoot) roots.push(el.shadowRoot)
+			if (!(el instanceof HTMLTextAreaElement) && !(el instanceof HTMLInputElement && types.includes(el.type))) continue
+			if (el.type === 'password') were.add(el)
+			if (!el.value) continue
+			const is = were.has(el) || !['none', '', undefined].includes(getComputedStyle(el).webkitTextSecurity)
+			const list = is ? secret : other
+			if (list.length >= 1000) continue
+			const label = [...el.labels ?? []].map(l => l.textContent).join(' ')
+			const names = is ? [] : [el.autocomplete, el.name, el.id, el.placeholder, el.title, el.ariaLabel, label]
+			list.push({ secret: is, names: names.map(s => (s ?? '').slice(0, 200)), value: el.value.slice(0, 1000) })
+		}
+	}
+	return [...secret, ...other]
+}`
+
+// secretsOf picks the values of the secret fields. A code typed one digit to a
+// box is one value.
+func secretsOf(fields []field) []string {
+	var values []string
+	joined := ""
+	end := func() {
+		values, joined = append(values, joined), ""
+	}
+	for _, f := range fields {
+		if !f.Secret && !slices.ContainsFunc(f.Names, namesSecret) {
+			end()
+			continue
+		}
+		values = append(values, f.Value)
+		if utf8.RuneCountInString(f.Value) < shortest {
+			joined += f.Value
+		} else {
+			end()
+		}
+	}
+	end()
+	return values
+}
+
+const (
+	// A value shorter than shortest is hidden in its own field alone, as every
+	// "1" on the page would go with the code "1".
+	shortest = 4
+	// One shorter than sure is hidden where it stands as a word of its own.
+	sure = 8
+)
+
+// veil hides the secrets that are known, wherever they stand. Nothing of a page
+// goes into an answer but through it.
+type veil []secretValue
+
+type secretValue struct {
+	probe string // is in every text that holds the value, lower-cased
+	re    *regexp.Regexp
+	word  bool
+}
+
+// veil is of all tabs together, as the title of one stands beside the text of another.
+func (d *Driver) veil() veil {
+	d.mu.Lock()
+	all := map[string]bool{}
+	for _, k := range d.known {
+		for v := range k.values {
+			all[v] = true
+			all[url.QueryEscape(v)] = true
+			all[url.PathEscape(v)] = true
+		}
+	}
+	d.mu.Unlock()
+	var values []string
+	for v := range all {
+		if utf8.RuneCountInString(v) >= shortest {
+			values = append(values, v)
+		}
+	}
+	// The longest first, or what is left of it would show.
+	slices.SortFunc(values, func(a, b string) int { return cmp.Or(len(b)-len(a), strings.Compare(a, b)) })
+	var v veil
+	for _, value := range values {
+		words := strings.Fields(value)
+		word := utf8.RuneCountInString(value) < sure
+		// A page may show it in capitals. A short word is left alone there: "Book" is not "book".
+		fold := "(?i)"
+		if word && !strings.ContainsFunc(value, func(r rune) bool { return !unicode.IsLetter(r) }) {
+			fold = ""
+		}
+		quoted := make([]string, len(words))
+		for i, w := range words {
+			quoted[i] = regexp.QuoteMeta(w)
+		}
+		v = append(v, secretValue{strings.ToLower(words[0]), regexp.MustCompile(fold + strings.Join(quoted, `[\s\pZ]+`)), word})
+	}
+	return v
+}
+
+// mask gives a text without the secrets in it.
+func (v veil) mask(s string) string {
+	if len(v) == 0 {
+		return s
+	}
+	lower := strings.ToLower(s)
+	for _, secret := range v {
+		if !strings.Contains(lower, secret.probe) {
+			continue
+		}
+		var b strings.Builder
+		from := 0
+		for _, at := range secret.re.FindAllStringIndex(s, -1) {
+			before, _ := utf8.DecodeLastRuneInString(s[:at[0]])
+			after, _ := utf8.DecodeRuneInString(s[at[1]:])
+			if secret.word && (inWord(before) || inWord(after)) {
+				continue
+			}
+			b.WriteString(s[from:at[0]] + hidden)
+			from = at[1]
+		}
+		if from > 0 {
+			s = b.String() + s[from:]
+		}
+	}
+	return s
+}
+
+func inWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+var paramRe = regexp.MustCompile(`([?&;#])([^=?&;#]+)=[^&;#]+`)
+
+// address gives an address without the secrets in it, and without what a form
+// sent in it under a secret's name.
+func (v veil) address(s string) string {
+	return v.mask(paramRe.ReplaceAllStringFunc(s, func(param string) string {
+		m := paramRe.FindStringSubmatch(param)
+		if name, err := url.QueryUnescape(m[2]); err != nil || namesSecret(name) {
+			return m[1] + m[2] + "=" + hidden
+		}
+		return param
+	}))
+}
+
+// blocked is the refusal of a load. An address with a secret in it is not told:
+// without the secret it would lead elsewhere.
+func (d *Driver) blocked(address string) *Blocked {
+	b := &Blocked{Site: siteOf(address)}
+	if d.veil().address(address) == address {
+		b.Address = address
+	}
+	return b
+}
+
+// render makes the lines what is read, with the secrets in them hidden, each
+// beside the element it numbers, if any.
+func (v veil) render(lines []line) iter.Seq2[string, *numbered] {
+	return func(yield func(string, *numbered) bool) {
+		for _, l := range lines {
+			indent := strings.Repeat("  ", min(l.depth, 12))
+			s, long := indent+l.what, l.value
+			if l.what == "text" {
+				long = l.name
+			} else if l.name != "" || l.what == "frame" {
+				s += " " + quote(v.mask(l.name))
+			}
+			if l.value != "" {
+				s += " value"
+			}
+			if long == "" {
+				if !yield(s+l.tail, l.gives) {
+					return
+				}
+				continue
+			}
+			gives := l.gives
+			for i, piece := range pieces(v.mask(long)) {
+				if i == 0 {
+					s += " " + quote(piece) + l.tail
+				} else {
+					s, gives = indent+"text "+quote(piece), nil
+				}
+				if !yield(s, gives) {
+					return
+				}
+			}
+		}
+	}
+}

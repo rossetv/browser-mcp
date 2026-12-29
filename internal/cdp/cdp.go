@@ -10,6 +10,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +27,8 @@ var (
 	ErrDetached = errors.New("cdp: target detached")
 	// ErrRefused is the answer to a method this client never sends.
 	ErrRefused = errors.New("cdp: method refused")
+	// ErrTooLarge is the answer in place of one that would not fit in memory.
+	ErrTooLarge = errors.New("cdp: answer too large")
 )
 
 // Error is an error that Chrome answered with.
@@ -104,25 +109,26 @@ type message struct {
 	Params    json.RawMessage `json:"params,omitempty"`
 	Result    json.RawMessage `json:"result,omitempty"`
 	Error     *Error          `json:"error,omitempty"`
+	tooLarge  bool
 }
 
 const (
 	maxQueued    = 10_000
-	maxMessage   = 128 << 20
+	maxMessage   = 32 << 20
 	setupTimeout = 30 * time.Second
 	// answerWait is how long a running target is waited for.
 	answerWait = 2 * time.Second
 )
 
 // Dial connects to a DevTools WebSocket and attaches to every page there is and
-// every one to come. It returns once those there are have been set up. It sends
-// no Origin header.
+// every one to come. It returns once those there are have been set up, but does
+// not wait for frames, as a stranger's may never answer. It sends no Origin header.
 func Dial(ctx context.Context, url string, opts Options) (*Conn, error) {
 	ws, _, err := websocket.Dial(ctx, url, nil) //nolint:bodyclose // the library closes it
 	if err != nil {
 		return nil, fmt.Errorf("cdp: %w", err)
 	}
-	ws.SetReadLimit(maxMessage)
+	ws.SetReadLimit(-1) // receive has its own
 	c := &Conn{
 		ws:       ws,
 		opts:     opts,
@@ -190,12 +196,15 @@ func (c *Conn) Session(ctx context.Context, targetID string) (*Session, error) {
 	}
 }
 
-// settle waits until no session is still being set up.
+// settle waits until no page is still being set up.
 func (c *Conn) settle(ctx context.Context) error {
 	for {
 		c.mu.Lock()
 		busy := false
 		for _, s := range c.sessions {
+			if s.Target.Type != "page" {
+				continue
+			}
 			select {
 			case <-s.ready:
 			default:
@@ -262,10 +271,15 @@ func (s *Session) Call(ctx context.Context, method string, params, result any) e
 
 	select {
 	case r := <-answer:
-		if r.Error != nil {
+		switch raw, ok := result.(*json.RawMessage); {
+		case r.tooLarge:
+			return ErrTooLarge
+		case r.Error != nil:
 			return r.Error
-		}
-		if result == nil {
+		case result == nil:
+			return nil
+		case ok:
+			*raw = r.Result
 			return nil
 		}
 		if err := json.Unmarshal(r.Result, result); err != nil {
@@ -310,16 +324,40 @@ func (c *Conn) closedErr() error {
 	return c.err
 }
 
+// Chrome writes an answer's id first.
+var answerRe = regexp.MustCompile(`^\{"id":(\d+),`)
+
+// receive reads one message. Of an answer over maxMessage it keeps only the id,
+// so that the call fails and the connection does not.
+func (c *Conn) receive() (m message, err error) {
+	_, r, err := c.ws.Reader(c.ctx)
+	if err != nil {
+		return m, err
+	}
+	b, err := io.ReadAll(io.LimitReader(r, maxMessage+1))
+	if err != nil {
+		return m, err
+	}
+	if len(b) <= maxMessage {
+		return m, json.Unmarshal(b, &m)
+	}
+	id := answerRe.FindSubmatch(b)
+	if id == nil {
+		return m, errors.New("an event is too large")
+	}
+	m.tooLarge = true
+	if m.ID, err = strconv.Atoi(string(id[1])); err != nil {
+		return m, err
+	}
+	_, err = io.Copy(io.Discard, r)
+	return m, err
+}
+
 func (c *Conn) read() {
 	defer close(c.events)
 	for {
-		_, b, err := c.ws.Read(c.ctx)
+		m, err := c.receive()
 		if err != nil {
-			c.fail(err)
-			return
-		}
-		var m message
-		if err := json.Unmarshal(b, &m); err != nil {
 			c.fail(err)
 			return
 		}

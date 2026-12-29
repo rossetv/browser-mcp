@@ -89,9 +89,9 @@ type Driver struct {
 	current string // the target shown
 	opened  string // a pop-up the current operation brought
 	refs    map[refKey]int
-	byRef   map[int]ref // as last given to Claude
-	lastRef int         // never goes back, so that no number comes to mean another thing
-	secrets map[secretKey]bool
+	byRef   map[int]ref       // as last given to Claude
+	lastRef int               // never goes back, so that no number comes to mean another thing
+	known   map[string]*known // by target id
 	tabs    map[string]int
 	notes   []string // for the next Read
 }
@@ -126,7 +126,7 @@ type dialog struct {
 
 // New makes a Driver. It connects at the first use.
 func New(o Options) *Driver {
-	d := &Driver{o: o, refs: map[refKey]int{}, byRef: map[int]ref{}, secrets: map[secretKey]bool{}, tabs: map[string]int{}}
+	d := &Driver{o: o, refs: map[refKey]int{}, byRef: map[int]ref{}, known: map[string]*known{}, tabs: map[string]int{}}
 	d.stop, d.cancel = context.WithCancel(context.Background())
 	return d
 }
@@ -331,6 +331,7 @@ func (d *Driver) event(l *link, e cdp.Event) {
 		Frame   struct {
 			ID       string `json:"id"`
 			ParentID string `json:"parentId"`
+			Loader   string `json:"loaderId"`
 			URL      string `json:"url"`
 			Fragment string `json:"urlFragment"`
 		} `json:"frame"`
@@ -360,6 +361,7 @@ func (d *Driver) event(l *link, e cdp.Event) {
 		if m.Frame.ID == id && m.Frame.ParentID == "" {
 			before := p.url
 			p.url = m.Frame.URL + m.Frame.Fragment
+			d.left(id, m.Frame.Loader)
 			// A load that began before this connection is the person's.
 			if p.loading || p.s.Waiting {
 				d.arrived(l, p, before, p.url)
@@ -409,7 +411,7 @@ func (d *Driver) paused(l *link, p *page, requestID, frameID, address string) {
 			_ = p.s.ContinueRequest(ctx, requestID)
 			return
 		}
-		d.note((&Blocked{siteOf(address), address}).Error())
+		d.note(d.blocked(address).Error())
 		d.mu.Lock()
 		p.refused = true
 		d.mu.Unlock()
@@ -441,7 +443,7 @@ func (d *Driver) arrived(l *link, p *page, before, address string) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 		defer cancel()
-		d.note((&Blocked{siteOf(address), address}).Error())
+		d.note(d.blocked(address).Error())
 		if (before == "" || before == "about:blank") && d.others(l, p.id) {
 			d.closePage(ctx, l, p)
 			return
@@ -639,7 +641,11 @@ func (d *Driver) closePage(ctx context.Context, l *link, p *page) {
 	p.closing = true
 	d.mu.Unlock()
 	_ = d.end(ctx, p)
-	_ = l.c.Browser().CloseTarget(ctx, p.id)
+	if l.c.Browser().CloseTarget(ctx, p.id) == nil {
+		d.mu.Lock()
+		delete(d.known, p.id)
+		d.mu.Unlock()
+	}
 }
 
 // web lists the pages there are, in both windows, and numbers new ones.
@@ -660,6 +666,7 @@ func (d *Driver) web(ctx context.Context, l *link) ([]cdp.TargetInfo, error) {
 	for id := range known {
 		delete(l.pages, id)
 	}
+	d.forgetOthers(targets)
 	d.mu.Unlock()
 	var web []cdp.TargetInfo
 	for _, t := range targets {
@@ -797,7 +804,11 @@ func (d *Driver) frames(ctx context.Context, p *page, s *cdp.Session) (frameTree
 		FrameTree frameTree `json:"frameTree"`
 	}
 	err := d.call(ctx, p, func(ctx context.Context) error { return s.Call(ctx, "Page.getFrameTree", nil, &r) })
-	return r.FrameTree, err
+	if err != nil {
+		// The call may still be filling r.
+		return frameTree{}, err
+	}
+	return r.FrameTree, nil
 }
 
 var errNotLoaded = errors.New("this page did not load")
@@ -960,6 +971,9 @@ func (d *Driver) disposeClean(ctx context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.clean = ""
+	for _, p := range pages {
+		delete(d.known, p.id)
+	}
 	return nil
 }
 
@@ -1004,11 +1018,55 @@ func (d *Driver) Close(ctx context.Context) error {
 	return nil
 }
 
-// quote makes a page's words one quoted string, which cannot pass for ours.
+const longestQuote = 500 // characters
+
+// quote makes a page's words one quoted string, which cannot pass for ours. It
+// cuts a long one, so it is for names and titles.
 func quote(s string) string {
-	const longest = 500
-	if r := []rune(s); len(r) > longest {
-		s = string(r[:longest]) + "…"
+	if p := pieces(s); len(p) > 1 {
+		s = p[0] + "…"
 	}
 	return strconv.Quote(s)
+}
+
+// quoteLong is quote for words that must not be lost.
+func quoteLong(s string) string {
+	const most = 20
+	p := pieces(s)
+	quoted := make([]string, 0, min(len(p), most))
+	for i, piece := range p {
+		if i == most {
+			quoted[i-1] += " (it goes on)"
+			break
+		}
+		quoted = append(quoted, strconv.Quote(piece))
+	}
+	return strings.Join(quoted, " ")
+}
+
+// pieces cuts a text into what one quoted string may hold, between words where
+// there are any.
+func pieces(s string) []string {
+	var list []string
+	for {
+		end, space, n := len(s), 0, 0
+		for i, r := range s {
+			if n == longestQuote {
+				end = i
+				break
+			}
+			if r == ' ' {
+				space = i + 1
+			}
+			n++
+		}
+		if end == len(s) {
+			return append(list, s)
+		}
+		if space > end/2 {
+			end = space
+		}
+		list = append(list, s[:end])
+		s = s[end:]
+	}
 }

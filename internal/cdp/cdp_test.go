@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -31,6 +32,7 @@ type fake struct {
 	url    string
 	origin chan string
 	got    chan sent
+	on     func(sent) // runs before a call is answered
 
 	mu sync.Mutex
 	ws *websocket.Conn
@@ -57,6 +59,9 @@ func newFake(t *testing.T) *fake {
 				return
 			}
 			f.got <- m
+			if f.on != nil {
+				f.on(m)
+			}
 			if m.Method == "Target.closeTarget" {
 				f.send(map[string]any{"method": "Target.detachedFromTarget", "params": map[string]any{"sessionId": "S1"}})
 			}
@@ -118,6 +123,40 @@ func TestDialSendsNoOrigin(t *testing.T) {
 	dial(t, f.url, cdp.Options{})
 	if o := <-f.origin; o != "" {
 		t.Errorf("Origin = %q", o)
+	}
+}
+
+func TestDialDoesNotWaitForAFrame(t *testing.T) {
+	f := newFake(t)
+	f.on = func(m sent) {
+		if m.SessionID == "" && m.Method == "Target.setAutoAttach" {
+			f.attach("S1", "T1", "iframe", false)
+		}
+	}
+	release := make(chan struct{})
+	defer close(release)
+	dial(t, f.url, cdp.Options{Setup: func(context.Context, *cdp.Session) error {
+		<-release
+		return nil
+	}})
+}
+
+func TestAnAnswerTooLargeEndsItsCallAlone(t *testing.T) {
+	f := newFake(t)
+	f.on = func(m sent) {
+		if m.Method == "Test.large" {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			b := fmt.Appendf(nil, `{"id":%d,"result":{"nodes":"%s"}}`, m.ID, strings.Repeat("x", 40<<20))
+			_ = f.ws.Write(context.Background(), websocket.MessageText, b)
+		}
+	}
+	c, ctx := dial(t, f.url, cdp.Options{})
+	if err := c.Browser().Call(ctx, "Test.large", nil, nil); !errors.Is(err, cdp.ErrTooLarge) {
+		t.Errorf("the large one: %v", err)
+	}
+	if err := c.Browser().Call(ctx, "Test.ok", nil, nil); err != nil {
+		t.Errorf("the next one: %v", err)
 	}
 }
 

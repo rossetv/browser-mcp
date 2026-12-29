@@ -1,0 +1,33 @@
+<!doctype html><title>Welcome hunter2-title</title>
+<label>Secret <input type="password" id="a1" value="hunter2-title"></label>
+<label>Plain <input id="a2" value="hunter2-title"></label>
+<label>Passphrase <input name="passphrase" value="four words go here"></label>
+<label>Texted <input autocomplete="one-time-code" name="c" value="482913"></label>
+<label>Digit A <input id="otp1" value="7"></label><label>Digit B <input id="otp2" value="3"></label>
+<label>Digit C <input id="otp3" value="5"></label><label>Digit D <input id="otp4" value="1"></label>
+<label>Lower <input name="userPwd" value="book"></label>
+<label>Your one-time code <input name="x9" value="42"></label>
+<input type="password" id="unseen" value="kept/unseen&9" style="display:none">
+<label>Styled <input id="a3" value="dotted-word" style="-webkit-text-security:disc"></label>
+<h2>Head hunter2-title</h2>
+<h3 style="text-transform:uppercase">Big hunter2-title</h3>
+<a href="/next">Lnk hunter2-title</a>
+<label><input type="checkbox"> Chk hunter2-title</label>
+<fieldset><legend>Grp hunter2-title</legend><button>x</button></fieldset>
+<table role="grid"><tr><td role="gridcell" tabindex="0">Pw hunter2-title</td></tr></table>
+<p>Say four words  go here now</p>
+<p>Your code is 482913, room 1482913 is free, joined 7351</p>
+<p>Unseen kept/unseen&amp;9 and dotted-word</p>
+<p>Book a room, then book again</p><p>Floor 1 of 3</p>
+<label>Postcode <input name="postcode" value="AB1 2CD"></label>
+<label>Promo code <input name="promo_code" value="SUMMER26"></label>
+<label>Country code <input name="countryCode" value="+353"></label>
+<label>PIN code <input name="pincode" value="560001"></label>
+<label>Confirmation code <input name="confirmationCode" value="HX7Q2Z"></label>
+<label>Footprint <input name="footprint_option" value="small-print"></label>
+<button onclick="for (const i of document.querySelectorAll('input')) i.remove()">Clear</button>
+<div id="closed"></div>
+<script>
+const root = document.getElementById('closed').attachShadow({ mode: 'closed' })
+root.innerHTML = '<label>Closed <input type="password" value="closed-secret"></label><p>Told closed-secret</p>'
+</script>

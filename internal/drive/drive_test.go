@@ -155,6 +155,7 @@ type rig struct {
 
 	mu    sync.Mutex
 	added []string
+	asked func() // runs once, when next asked for a site
 }
 
 func newRig(t *testing.T) *rig {
@@ -227,8 +228,13 @@ func newRig(t *testing.T) *rig {
 	r.here, r.there = srv.URL, strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
 	r.Driver = drive.New(drive.Options{URL: url, Added: func(site string) bool {
 		r.mu.Lock()
-		defer r.mu.Unlock()
-		return slices.Contains(r.added, site)
+		added, asked := slices.Contains(r.added, site), r.asked
+		r.asked = nil
+		r.mu.Unlock()
+		if asked != nil {
+			asked()
+		}
+		return added
 	}})
 	// Cleanups run last first: the browser is emptied while the site still answers.
 	t.Cleanup(func() {

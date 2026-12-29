@@ -736,6 +736,9 @@ func (d *Driver) Picture(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := d.hidesNothing(ctx, l, p, before); err != nil {
+		return nil, err
+	}
 	after, err := d.check(ctx, p)
 	if err != nil {
 		return nil, err

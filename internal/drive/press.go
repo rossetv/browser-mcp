@@ -2,6 +2,7 @@ package drive
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"strings"
@@ -23,7 +24,7 @@ type sign struct {
 const rowTexts = 40
 
 // acts says an element is one to act on.
-func acts(n cdp.AXNode) bool {
+func acts(n *cdp.AXNode) bool {
 	role := plain(text(n.Role))
 	return actRoles[role] || role != "RootWebArea" && slices.ContainsFunc(n.Properties, func(p cdp.AXProperty) bool {
 		return p.Name == "focusable" && text(p.Value) == "true"
@@ -34,17 +35,17 @@ func acts(n cdp.AXNode) bool {
 func signs(nodes []cdp.AXNode) map[int]sign {
 	// place is where a node and all in it lie, in the page's order.
 	type place struct{ parent, end, firstText, lastText int }
-	byID := make(map[string]cdp.AXNode, len(nodes))
-	for _, n := range nodes {
-		byID[n.NodeID] = n
+	byID := make(map[string]*cdp.AXNode, len(nodes))
+	for i := range nodes {
+		byID[nodes[i].NodeID] = &nodes[i]
 	}
 	var places []place
 	var texts []string
 	found := map[int]sign{}
 	same := map[sign][]int{}
 	element := map[int]int{}
-	var visit func(n cdp.AXNode, parent int)
-	visit = func(n cdp.AXNode, parent int) {
+	var visit func(n *cdp.AXNode, parent int)
+	visit = func(n *cdp.AXNode, parent int) {
 		i := len(places)
 		places = append(places, place{parent: parent, firstText: len(texts)})
 		role, name := plain(text(n.Role)), strings.TrimSpace(text(n.Name))
@@ -67,7 +68,7 @@ func signs(nodes []cdp.AXNode) map[int]sign {
 		places[i].end, places[i].lastText = len(places), len(texts)
 	}
 	if len(nodes) > 0 {
-		visit(nodes[0], -1)
+		visit(&nodes[0], -1)
 	}
 	for s, twins := range same {
 		if len(twins) == 1 {
@@ -96,7 +97,20 @@ func signs(nodes []cdp.AXNode) map[int]sign {
 			found[element[i]] = s
 		}
 	}
+	for node, s := range found {
+		found[node] = sign{s.role, digest(s.name), digest(s.around)}
+	}
 	return found
+}
+
+// digest stands for words that are kept only to be compared, as a sign outlives
+// the page and they may hold a secret.
+func digest(s string) string {
+	if s == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(s))
+	return string(sum[:])
 }
 
 // same says that elements still are what Claude was told they are.
@@ -109,13 +123,17 @@ func (d *Driver) same(ctx context.Context, p *page, refs ...ref) error {
 	for _, r := range refs {
 		in := document{r.s, r.frame}
 		if now[in] == nil {
-			var nodes []cdp.AXNode
+			var tree cdp.AXTree
 			err := d.call(ctx, p, func(ctx context.Context) (err error) {
-				nodes, err = r.s.GetAXTree(ctx, r.frame)
+				tree, err = r.s.GetAXTree(ctx, r.frame)
 				return err
 			})
 			if err != nil {
 				return gone(err)
+			}
+			nodes, err := tree.Nodes()
+			if err != nil {
+				return err
 			}
 			now[in] = signs(nodes)
 		}
@@ -174,7 +192,7 @@ const reach = `
 		}
 		// Words given to a component lie in it, though they are not of its tree.
 		if (hit === root.host && el.querySelector('slot')) return { how: 2 }
-		return { how: 0, by: { tag: hit.localName, words: (hit.getAttribute('aria-label') || hit.innerText || '').trim().slice(0, 60) } }
+		return { how: 0, by: { tag: hit.localName, words: (hit.getAttribute('aria-label') || hit.innerText || '').trim().slice(0, 2000) } }
 	}
 	const frame = () => new Promise(done => { requestAnimationFrame(done); setTimeout(done, 100) })
 	// Two frames in the same place are still. What never stops is pressed where it is.
@@ -230,13 +248,14 @@ type cover struct {
 	Words string `json:"words"`
 }
 
-func (c *cover) refusal() *covered {
+func (d *Driver) refusal(c *cover) *covered {
 	if c == nil {
 		return &covered{}
 	}
 	what := "something (" + plain(c.Tag) + ")"
-	if c.Words != "" {
-		what += " that says " + quote(c.Words)
+	// Hidden before it is cut, or the start of a secret would be left.
+	if words := []rune(d.veil().mask(c.Words)); len(words) > 0 {
+		what += " that says " + quote(string(words[:min(len(words), 60)]))
 	}
 	return &covered{what}
 }
@@ -283,7 +302,7 @@ func (d *Driver) up(ctx context.Context, p *page, holders []held, x, y float64, 
 			return at, err
 		}
 		if !next.OK {
-			return at, next.By.refusal()
+			return at, d.refusal(next.By)
 		}
 		at.pageX, at.pageY = next.X, next.Y
 	}
@@ -329,7 +348,7 @@ func (d *Driver) aim(ctx context.Context, p *page, r ref, el held, holders []hel
 	case found.Hidden:
 		return spot{}, errors.New("that does not show on the page")
 	}
-	var refusal error = found.By.refusal()
+	var refusal error = d.refusal(found.By)
 	for i, point := range found.Points {
 		at, err := d.up(ctx, p, holders, point[0], point[1], i == 0)
 		var c *covered
@@ -386,7 +405,7 @@ func (d *Driver) still(ctx context.Context, p *page, el held, holders []held, at
 		return err
 	}
 	if !now.OK {
-		return now.By.refusal()
+		return d.refusal(now.By)
 	}
 	again, err := d.up(ctx, p, holders, at.x, at.y, false)
 	if err == nil && again != at {
