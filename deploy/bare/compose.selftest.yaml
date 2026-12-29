@@ -1,0 +1,6 @@
+# For try.sh --self-test: the proxy also serves the made-up sample site.
+services:
+  egress:
+    image: browser-mcp-bare:gate
+    entrypoint: [/usr/local/bin/bare]
+    command: [sample]
