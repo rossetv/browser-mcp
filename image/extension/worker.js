@@ -42,6 +42,12 @@ async function targets () {
   return all.filter(t => t.type === 'page')
 }
 
+// False for a page of Chrome's own in place of the one asked for, as for a bad certificate, and when in doubt.
+async function loaded (tab) {
+  const frame = await chrome.webNavigation.getFrame({ tabId: tab.id, frameId: 0 }).catch(() => null)
+  return !!frame && !frame.errorOccurred && frame.url === tab.url
+}
+
 async function state () {
   const found = await front().catch(() => null)
   // A new pop-up has no address at first.
@@ -51,7 +57,8 @@ async function state () {
         // Chrome gives an opener to a tab that Claude makes too.
         popup: found.window.type === 'popup' || (found.tab.openerTabId !== undefined && opened.has(found.tab.id)),
         window: found.window.type === 'popup',
-        target: (await targets()).find(t => t.tabId === found.tab.id)?.id ?? ''
+        target: (await targets()).find(t => t.tabId === found.tab.id)?.id ?? '',
+        loaded: await loaded(found.tab)
       }
     : null
   if (found?.tab.height) bars = found.window.height - found.tab.height
@@ -187,7 +194,8 @@ chrome.runtime.onConnect.addListener(port => {
 for (const event of [
   chrome.windows.onFocusChanged, chrome.windows.onCreated, chrome.windows.onRemoved, chrome.windows.onBoundsChanged,
   chrome.tabs.onActivated, chrome.tabs.onCreated, chrome.tabs.onUpdated, chrome.tabs.onRemoved,
-  chrome.tabs.onReplaced, chrome.tabs.onAttached
+  chrome.tabs.onReplaced, chrome.tabs.onAttached,
+  chrome.webNavigation.onCommitted, chrome.webNavigation.onErrorOccurred
 ]) event.addListener(() => { report() })
 
 chrome.webNavigation.onCreatedNavigationTarget.addListener(({ tabId }) => {

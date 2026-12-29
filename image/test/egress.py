@@ -1,4 +1,5 @@
 """Stands in for egress: a proxy that serves two made-up sites and refuses all else."""
+import ssl, subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PAGE = b"""<!doctype html><meta charset="utf-8"><title>page</title>
@@ -31,10 +32,25 @@ class Proxy(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_CONNECT(self):
-        self.send_error(403)
+        """One site has a certificate that nobody vouches for, and no other is found."""
+        if self.path != "untrusted.example:443":
+            self.send_error(403)
+            return
+        self.send_response(200)
+        self.end_headers()
+        try:
+            UNTRUSTED.wrap_socket(self.connection, server_side=True).close()
+        except OSError:
+            pass  # Chrome hangs up on it
+        self.close_connection = True
 
     def log_message(self, *args):
         pass
 
 
+subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-noenc", "-days", "2", "-subj", "/CN=untrusted.example",
+                "-addext", "subjectAltName=DNS:untrusted.example", "-keyout", "/tmp/key", "-out", "/tmp/certificate"],
+               check=True, capture_output=True)
+UNTRUSTED = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+UNTRUSTED.load_cert_chain("/tmp/certificate", "/tmp/key")
 ThreadingHTTPServer(("0.0.0.0", 3128), Proxy).serve_forever()

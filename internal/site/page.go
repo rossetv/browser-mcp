@@ -317,7 +317,7 @@ func (s *Site) give(c *client, shown []string) {
 	ctx, cancel := context.WithTimeout(c.ctx, writeLimit)
 	defer cancel()
 	if state, err := s.Hand.State(ctx); err == nil && state.Page != nil {
-		left = view.Address(state.Page.URL)
+		left = inFront(state.Page)
 	}
 	s.drop()
 	if err := s.Wheel.GiveShown(c.ctx, c.page, shown); err != nil {
@@ -389,6 +389,16 @@ func (c *client) writeBytes(b []byte) {
 	_ = c.ws.Write(ctx, websocket.MessageText, b)
 }
 
+// inFront is the address of the page in front, called secure only while Chrome
+// shows that page, and not an error page of its own.
+func inFront(p *wire.Page) *wire.Address {
+	a := view.Address(p.URL)
+	if a != nil {
+		a.Secure = a.Secure && p.Loaded
+	}
+	return a
+}
+
 func (s *Site) stateFor(page string) wire.PageState {
 	s.mu.Lock()
 	browser, screen, trying := s.browser, s.screen, s.trying
@@ -409,7 +419,7 @@ func (s *Site) stateFor(page string) wire.PageState {
 	switch v.Holder {
 	case wire.HolderPerson:
 		if front != "" {
-			m.Address = view.Address(front)
+			m.Address = inFront(browser.Page)
 		}
 	case wire.HolderClaude:
 		address, clean := s.Where()
@@ -419,6 +429,12 @@ func (s *Site) stateFor(page string) wire.PageState {
 		// The page takes no address for "nothing open", which an empty tab is.
 		if address != "" && address != "about:blank" && !strings.HasPrefix(address, "chrome://new") {
 			m.Address, m.Clean = view.Address(address), clean
+			// The page in front is Claude's, unless that is in the clean window.
+			if !clean && address == front {
+				m.Address = inFront(browser.Page)
+			} else if !clean && m.Address != nil {
+				m.Address.Secure = false
+			}
 		}
 	}
 	return m

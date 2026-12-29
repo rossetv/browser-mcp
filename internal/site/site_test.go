@@ -339,6 +339,35 @@ func TestWhatThePageIsTold(t *testing.T) {
 	}
 }
 
+func TestAnAddressIsCalledSecureOnlyWhileItsPageIsShown(t *testing.T) {
+	s := newStack(t)
+	const front = "https://harbourstays.example/"
+	secure := func(want bool) func(map[string]any) bool {
+		return func(m map[string]any) bool {
+			a, _ := m["address"].(map[string]any)
+			return a != nil && a["secure"] == want
+		}
+	}
+	shows := func(loaded bool) {
+		s.hand.set(func(w *wire.State) { w.Page = &wire.Page{URL: front, Loaded: loaded} })
+	}
+	p := s.open("phone", "")
+	s.setWhere(front, false)
+	shows(true)
+	p.until("Claude's page", secure(true))
+	shows(false)
+	p.until("an error page while Claude has control", secure(false))
+	// The page in front says nothing of the clean window.
+	s.setWhere("https://bayrooms.example/", true)
+	s.clock.advance(time.Second)
+	p.until("the clean window", secure(true))
+
+	p.send(wire.PageMessage{T: wire.Take})
+	p.until("an error page while they have control", func(m map[string]any) bool { return mine(m) && secure(false)(m) })
+	shows(true)
+	p.until("their page", secure(true))
+}
+
 func TestAQuietPageStillHearsFromTheGate(t *testing.T) {
 	s := newStack(t)
 	p := s.open("phone", "")

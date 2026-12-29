@@ -18,9 +18,9 @@ func TestJSONNames(t *testing.T) {
 			`{"chrome":"getting","version":"","newest":"","checked":"0001-01-01T00:00:00Z","page":null,"bars":0,"focused":null}`,
 		},
 		"state with a page and a field": {
-			&State{Chrome: ChromeUp, Version: "2", Newest: "3", Page: &Page{URL: "https://example.com/", Popup: true, Window: true, Target: "T1"}, Bars: 87,
+			&State{Chrome: ChromeUp, Version: "2", Newest: "3", Page: &Page{URL: "https://example.com/", Popup: true, Window: true, Target: "T1", Loaded: true}, Bars: 87,
 				Focused: &Focused{Kind: KindTel, Code: true, ID: 5, Rect: &Rect{X: 0, Y: 2.5, W: 3, H: 4}}},
-			`{"chrome":"up","version":"2","newest":"3","checked":"0001-01-01T00:00:00Z","page":{"url":"https://example.com/","popup":true,"window":true,"target":"T1"},"bars":87,"focused":{"kind":"tel","code":true,"id":5,"x":0,"y":2.5,"w":3,"h":4}}`,
+			`{"chrome":"up","version":"2","newest":"3","checked":"0001-01-01T00:00:00Z","page":{"url":"https://example.com/","popup":true,"window":true,"target":"T1","loaded":true},"bars":87,"focused":{"kind":"tel","code":true,"id":5,"x":0,"y":2.5,"w":3,"h":4}}`,
 		},
 		"field in a frame has no rectangle": {
 			&Focused{Kind: KindPassword, ID: 6},

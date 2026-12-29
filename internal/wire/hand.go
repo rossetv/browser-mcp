@@ -40,6 +40,9 @@ type Page struct {
 	Window bool `json:"window"`
 	// Target is DevTools' name for its tab, "" when not known.
 	Target string `json:"target"`
+	// Loaded is false when Chrome shows an error page of its own in place of
+	// URL, as for a bad certificate, and when that cannot be told.
+	Loaded bool `json:"loaded"`
 }
 
 // Kind is the sort of field that has the focus.

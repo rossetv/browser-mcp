@@ -14,8 +14,8 @@ def without_id(field):
     return field and {name: value for name, value in field.items() if name != "id"}
 
 
-def without_target(page):
-    return {name: value for name, value in page.items() if name != "target"}
+def shape(page):
+    return {name: page[name] for name in ("url", "popup", "window")}
 
 
 def check(what, ok, got=None):
@@ -164,7 +164,7 @@ def main():
     extension.wait("the extension answers", lambda s: True)
 
     check("open is done", extension.order("open", url=SITE) is True)
-    state = extension.wait("the address of the page", lambda s: s["page"] and without_target(s["page"]) == {"url": SITE, "popup": False, "window": False})
+    state = extension.wait("the address of the page", lambda s: s["page"] and shape(s["page"]) == {"url": SITE, "popup": False, "window": False})
     check("Chrome's bars are 87 px", state["bars"] == 87, state["bars"])
     check("insert without a field is refused", extension.order("insert", s="x") is False)
 
@@ -189,7 +189,7 @@ def main():
     extension.wait("the frame's field took it", lambda s: s["page"] and s["page"]["url"] == SITE + "#sam%40example.com")
 
     click(state, 100, 220)
-    popup = extension.wait("a pop-up", lambda s: s["page"] and without_target(s["page"]) == {"url": SITE + "popup", "popup": True, "window": True} and s["bars"] == 35)
+    popup = extension.wait("a pop-up", lambda s: s["page"] and shape(s["page"]) == {"url": SITE + "popup", "popup": True, "window": True} and s["bars"] == 35)
     check("no field on the pop-up", popup["focused"] is None, popup["focused"])
     geometry = subprocess.run(["xdotool", "getactivewindow", "getwindowgeometry"], capture_output=True, text=True).stdout
     check("openbox makes the pop-up fill the screen", "Position: 0,0" in geometry and "Geometry: 1000x1974" in geometry, geometry)
@@ -215,6 +215,15 @@ def main():
     extension.wait("a host too long to send whole is not sent at all",
                    lambda s: s["page"] and s["page"]["url"] == "http://")
 
+    def shows(what, url, loaded):
+        go(f"'{url}'")
+        extension.wait(what, lambda s: s["page"] and s["page"]["url"] == url and s["page"]["loaded"] is loaded)
+
+    shows("a page that is there is said to be loaded", SITE, True)
+    shows("a certificate nobody vouches for gives a page of Chrome's own", "https://untrusted.example/", False)
+    shows("a page again", SITE, True)
+    shows("a site that is not found gives a page of Chrome's own", "https://nowhere.example/", False)
+
     def in_front(what, target):
         extension.wait(what, lambda s: s["page"] and s["page"]["target"] == target)
 
@@ -234,7 +243,7 @@ def main():
     other = devtools.call("Target.createTarget", url=SITE)["targetId"]
     in_front("a tab at another address", other)
     page = extension.state["page"]
-    check("a tab that no page opened is no second page", without_target(page) == {"url": SITE, "popup": False, "window": False}, page)
+    check("a tab that no page opened is no second page", shape(page) == {"url": SITE, "popup": False, "window": False}, page)
     check("open is done from another tab", extension.order("open", url=at) is True)
     in_front("open goes back to the tab that was in front last", second)
 
@@ -268,7 +277,7 @@ def main():
 
     devtools.evaluate(second, "void open('/', '_blank')", userGesture=True)
     opened = extension.wait("a tab that a page opened is told from a pop-up window", lambda s: s["page"] and
-                            without_target(s["page"]) == {"url": SITE, "popup": True, "window": False})["page"]["target"]
+                            shape(s["page"]) == {"url": SITE, "popup": True, "window": False})["page"]["target"]
     devtools.call("Target.closeTarget", targetId=opened)
 
     devtools.evaluate(third, "void setTimeout(() => { for (;;); })")
