@@ -13,7 +13,8 @@ export function shiftFor({ field, box, page, typing }) {
 // The sub-domains as shown: cut at the start until `fits` says the address does.
 export function cutStart(before, fits) {
   for (let cut = 0; cut <= before.length; cut++) {
-    const shown = (cut ? '…' : '') + before.slice(cut)
+    const rest = before.slice(cut)
+    const shown = cut ? '…' + (rest === '.' ? '' : rest) : rest
     if (fits(shown)) return shown
   }
   // The site's own name matters more than the mark of the cut.

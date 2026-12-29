@@ -38,3 +38,7 @@ test('with no room beside the site, even the mark of the cut gives way', () => {
 test('an address that fits is shown whole', () => {
   assert.equal(cutStart('accounts.', () => true), 'accounts.')
 })
+
+test('a sub-domain cut to nothing leaves no dot after the mark of the cut', () => {
+  assert.equal(cutStart('www.', s => s.length <= 2), '…')
+})
