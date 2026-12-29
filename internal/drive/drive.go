@@ -165,8 +165,8 @@ type tab struct {
 	// filled says Claude typed or chose something in it, and pressed that it
 	// pressed more than a link there, or that such a press opened it.
 	filled, pressed bool
-	// unfinished says the last answer told Claude to read the page again.
-	unfinished bool
+	// unfinished is when an answer told Claude to read the page again, if the last did.
+	unfinished time.Time
 	// read is the document last read, and boxes are the dialog boxes of its own that it showed.
 	read  string
 	boxes []refKey

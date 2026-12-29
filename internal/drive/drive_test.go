@@ -794,8 +794,26 @@ func TestOpeningWaitsForAPageThatIsNotFinished(t *testing.T) {
 		r.lacks(got, unfinished)
 	}
 	r.has(r.ok(r.Open(r.ctx, r.here+"/endless")), "Harbour Stays", unfinished)
-	// Nor is a page waited for that is simply short, or has small things that move, or it would be called unfinished.
-	for _, path := range []string{"/next", "/live"} {
-		r.lacks(r.ok(r.Open(r.ctx, r.here+path)), unfinished)
+	r.has(r.ok(r.Read(r.ctx, 1)), "Harbour Stays", unfinished, "nothing on it has changed")
+}
+
+func TestAPageThatIsAllThereIsNotCalledUnfinished(t *testing.T) {
+	r := newRig(t)
+	for name, path := range map[string]string{
+		"short": "/next", "small things that move": "/live",
+		"placeholders beside the window": `<div class="beside"><i></i><i></i><i></i></div>`,
+		"words nobody sees":              `<p style="opacity:0">Loading...</p>`,
+		"words for a screen reader":      `<p style="position:absolute;width:1px;height:1px;overflow:hidden">Loading...</p>`,
+		"words under something":          `<div class="under"><p>Loading...</p><b>Rooms</b></div>`,
+		"a heading":                      `<h3>Loading dock equipment</h3><h3>Loading...</h3>`,
+		"words that go on":               `<p>Loading dock equipment</p>`,
+		"a bar that moves":               `<div role="progressbar">Next picture</div><progress></progress>`,
+	} {
+		if path[0] == '<' {
+			path = "/loading?still|" + url.PathEscape(path)
+		}
+		if got := r.ok(r.Open(r.ctx, r.here+path)); strings.Contains(got, "still looks unfinished") {
+			t.Errorf("%s:\n%s", name, got)
+		}
 	}
 }

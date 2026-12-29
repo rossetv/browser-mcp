@@ -66,11 +66,20 @@ func (d *Driver) Read(ctx context.Context, part int) (string, error) {
 	}
 	d.mu.Lock()
 	t := d.tabOf(p.id)
-	again := t.unfinished && part <= 1 && p.dialog == nil
-	t.unfinished = false
+	told := t.unfinished
+	again := !told.IsZero() && part <= 1 && p.dialog == nil
+	t.unfinished = time.Time{}
 	d.mu.Unlock()
 	if again {
-		return d.after(ctx, l, true)
+		if quiet, ok := d.quietFor(ctx, p); !ok || quiet < time.Since(told) {
+			return d.after(ctx, l, true)
+		}
+		if yes, _ := d.unfinished(ctx, p); yes {
+			d.note("This page still looks unfinished, but nothing on it has changed since you were told so: go by what is here.")
+			d.mu.Lock()
+			t.unfinished = told
+			d.mu.Unlock()
+		}
 	}
 	return d.read(ctx, l, p, max(part, 1))
 }

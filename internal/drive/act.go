@@ -170,7 +170,7 @@ func (d *Driver) act(ctx context.Context, do func(context.Context, *link, *page)
 	}
 	// Changes count from before the act, and what moves already is no sign of more to come.
 	d.quietFor(ctx, p)
-	moved := d.unfinished(ctx, p)
+	moved, _ := d.unfinished(ctx, p)
 	err = sound(func() error { return do(ctx, l, p) })
 	if errors.Is(err, errFault) {
 		return "", &Sent{err} // it may have been
@@ -226,21 +226,24 @@ func (d *Driver) after(ctx context.Context, l *link, finish bool) (string, error
 		}
 		settledNow := false
 		if loading {
-			calm = time.Now()
+			calm, settled = time.Now(), time.Time{}
 		} else if since, ok := d.quietFor(ctx, p); ok {
 			settledNow = since >= quiet && time.Since(calm) >= quiet
 		}
 		if settledNow || time.Since(start) >= longest {
-			if !finish || !d.unfinished(ctx, p) {
+			if !finish {
+				break
+			}
+			if yes, err := d.unfinished(ctx, p); err == nil && !yes {
 				break
 			}
 			if settled.IsZero() {
 				settled = time.Now()
 			}
-			if time.Since(settled) >= fill {
+			if time.Since(settled) >= fill || time.Since(start) >= longest+fill {
 				d.note("This page still looks unfinished: read it again in a moment.")
 				d.mu.Lock()
-				d.tabOf(p.id).unfinished = true
+				d.tabOf(p.id).unfinished = time.Now()
 				d.mu.Unlock()
 				break
 			}
@@ -260,46 +263,53 @@ func (d *Driver) after(ctx context.Context, l *link, finish bool) (string, error
 	return d.read(ctx, l, p, 0)
 }
 
-// looksUnfinished says that a page is still loading: it says so itself, as busy
-// or in a line of its own, or it has next to nothing on it, or something without
-// words moves in it without end. On a long page that is several of the size of a
-// line, as placeholders are, where a dot or an icon that moves is only decoration.
+// looksUnfinished says that a page is still loading by what a person sees in the
+// window now: next to nothing, a line or a region that says so, or things without
+// words that move without end over a good part of it, as placeholders do. Where
+// little else shows, one thing that turns is enough.
 const looksUnfinished = `function() {
-	if (this.readyState !== 'complete') return true
-	const loading = /^(loading|searching|please wait)(( \S+){0,3}|.{0,60}(\.\.\.|\u2026))$/i
-	const box = el => {
+	const { innerWidth: wide, innerHeight: high } = this.defaultView
+	const says = /^(loading|searching|please wait)(.{0,60}(\.\.\.|\u2026)|( (the|your|search|results?|page|content|details|data))*[.!]?)$/i
+	// seen is how much of the window an element takes where nothing lies over it.
+	const seen = el => {
+		if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return 0
 		const b = el.getBoundingClientRect()
-		return b.width > 0 && b.height > 0 && b.bottom > 0 && b.top < this.defaultView.innerHeight ? b : null
+		const left = Math.max(b.left, 0), right = Math.min(b.right, wide), top = Math.max(b.top, 0), bottom = Math.min(b.bottom, high)
+		if (right - left <= 1 || bottom - top <= 1) return 0
+		const hit = el.getRootNode().elementFromPoint((left + right) / 2, (top + bottom) / 2)
+		return hit && (el.contains(hit) || hit.contains(el)) ? (right - left) * (bottom - top) / (wide * high) : 0
 	}
 	const roots = [this]
-	let length = 0, things = false, busy = false
+	let length = 0, things = false, pictures = false, busy = false, turns = false
 	for (let i = 0; i < roots.length; i++) {
 		for (const el of roots[i].querySelectorAll('*')) {
 			if (el.shadowRoot) roots.push(el.shadowRoot)
-			if (!el.checkVisibility({ visibilityProperty: true })) continue
 			const own = [...el.childNodes].map(n => n.nodeType === 3 ? n.data : '').join('').trim()
+			const thing = el.matches('a[href], button, input, textarea, select, iframe, video, canvas'), picture = el.matches('img, svg')
+			const wait = el.matches('[aria-busy="true"]'), turning = el.matches('progress:not([value]), [role="progressbar"]:not([aria-valuenow])')
+			if (!own && !thing && !picture && !wait && !turning || !seen(el)) continue
 			length += own.length
-			things ||= el.matches('a[href], button, input, textarea, select, iframe, video, canvas')
-			busy ||= (el.matches('[aria-busy="true"], progress:not([value]), [role="progressbar"]:not([aria-valuenow])') ||
-				loading.test(own) && !el.closest('a, button')) && !!box(el)
+			things ||= thing
+			pictures ||= picture
+			busy ||= wait || says.test(own) && !el.closest('a, button, h1, h2, h3, h4, h5, h6')
+			turns ||= turning
 		}
 	}
-	if (busy || !things && (this.scripts.length ? length < 40 : !length && !this.images.length)) return true
-	const [wide, enough] = length < 500 ? [24, 1] : [80, 3]
 	const moving = this.getAnimations().filter(a => a.playState === 'running' && a.effect?.getComputedTiming().iterations === Infinity)
-	const empty = new Set(moving.map(a => a.effect.target).filter(el => el && !el.textContent.trim() && box(el)?.width >= wide))
-	return empty.size >= enough
+	const empty = [...new Set(moving.map(a => a.effect.target))].filter(el => el && !el.textContent.trim()).map(seen).filter(part => part)
+	const covers = empty.reduce((all, part) => all + part, 0)
+	const bare = !things && (this.scripts.length ? length < 40 : !length && !pictures)
+	return busy || bare || length < 200 && (turns || covers > .001) || empty.length > 2 && covers > .05
 }`
 
 // unfinished says the page still loads, by the look of it. It is false where the
-// page may not be read.
-func (d *Driver) unfinished(ctx context.Context, p *page) bool {
+// page may not be read, and an error where another page is just taking its place.
+func (d *Driver) unfinished(ctx context.Context, p *page) (yes bool, err error) {
 	if _, err := d.check(ctx, p); err != nil {
-		return false
+		return false, nil
 	}
-	var yes bool
-	err := d.onDocument(ctx, p, looksUnfinished, &yes)
-	return err == nil && yes
+	err = d.onDocument(ctx, p, looksUnfinished, &yes)
+	return yes, err
 }
 
 // onDocument runs a function of ours on the page's document.
