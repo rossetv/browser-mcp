@@ -574,12 +574,10 @@ func TestAProviderIsAddedOnlyWhenItWasTheSiteAskedFor(t *testing.T) {
 	const provider, shop = "https://accounts.google.com/o/auth", "https://harbourstays.example/"
 	for name, x := range map[string]struct {
 		way   []string // where the address opened leads before its page
-		fails bool     // the page did not load, so that Claude is where it was
 		pages []string // where Claude is after each call that follows the opening
 		adds  []string
 	}{
 		"opened, led through a shop":        {way: []string{shop}, adds: []string{"harbourstays.example"}},
-		"not opened, on a shop's sign-in":   {fails: true, adds: []string{}},
 		"opened, redirected to its sign-in": {adds: []string{"google.com"}},
 		"left for a shop and come back to":  {pages: []string{shop, provider}, adds: []string{"harbourstays.example"}},
 	} {
@@ -592,13 +590,9 @@ func TestAProviderIsAddedOnlyWhenItWasTheSiteAskedFor(t *testing.T) {
 					r.wheel.Passed(at)
 				}
 			}
-			if x.fails {
-				r.browser.fail = errors.New("the page did not load")
-			}
 			a := r.call("open_page", map[string]any{"url": "https://google.com/"})
 			_, rest, _ := strings.Cut(a.text, `task word is "`)
 			task, _, _ := strings.Cut(rest, `"`)
-			r.browser.fail = nil
 			for _, at := range x.pages {
 				r.browser.goTo(at)
 				r.call("click", map[string]any{"task": task, "ref": 1})
@@ -610,6 +604,49 @@ func TestAProviderIsAddedOnlyWhenItWasTheSiteAskedFor(t *testing.T) {
 			}
 			if got := r.wheel.View("page", &wire.Page{URL: provider}).Adds; !slices.Equal(got, x.adds) {
 				t.Errorf("Adds = %q, want %q", got, x.adds)
+			}
+		})
+	}
+}
+
+func TestAShopsSignInThatClaudeIsStillOnOrGoesBackToAddsNoProvider(t *testing.T) {
+	t.Parallel()
+	const signIn = "https://accounts.google.com/o/oauth2/v2/auth?client_id=shop"
+	for name, x := range map[string]struct {
+		tool string
+		args map[string]any
+		at   string // where Claude is before
+		fail error
+	}{
+		"an open that fails":         {"open_page", map[string]any{"url": "https://github.com/"}, signIn, errors.New("the page did not load")},
+		"an open that is a download": {"open_page", map[string]any{"url": "https://github.com/harbour/stays.zip"}, signIn, nil},
+		"back":                       {"go_back", nil, "https://github.com/", nil},
+		"another tab":                {"switch_tab", map[string]any{"tab": 1}, "https://github.com/", nil},
+		"the tab under a closed one": {"close_tab", map[string]any{"tab": 2}, "https://github.com/", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			task := r.open()
+			r.browser.goTo(signIn)
+			if x.at != signIn {
+				r.browser.goTo(x.at)
+				r.call("open_page", map[string]any{"task": task, "url": x.at})
+			}
+			args := map[string]any{"task": task}
+			for k, v := range x.args {
+				args[k] = v
+			}
+			r.browser.fail = x.fail
+			r.browser.during = func(context.Context) { r.browser.goTo(signIn) }
+			r.call(x.tool, args)
+			r.browser.fail, r.browser.during = nil, nil
+			ask := link(t, r.call("ask_person", map[string]any{"task": task}))
+			if err := r.wheel.Hello(context.Background(), "page", ask); err != nil || !r.wheel.Mine("page") {
+				t.Fatalf("the link did not give control: %v", err)
+			}
+			if got := r.wheel.View("page", nil).Adds; slices.Contains(got, "github.com") || slices.Contains(got, "google.com") {
+				t.Errorf("Adds = %q", got)
 			}
 		})
 	}

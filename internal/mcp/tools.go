@@ -133,17 +133,17 @@ func (s *server) register(m *sdk.Server) map[string]bool {
 		})
 	add(m, names, "go_back", "Goes to the page before.", moves, nil,
 		func(ctx context.Context, in taskIn) *sdk.CallToolResult {
-			return s.act(ctx, in.Task, moves, b.Back)
+			return s.returns(ctx, in.Task, moves, b.Back)
 		})
 	add(m, names, "switch_tab", "Shows another tab.", moves, nil,
 		func(ctx context.Context, in tabIn) *sdk.CallToolResult {
-			return s.act(ctx, in.Task, moves, func(ctx context.Context) (string, error) { return b.SwitchTab(ctx, in.Tab) })
+			return s.returns(ctx, in.Task, moves, func(ctx context.Context) (string, error) { return b.SwitchTab(ctx, in.Tab) })
 		})
 	add(m, names, "close_tab", "Closes a tab, by the number the page text lists. What is filled in there is lost: where "+
 		"the list says that the tab is the person's, or filled in, ask the person first. The last tab "+
 		"stays. If the page asks whether to leave it, answer_dialog answers that.", acts, nil,
 		func(ctx context.Context, in tabIn) *sdk.CallToolResult {
-			return s.act(ctx, in.Task, acts, func(ctx context.Context) (string, error) { return b.CloseTab(ctx, in.Tab) })
+			return s.returns(ctx, in.Task, acts, func(ctx context.Context) (string, error) { return b.CloseTab(ctx, in.Tab) })
 		})
 	add(m, names, "answer_dialog", "Answers the dialog a page shows. Accepting may send, book or pay: do that only "+
 		"when the person asked for it.", acts, nil,
@@ -184,6 +184,14 @@ func (s *server) visited(task string) {
 func (s *server) act(ctx context.Context, task string, k kind, run func(context.Context) (string, error)) *sdk.CallToolResult {
 	return s.page(ctx, task, k, func(ctx context.Context) (string, error) {
 		defer s.visited(task)
+		return run(ctx)
+	})
+}
+
+// returns is act for a call that shows a page of before, which the page at hand did not lead to.
+func (s *server) returns(ctx context.Context, task string, k kind, run func(context.Context) (string, error)) *sdk.CallToolResult {
+	return s.act(ctx, task, k, func(ctx context.Context) (string, error) {
+		s.Wheel.Returned(task)
 		return run(ctx)
 	})
 }
@@ -244,12 +252,12 @@ func (s *server) open(ctx context.Context, in openIn) *sdk.CallToolResult {
 		if fresh {
 			// Tabs left by a task that never called finish; Open says if the browser is out of reach.
 			_, _ = s.Browser.Close(ctx)
+		} else {
+			s.visited(task) // the page may have gone on by itself
 		}
 		s.Wheel.Opened(task, in.URL)
 		text, err := s.Browser.Open(ctx, in.URL)
 		if err != nil {
-			// Claude may still be where it was, such as on a shop's sign-in with this very provider.
-			s.Wheel.Opened(task, "")
 			return nil, err
 		}
 		_, clean := s.Browser.Where()

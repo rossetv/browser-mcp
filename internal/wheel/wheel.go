@@ -230,7 +230,9 @@ func (w *Wheel) adds(screen *wire.Page) []string {
 	}
 	// A pop-up window is mostly a sign-in or a payment of the page behind it.
 	if screen != nil && !screen.Window {
-		if site := siteOf(screen.URL); !signsIn(site) {
+		site := siteOf(screen.URL)
+		// To be on a provider's page does not say that it was asked for.
+		if of := provider(site); of == "" || ofProvider(w.asked, of) && !signsIn(screen.URL) {
 			add(site)
 		}
 	}
@@ -352,24 +354,23 @@ func (w *Wheel) Use(ctx context.Context, task string) (context.Context, func() e
 	}, nil
 }
 
-// Opened notes the address the task asks to open, before it is opened. Empty, it
-// takes that back.
-func (w *Wheel) Opened(task, address string) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if task == w.task {
-		w.errand.open(address)
-	}
+// Opened notes the address the task asks to open, before it is opened.
+func (w *Wheel) Opened(task, address string) { w.follow(task, func(e *errand) { e.open(address) }) }
+
+// Returned notes that the task goes to a page of before, such as another tab's,
+// before it does. The page it is on does not lead there.
+func (w *Wheel) Returned(task string) { w.follow(task, func(e *errand) { e.chosen = true }) }
+
+// Visited notes where Claude's page is after a call of the task's.
+func (w *Wheel) Visited(task, address string) {
+	w.follow(task, func(e *errand) { e.stay(address) })
 }
 
-// Visited notes where Claude's page is after a call of the task's. A sign-in
-// provider it only went on to was not asked for.
-func (w *Wheel) Visited(task, address string) {
+func (w *Wheel) follow(task string, note func(*errand)) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if task == w.task {
-		w.errand.goOn(address)
-		w.errand.opening = false
+		note(&w.errand)
 	}
 }
 
@@ -473,7 +474,7 @@ func (w *Wheel) Ask(ctx context.Context, task string) (string, error) {
 	if err := w.whose(task); err != nil {
 		return "", err
 	}
-	w.link, w.handed = link{id: rand.Text(), url: address, target: target, asked: w.errand.asked(address), at: w.now()}, false
+	w.link, w.handed = link{id: rand.Text(), url: address, target: target, asked: w.errand.askedAt(address), at: w.now()}, false
 	return w.link.id, nil
 }
 
@@ -603,7 +604,7 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 	if typed == "" && !byLink {
 		address, target = w.claudes(ctx)
 		w.mu.Lock()
-		asked = w.errand.asked(address)
+		asked = w.errand.askedAt(address)
 		w.mu.Unlock()
 	}
 	if err := w.closeClean(ctx); err != nil {
