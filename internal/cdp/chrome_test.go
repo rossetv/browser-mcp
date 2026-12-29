@@ -86,9 +86,7 @@ func startChrome(bin string) (url string, stop func(), err error) {
 		return "", nil, err
 	}
 	found := make(chan string, 1)
-	drained := make(chan struct{})
 	go func() {
-		defer close(drained)
 		lines := bufio.NewScanner(stderr)
 		for lines.Scan() {
 			if u, ok := strings.CutPrefix(lines.Text(), "DevTools listening on "); ok {
@@ -96,6 +94,13 @@ func startChrome(bin string) (url string, stop func(), err error) {
 			}
 		}
 		_, _ = io.Copy(io.Discard, stderr)
+	}()
+	// The end of the output is no sign that it has gone: what Chrome started, such
+	// as its updater, holds that open for minutes.
+	exited := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(exited)
 	}()
 	stop = func() {
 		// Asked to close, Chrome takes its own temporary folder with it; a
@@ -107,13 +112,12 @@ func startChrome(bin string) (url string, stop func(), err error) {
 			defer c.Close()
 		}
 		select {
-		case <-drained:
+		case <-exited:
 		case <-ctx.Done():
 			_ = cmd.Process.Signal(syscall.SIGTERM)
 		}
 		kill := time.AfterFunc(15*time.Second, func() { _ = cmd.Process.Kill() })
-		<-drained
-		_ = cmd.Wait()
+		<-exited
 		kill.Stop()
 		// A helper process may still be writing as the browser leaves.
 		for range 50 {
@@ -126,7 +130,7 @@ func startChrome(bin string) (url string, stop func(), err error) {
 	select {
 	case url = <-found:
 		return url, stop, nil
-	case <-drained:
+	case <-exited:
 	case <-time.After(60 * time.Second):
 	}
 	stop()

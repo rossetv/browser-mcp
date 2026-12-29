@@ -359,3 +359,53 @@ func TestHandlerTooFarBehindLosesTheConnection(t *testing.T) {
 		t.Fatal("still connected")
 	}
 }
+
+func TestACrashedTargetAnswersAtOnceUntilItLoadsAgain(t *testing.T) {
+	f := newFake(t)
+	c, ctx := dial(t, f.url, cdp.Options{})
+	f.attach("S1", "T1", "page", false)
+	s, err := c.Session(ctx, "T1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := make(chan error, 1)
+	go func() { waiting <- s.Call(ctx, "Test.hang", nil, nil) }()
+	f.next(t, "Test.hang")
+	f.send(map[string]any{"method": "Inspector.targetCrashed", "sessionId": "S1", "params": map[string]any{}})
+	if err := <-waiting; !errors.Is(err, cdp.ErrCrashed) {
+		t.Errorf("the call under way: %v", err)
+	}
+	// It would be done once the page is back, which nobody asked for then.
+	if err := s.Call(ctx, "Test.act", nil, nil); !errors.Is(err, cdp.ErrCrashed) {
+		t.Errorf("a new call: %v", err)
+	}
+	if err := s.Navigate(ctx, "https://harbourstays.example/"); err != nil {
+		t.Fatal(err)
+	}
+	if _, seen := f.next(t, "Page.navigate"); slices.Contains(seen, "S1 Test.act") {
+		t.Error("a call was sent to a crashed page")
+	}
+	if err := s.Call(ctx, "Test.act", nil, nil); err != nil {
+		t.Errorf("once it is back: %v", err)
+	}
+}
+
+func TestAFailedTargetIsForgottenOnceItIsGone(t *testing.T) {
+	broken := errors.New("broken")
+	f := newFake(t)
+	c, ctx := dial(t, f.url, cdp.Options{Setup: func(context.Context, *cdp.Session) error { return broken }})
+	f.attach("S1", "T1", "page", true)
+	if _, err := c.Session(ctx, "T1"); !errors.Is(err, broken) {
+		t.Fatalf("Session: %v", err)
+	}
+	c.Keep([]cdp.TargetInfo{{TargetID: "T1"}})
+	if _, err := c.Session(ctx, "T1"); !errors.Is(err, broken) {
+		t.Errorf("one that is still there: %v", err)
+	}
+	c.Keep(nil)
+	short, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := c.Session(short, "T1"); !errors.Is(err, context.Canceled) {
+		t.Errorf("one that is gone: %v", err)
+	}
+}

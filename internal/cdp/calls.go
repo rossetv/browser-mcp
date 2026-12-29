@@ -83,7 +83,15 @@ func (s *Session) Navigate(ctx context.Context, url string) error {
 	if r.ErrorText != "" {
 		return fmt.Errorf("cdp: navigate: %s", r.ErrorText)
 	}
+	// The event that says so may come after the answer.
+	s.setCrashed(false)
 	return nil
+}
+
+// ClosePage closes the page as a person would: it may ask, with a dialog, whether
+// to leave it. CloseTarget never asks.
+func (s *Session) ClosePage(ctx context.Context) error {
+	return s.Call(ctx, "Page.close", nil, nil)
 }
 
 // Reload loads the page again.

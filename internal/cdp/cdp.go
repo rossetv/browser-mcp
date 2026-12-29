@@ -11,7 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +27,8 @@ var (
 	ErrClosed = errors.New("cdp: connection closed")
 	// ErrDetached ends the calls on a session whose target is gone.
 	ErrDetached = errors.New("cdp: target detached")
+	// ErrCrashed ends the calls that a crashed target would never answer.
+	ErrCrashed = errors.New("cdp: target crashed")
 	// ErrRefused is the answer to a method this client never sends.
 	ErrRefused = errors.New("cdp: method refused")
 	// ErrTooLarge is the answer in place of one that would not fit in memory.
@@ -81,6 +85,46 @@ type Session struct {
 	parent *Session
 	gone   chan struct{} // closed when the target is detached
 	ready  chan struct{} // closed when setup is over
+	// crashed is closed while the target has no process, and replaced once a load
+	// gave it another. c.mu guards the field.
+	crashed chan struct{}
+}
+
+// Gone is closed when the target is detached, as when a page has closed.
+func (s *Session) Gone() <-chan struct{} { return s.gone }
+
+// Crashed says the target crashed, and has not loaded a page since.
+func (s *Session) Crashed() bool {
+	select {
+	case <-s.crash():
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Session) crash() chan struct{} {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	return s.crashed
+}
+
+// setCrashed notes that a target crashed, or that it runs again.
+func (s *Session) setCrashed(is bool) {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	was := false
+	select {
+	case <-s.crashed:
+		was = true
+	default:
+	}
+	switch {
+	case is && !was:
+		close(s.crashed)
+	case was && !is:
+		s.crashed = make(chan struct{})
+	}
 }
 
 // Conn is a connection to Chrome.
@@ -139,7 +183,7 @@ func Dial(ctx context.Context, url string, opts Options) (*Conn, error) {
 		changed:  make(chan struct{}),
 	}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
-	c.browser = &Session{c: c}
+	c.browser = &Session{c: c, crashed: make(chan struct{})}
 	go c.read()
 	go c.dispatch()
 
@@ -196,6 +240,16 @@ func (c *Conn) Session(ctx context.Context, targetID string) (*Session, error) {
 	}
 }
 
+// Keep forgets the targets that failed and are not among these, which are all
+// there are. No call to Session may be under way for one that is not.
+func (c *Conn) Keep(targets []TargetInfo) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	maps.DeleteFunc(c.failed, func(id string, _ error) bool {
+		return !slices.ContainsFunc(targets, func(t TargetInfo) bool { return t.TargetID == id })
+	})
+}
+
 // settle waits until no page is still being set up.
 func (c *Conn) settle(ctx context.Context) error {
 	for {
@@ -232,6 +286,11 @@ func (s *Session) Call(ctx context.Context, method string, params, result any) e
 		return fmt.Errorf("%w: %s", ErrRefused, method)
 	}
 	c := s.c
+	// A nil channel never ends a wait.
+	var crashed chan struct{}
+	if !answeredByChrome(method) {
+		crashed = s.crash()
+	}
 	m := message{SessionID: s.id, Method: method}
 	if params != nil {
 		b, err := json.Marshal(params)
@@ -257,6 +316,8 @@ func (s *Session) Call(ctx context.Context, method string, params, result any) e
 		return ctx.Err()
 	case <-s.gone:
 		return ErrDetached
+	case <-crashed:
+		return ErrCrashed
 	default:
 	}
 	b, err := json.Marshal(m)
@@ -290,6 +351,8 @@ func (s *Session) Call(ctx context.Context, method string, params, result any) e
 		return ctx.Err()
 	case <-s.gone:
 		return ErrDetached
+	case <-crashed:
+		return ErrCrashed
 	case <-c.ctx.Done():
 		return c.closedErr()
 	}
@@ -301,6 +364,19 @@ func refused(method string) bool {
 		return true
 	case "Runtime":
 		return method != "Runtime.callFunctionOn" && method != "Runtime.runIfWaitingForDebugger"
+	}
+	return false
+}
+
+// answeredByChrome says a method needs nothing of the page's own process.
+func answeredByChrome(method string) bool {
+	switch domain, _, _ := strings.Cut(method, "."); domain {
+	case "Target", "Fetch":
+		return true
+	}
+	switch method {
+	case "Page.navigate", "Page.close", "Page.getNavigationHistory", "Page.handleJavaScriptDialog":
+		return true
 	}
 	return false
 }
@@ -384,6 +460,10 @@ func (c *Conn) read() {
 			c.attached(s, m.Params)
 		case "Target.detachedFromTarget":
 			c.detached(m.Params)
+		case "Inspector.targetCrashed":
+			s.setCrashed(true)
+		case "Page.frameNavigated":
+			s.setCrashed(false)
 		}
 		if c.opts.Events == nil {
 			continue
@@ -420,6 +500,7 @@ func (c *Conn) attached(parent *Session, params json.RawMessage) {
 		id:      p.SessionID,
 		parent:  parent,
 		gone:    make(chan struct{}),
+		crashed: make(chan struct{}),
 		ready:   make(chan struct{}),
 	}
 	c.mu.Lock()
