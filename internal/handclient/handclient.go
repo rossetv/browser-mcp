@@ -20,7 +20,7 @@ import (
 )
 
 // A cut of Claude's relay waits for Chrome and may restart it, which takes
-// about 18 s at worst.
+// about 21 s at worst.
 const callLimit = 30 * time.Second
 
 var _ wheel.Hand = (*Client)(nil)
