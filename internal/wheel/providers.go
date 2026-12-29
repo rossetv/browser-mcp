@@ -84,6 +84,15 @@ func provider(site string) (name string, known bool) {
 	return name + ".", false
 }
 
+// loadsAs is what a site is known to load by: a known provider's stand for one
+// another, and any other for itself, as a mistyped ending may be nobody's.
+func loadsAs(site string) string {
+	if of, known := provider(site); known {
+		return of
+	}
+	return site
+}
+
 func ofProvider(sites []string, name string) bool {
 	return slices.ContainsFunc(sites, func(site string) bool { of, _ := provider(site); return of == name })
 }

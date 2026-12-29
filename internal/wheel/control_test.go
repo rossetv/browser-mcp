@@ -101,19 +101,21 @@ func TestASiteIsAddedUnlessItsPagesOnlyFailed(t *testing.T) {
 		restart bool // of the gate, before the last screen
 		adds    []string
 	}{
-		"failed":                       {typed: "typo.example", screens: []screen{{"https://typo.example/", false}}},
-		"failed, then a new tab":       {typed: "typo.example", screens: []screen{{"https://typo.example/", false}, {"chrome://newtab/", false}}},
-		"failed, then one not known":   {typed: "typo.example", screens: []screen{{"https://typo.example/", false}, {}}},
-		"failed, then another":         {typed: "typo.example", screens: []screen{{"https://typo.example/", false}, {shop, true}}, adds: []string{"harbourstays.example"}},
-		"a provider's, all failed":     {typed: "office.com", screens: []screen{{"https://www.office.com/", false}, {microsoft, false}}},
-		"failed, then loaded":          {typed: "harbourstays.example", screens: []screen{{shop, false}, {shop, true}}, adds: []string{"harbourstays.example"}},
-		"loaded, then failed":          {typed: "harbourstays.example", screens: []screen{{shop, true}, {shop, false}}, adds: []string{"harbourstays.example"}},
-		"signed in, then failed":       {typed: "office.com", screens: []screen{{microsoft, true}, {"https://www.office.com/", false}}, adds: office},
-		"signed in, then another's":    {typed: "office.com", screens: []screen{{microsoft, true}, {"https://harbour.sharepoint.com/", false}}, adds: []string{"microsoftonline.com", "office.com", "sharepoint.com"}},
-		"still loading":                {typed: "harbourstays.example", screens: []screen{{}}, adds: []string{"harbourstays.example"}},
-		"loading over a failed other":  {typed: "harbourstays.example", screens: []screen{{"https://typo.example/", false}}, adds: []string{"harbourstays.example"}},
-		"loaded before they took over": {typed: "harbourstays.example", before: shop, screens: []screen{{shop, false}}, adds: []string{"harbourstays.example"}},
-		"loaded before a restart":      {typed: "office.com", screens: []screen{{microsoft, true}, {"https://www.office.com/", false}}, restart: true, adds: office},
+		"failed":                         {typed: "typo.example", screens: []screen{{"https://typo.example/", false}}},
+		"failed, then a new tab":         {typed: "typo.example", screens: []screen{{"https://typo.example/", false}, {"chrome://newtab/", false}}},
+		"failed, then one not known":     {typed: "typo.example", screens: []screen{{"https://typo.example/", false}, {}}},
+		"failed, then another":           {typed: "typo.example", screens: []screen{{"https://typo.example/", false}, {shop, true}}, adds: []string{"harbourstays.example"}},
+		"failed, of a loaded one's name": {typed: "bayrooms.con", screens: []screen{{"https://bayrooms.com/", true}, {"https://bayrooms.con/", false}}},
+		"led on to another ending":       {typed: "airbnb.com", screens: []screen{{"https://www.airbnb.ie/", true}}, adds: []string{"airbnb.com", "airbnb.ie"}},
+		"a provider's, all failed":       {typed: "office.com", screens: []screen{{"https://www.office.com/", false}, {microsoft, false}}},
+		"failed, then loaded":            {typed: "harbourstays.example", screens: []screen{{shop, false}, {shop, true}}, adds: []string{"harbourstays.example"}},
+		"loaded, then failed":            {typed: "harbourstays.example", screens: []screen{{shop, true}, {shop, false}}, adds: []string{"harbourstays.example"}},
+		"signed in, then failed":         {typed: "office.com", screens: []screen{{microsoft, true}, {"https://www.office.com/", false}}, adds: office},
+		"signed in, then another's":      {typed: "office.com", screens: []screen{{microsoft, true}, {"https://harbour.sharepoint.com/", false}}, adds: []string{"microsoftonline.com", "office.com", "sharepoint.com"}},
+		"still loading":                  {typed: "harbourstays.example", screens: []screen{{}}, adds: []string{"harbourstays.example"}},
+		"loading over a failed other":    {typed: "harbourstays.example", screens: []screen{{"https://typo.example/", false}}, adds: []string{"harbourstays.example"}},
+		"loaded before they took over":   {typed: "harbourstays.example", before: shop, screens: []screen{{shop, false}}, adds: []string{"harbourstays.example"}},
+		"loaded before a restart":        {typed: "office.com", screens: []screen{{microsoft, true}, {"https://www.office.com/", false}}, restart: true, adds: office},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)

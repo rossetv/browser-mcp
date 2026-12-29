@@ -117,7 +117,7 @@ type Wheel struct {
 	sites  []string
 	asked  []string // the sites a hand-back adds besides the one on screen
 	failed bool
-	// loads says, by provider, whether a page was seen to load since the person took
+	// loads says, by loadsAs, whether a page was seen to load since the person took
 	// over, or only to fail. It is nil after a restart, when nobody can tell.
 	loads map[string]bool
 
@@ -227,13 +227,12 @@ func (w *Wheel) Added(site string) bool {
 
 func (w *Wheel) adds(screen *wire.Page) []string {
 	if screen != nil && w.loads != nil {
-		of, _ := provider(siteOf(screen.URL))
+		of := loadsAs(siteOf(screen.URL))
 		w.loads[of] = w.loads[of] || screen.Loaded
 	}
 	adds := []string{}
 	add := func(site string) {
-		of, _ := provider(site)
-		loaded, known := w.loads[of]
+		loaded, known := w.loads[loadsAs(site)]
 		if site != "" && (loaded || !known) && !slices.Contains(w.sites, site) && !slices.Contains(adds, site) {
 			adds = append(adds, site)
 		}
@@ -632,8 +631,7 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 
 	loads := map[string]bool{}
 	if s, err := w.hand.State(ctx); err == nil && s.Page != nil && s.Page.Loaded {
-		of, _ := provider(siteOf(s.Page.URL))
-		loads[of] = true
+		loads[loadsAs(siteOf(s.Page.URL))] = true
 	}
 	if err := w.cut(ctx, wire.HolderPerson, asked); err != nil {
 		return w.fail(err)
