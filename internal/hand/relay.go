@@ -1,12 +1,15 @@
 package hand
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/coder/websocket"
@@ -14,51 +17,166 @@ import (
 
 // relay is one connection of Claude's to Chrome. h.mu guards it.
 type relay struct {
-	dead  bool
-	conns []net.Conn // the sockets to the gate and to Chrome
+	closed       bool     // nothing more from the client is passed on
+	gate, chrome net.Conn // the sockets to the gate and to Chrome
+	// pending counts, by id, the commands Chrome was sent and has not answered;
+	// each may still take effect.
+	pending map[string]int
+	over    chan struct{} // closed once no more answers can come
 }
 
 var errCut = errors.New("claude is out")
 
-// setClaude lets Claude in or puts it out. When it returns with in false, both
-// sockets of the relay are closed: Close waits for reads and writes under way.
+// setClaude lets Claude in or puts it out. When it returns with in false,
+// nothing Claude sent can still take effect.
 func (h *hand) setClaude(in bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.in = in
+	// A second call must not answer before the cut under way is done.
+	h.turn.Lock()
+	defer h.turn.Unlock()
 	if !in {
-		h.cutLocked()
-	}
-}
-
-func (h *hand) cutLocked() {
-	if h.relay == nil {
+		h.cut()
 		return
 	}
-	h.relay.dead = true
-	for _, c := range h.relay.conns {
-		abort(c)
-	}
-	h.relay = nil
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.in = true
 }
 
-// abort closes c and drops what is still waiting to be sent on it.
+// cut shuts the client off at once and waits for Chrome to answer what it was
+// sent. Chrome also carries out commands it has read after their socket is
+// closed, so one with a command left unanswered has to be ended.
+func (h *hand) cut() {
+	waiting := h.shut()
+
+	ctx, cancel := context.WithTimeout(context.Background(), h.cutWait)
+	defer cancel()
+	for _, r := range waiting {
+		select {
+		case <-r.over:
+		case <-ctx.Done():
+		}
+	}
+
+	h.mu.Lock()
+	// Those still listed have a command unanswered.
+	missing := len(h.relays) > 0
+	for r := range h.relays {
+		h.finishLocked(r)
+	}
+	h.mu.Unlock()
+	if !missing {
+		return
+	}
+	h.Log.Warn("Chrome left commands unanswered and is restarted")
+	ended := make(chan struct{})
+	h.restart <- ended
+	<-ended
+	h.chromeGone()
+}
+
+// shut puts Claude out and gives the relays that still have an answer to come.
+func (h *hand) shut() []*relay {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.in = false
+	for r := range h.relays {
+		h.stopLocked(r)
+	}
+	return slices.Collect(maps.Keys(h.relays))
+}
+
+// chromeGone drops every relay: what Chrome had not done, it never will.
+func (h *hand) chromeGone() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for r := range h.relays {
+		clear(r.pending)
+		h.finishLocked(r)
+	}
+}
+
+// stopLocked ends the client's part: its socket is closed and nothing more of
+// its is passed on. Chrome's stays open while an answer is still to come.
+func (h *hand) stopLocked(r *relay) {
+	r.closed = true
+	abort(r.gate)
+	if h.relay == r {
+		h.relay = nil
+	}
+	if len(r.pending) == 0 {
+		h.finishLocked(r)
+	}
+}
+
+// finishLocked closes both sockets. A relay with a command unanswered stays
+// listed, for the next cut to find.
+func (h *hand) finishLocked(r *relay) {
+	r.closed = true
+	abort(r.gate)
+	abort(r.chrome)
+	if h.relay == r {
+		h.relay = nil
+	}
+	if len(r.pending) == 0 {
+		delete(h.relays, r)
+	}
+	select {
+	case <-r.over:
+	default:
+		close(r.over)
+	}
+}
+
+func (h *hand) stop(r *relay) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.stopLocked(r)
+}
+
+// passOn counts a command that is about to be complete, and refuses it once the
+// client is shut off.
+func (h *hand) passOn(r *relay, id string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if r.closed {
+		return false
+	}
+	r.pending[id]++
+	return true
+}
+
+func (h *hand) answered(r *relay, id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if r.pending[id]--; r.pending[id] <= 0 {
+		delete(r.pending, id)
+	}
+	if r.closed && len(r.pending) == 0 {
+		h.finishLocked(r)
+	}
+}
+
+// abort closes c, if there is one, and drops what is still waiting to be sent.
 func abort(c net.Conn) {
+	if c == nil {
+		return
+	}
 	if l, ok := c.(interface{ SetLinger(int) error }); ok {
 		_ = l.SetLinger(0)
 	}
 	_ = c.Close()
 }
 
-// adopt puts c under the cut. It closes c when the relay is already cut.
+// adopt puts Chrome's socket under the cut. It closes it when the client is
+// already shut off.
 func (h *hand) adopt(r *relay, c net.Conn) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if r.dead {
+	if r.closed {
 		abort(c)
 		return false
 	}
-	r.conns = append(r.conns, c)
+	r.chrome = c
 	return true
 }
 
@@ -69,15 +187,14 @@ func (h *hand) getCDP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "refused", http.StatusConflict)
 		return
 	}
-	r := &relay{}
+	r := &relay{pending: map[string]int{}, over: make(chan struct{})}
 	h.relay = r
+	h.relays[r] = struct{}{}
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if h.relay == r {
-			h.cutLocked()
-		}
+		h.finishLocked(r)
 	}()
 
 	chrome, err := h.dialChrome(req.Context(), r)
@@ -88,12 +205,12 @@ func (h *hand) getCDP(w http.ResponseWriter, req *http.Request) {
 	defer func() { _ = chrome.CloseNow() }()
 
 	h.mu.Lock()
-	if r.dead {
+	if r.closed {
 		h.mu.Unlock()
 		http.Error(w, "refused", http.StatusConflict)
 		return
 	}
-	r.conns = append(r.conns, req.Context().Value(connKey{}).(net.Conn))
+	r.gate = req.Context().Value(connKey{}).(net.Conn)
 	h.mu.Unlock()
 
 	gate, err := websocket.Accept(w, req, nil)
@@ -103,29 +220,100 @@ func (h *hand) getCDP(w http.ResponseWriter, req *http.Request) {
 	defer func() { _ = gate.CloseNow() }()
 	gate.SetReadLimit(-1)
 
-	done := make(chan struct{}, 2)
-	go func() { pump(req.Context(), chrome, gate); done <- struct{}{} }()
-	go func() { pump(req.Context(), gate, chrome); done <- struct{}{} }()
-	<-done
+	// Chrome is read on after the client has gone, until it has answered all.
+	ctx := context.WithoutCancel(req.Context())
+	go func() {
+		h.toChrome(ctx, r, chrome, gate)
+		h.stop(r)
+	}()
+	h.toGate(ctx, r, gate, chrome)
 }
 
-func pump(ctx context.Context, to, from *websocket.Conn) {
+// toChrome passes the client's commands on.
+func (h *hand) toChrome(ctx context.Context, r *relay, chrome, gate *websocket.Conn) {
 	for {
-		kind, in, err := from.Reader(ctx)
+		kind, in, err := gate.Reader(ctx)
 		if err != nil {
 			return
 		}
-		out, err := to.Writer(ctx, kind)
+		head, id, err := peekID(in)
+		// A command whose id is not found could not be waited for.
+		if err != nil || id == "" {
+			return
+		}
+		out, err := chrome.Writer(ctx, kind)
 		if err != nil {
+			return
+		}
+		if _, err := out.Write(head); err != nil {
 			return
 		}
 		if _, err := io.Copy(out, in); err != nil {
+			return
+		}
+		// Chrome runs a message only once its end is there, which Close sends.
+		if !h.passOn(r, id) {
 			return
 		}
 		if err := out.Close(); err != nil {
 			return
 		}
 	}
+}
+
+// toGate reads all Chrome says, counting the answers, and passes it on for as
+// long as the client takes it.
+func (h *hand) toGate(ctx context.Context, r *relay, gate, chrome *websocket.Conn) {
+	open := true
+	for {
+		kind, in, err := chrome.Reader(ctx)
+		if err != nil {
+			return
+		}
+		head, id, err := peekID(in)
+		if err != nil {
+			return
+		}
+		if id != "" {
+			h.answered(r, id)
+		}
+		if open && forward(ctx, gate, kind, head, in) != nil {
+			open = false
+			h.stop(r)
+		}
+		if _, err := io.Copy(io.Discard, in); err != nil {
+			return
+		}
+	}
+}
+
+func forward(ctx context.Context, to *websocket.Conn, kind websocket.MessageType, head []byte, rest io.Reader) error {
+	out, err := to.Writer(ctx, kind)
+	if err != nil {
+		return err
+	}
+	if _, err := out.Write(head); err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, rest); err != nil {
+		return err
+	}
+	return out.Close()
+}
+
+// peekID reads the start of a message. A command and its answer both begin with
+// their id, as Chrome and our client write them; id is empty for anything else.
+func peekID(in io.Reader) (head []byte, id string, err error) {
+	head = make([]byte, 32)
+	n, err := io.ReadFull(in, head)
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		err = nil
+	}
+	head = head[:n]
+	if rest, ok := bytes.CutPrefix(head, []byte(`{"id":`)); ok {
+		id = string(rest[:len(rest)-len(bytes.TrimLeft(rest, "0123456789"))])
+	}
+	return head, id, err
 }
 
 // dialChrome opens a connection to Chrome's browser endpoint, under r's cut.

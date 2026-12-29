@@ -112,7 +112,7 @@ func serve(t *testing.T, o Options) served {
 	s := h.server(context.Background())
 	go func() { _ = s.Serve(listener) }()
 	t.Cleanup(func() {
-		h.setClaude(false)
+		h.chromeGone()
 		_ = s.Close()
 		_ = native.Close()
 	})
@@ -181,7 +181,8 @@ func TestCutStopsBytesInFlightBothWays(t *testing.T) {
 	big := make([]byte, 32<<20)
 	var writers sync.WaitGroup
 	writers.Go(func() { _ = browser.Write(ctx, websocket.MessageText, big) })
-	writers.Go(func() { _ = gate.Write(ctx, websocket.MessageText, big) })
+	command := append([]byte(`{"id":1,`), big...)
+	writers.Go(func() { _ = gate.Write(ctx, websocket.MessageText, command) })
 	defer writers.Wait()
 	begin := func(c *websocket.Conn) io.Reader {
 		_, r, err := c.Reader(ctx)
@@ -209,21 +210,54 @@ func TestCutStopsBytesInFlightBothWays(t *testing.T) {
 }
 
 func TestCutAndNewRelayRacing(t *testing.T) {
-	s := serve(t, Options{CDPAddr: newFakeChrome(t).addr})
+	chrome := newFakeChrome(t)
+	s := serve(t, Options{CDPAddr: chrome.addr, cutWait: 10 * time.Millisecond})
+	// Chrome answers the first relay in two, so cuts end both ways, and this
+	// stands in for the supervisor when one asks for a restart.
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for n := 0; ; {
+			select {
+			case <-stop:
+				return
+			case ended := <-s.restart:
+				close(ended)
+			case c := <-chrome.conns:
+				if n++; n%2 == 0 {
+					go func() {
+						for {
+							_, b, err := c.Read(context.Background())
+							if err != nil || c.Write(context.Background(), websocket.MessageText, b) != nil {
+								return
+							}
+						}
+					}()
+				}
+			}
+		}
+	}()
 	for range 100 {
 		s.claude(true)
 		dialled := make(chan *websocket.Conn, 1)
 		go func() {
-			c, _, _ := s.dial("/cdp")
+			c, _, err := s.dial("/cdp")
+			if err == nil {
+				_ = c.Write(context.Background(), websocket.MessageText, []byte(`{"id":1}`))
+			}
 			dialled <- c
 		}()
 		s.claude(false)
 		if c := <-dialled; c != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), patience)
-			_, _, err := c.Read(ctx)
+			var err error
+			// The answer may have come through before the cut.
+			for err == nil {
+				_, _, err = c.Read(ctx)
+			}
 			alive := ctx.Err() != nil
 			cancel()
-			if err == nil || alive {
+			if alive {
 				t.Fatalf("a relay outlived the cut: %v", err)
 			}
 		}

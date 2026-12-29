@@ -171,6 +171,9 @@ func (h *hand) chromeProcess() process {
 				}
 			}
 		},
-		ended: func() { h.setChrome(wire.ChromeDown, "") },
+		ended: func() {
+			h.chromeGone()
+			h.setChrome(wire.ChromeDown, "")
+		},
 	}
 }

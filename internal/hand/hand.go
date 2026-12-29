@@ -39,8 +39,8 @@ type Options struct {
 	ChromeDir string
 	Log       *slog.Logger
 
-	orderWait, stopWait, poll, retry time.Duration
-	listening                        func(net.Addr) // tests learn the port from it
+	orderWait, stopWait, poll, retry, cutWait time.Duration
+	listening                                 func(net.Addr) // tests learn the port from it
 }
 
 func (o Options) withDefaults() Options {
@@ -71,6 +71,7 @@ func (o Options) withDefaults() Options {
 		{&o.stopWait, 15 * time.Second},
 		{&o.poll, 5 * time.Second},
 		{&o.retry, time.Second},
+		{&o.cutWait, 3 * time.Second},
 	} {
 		if *d.field == 0 {
 			*d.field = d.value
@@ -85,9 +86,12 @@ func (o Options) withDefaults() Options {
 type hand struct {
 	Options
 
-	mu      sync.Mutex
-	in      bool   // whether Claude may reach Chrome; false at every start
-	relay   *relay // Claude's connection, at most one
+	mu    sync.Mutex
+	in    bool   // whether Claude may reach Chrome; false at every start
+	relay *relay // Claude's connection, at most one
+	// relays also holds those whose client has gone with an answer to come.
+	relays  map[*relay]struct{}
+	turn    sync.Mutex // one change of in at a time
 	chrome  wire.Chrome
 	version string
 	page    *wire.Page
@@ -105,6 +109,7 @@ func newHand(o Options) *hand {
 		Options: o.withDefaults(),
 		chrome:  wire.ChromeGetting,
 		watch:   map[chan struct{}]struct{}{},
+		relays:  map[*relay]struct{}{},
 		restart: make(chan chan struct{}),
 	}
 }
@@ -158,7 +163,7 @@ func Run(ctx context.Context, o Options) error {
 	case err = <-served:
 		stop()
 	}
-	h.setClaude(false)
+	h.shut() // without a wait: Chrome is ending
 	<-chromeEnded
 	endScreen()
 	screens.Wait()
