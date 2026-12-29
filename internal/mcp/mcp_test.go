@@ -152,7 +152,7 @@ func (hand) Restart(context.Context) error                { return nil }
 func (hand) Up(context.Context) error                     { return nil }
 func (hand) Open(context.Context, wire.OpenRequest) error { return nil }
 func (hand) State(context.Context) (wire.State, error) {
-	return wire.State{Page: &wire.Page{URL: "https://harbourstays.example/"}}, nil
+	return wire.State{Page: &wire.Page{URL: "https://harbourstays.example/", Loaded: true}}, nil
 }
 
 type rig struct {
@@ -611,7 +611,7 @@ func TestTheSiteThatAskPersonNamesIsWhatAHandBackAdds(t *testing.T) {
 		if err := r.wheel.Hello(context.Background(), "page", ask); err != nil || !r.wheel.Mine("page") {
 			t.Fatalf("the link did not give control: %v", err)
 		}
-		if got := r.wheel.View("page", &wire.Page{URL: provider}).Adds; !slices.Equal(got, adds) {
+		if got := r.wheel.View("page", &wire.Page{URL: provider, Loaded: true}).Adds; !slices.Equal(got, adds) {
 			t.Errorf("%s: Adds = %q, want %q", site, got, adds)
 		}
 	}

@@ -117,6 +117,8 @@ type Wheel struct {
 	sites  []string
 	asked  []string // the sites a hand-back adds besides the one on screen
 	failed bool
+	// seen are the sites that a page was loaded of while the person has control.
+	seen map[string]bool
 
 	page      string // the person's page in control
 	connected map[string]int
@@ -140,7 +142,7 @@ func New(path string, hand Hand, drive Drive, now func() time.Time) *Wheel {
 	w := &Wheel{
 		path: path, hand: hand, drive: drive, now: now, settle: settleLimit,
 		holder: s.Holder, asked: s.Asked, sites: s.Sites, before: lastUse(path),
-		connected: map[string]int{}, calls: map[*call]struct{}{}, changed: make(chan struct{}),
+		connected: map[string]int{}, calls: map[*call]struct{}{}, seen: map[string]bool{}, changed: make(chan struct{}),
 	}
 	if w.holder == wire.HolderPerson {
 		w.touched = now()
@@ -229,11 +231,24 @@ func (w *Wheel) adds(screen *wire.Page) []string {
 			adds = append(adds, site)
 		}
 	}
+	// A page that did not load gives nothing to go on with, unless its site did before.
+	broken := ""
+	if screen != nil {
+		here := siteOf(screen.URL)
+		if screen.Loaded {
+			w.seen[here] = true
+		}
+		if !w.seen[here] {
+			broken, _ = provider(here)
+		}
+	}
 	for _, site := range w.asked {
-		add(site)
+		if of, _ := provider(site); of != broken {
+			add(site)
+		}
 	}
 	// A pop-up window is mostly a sign-in or a payment of the page behind it.
-	if screen != nil && !screen.Window {
+	if screen != nil && !screen.Window && broken == "" {
 		add(onScreen(screen.URL, w.asked))
 	}
 	return adds
@@ -626,7 +641,7 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 	}
 	w.mu.Lock()
 	w.holder, w.moving, w.failed = wire.HolderPerson, "", false
-	w.asked, w.page, w.touched = asked, page, w.now()
+	w.asked, w.page, w.touched, w.seen = asked, page, w.now(), map[string]bool{}
 	w.link, w.handed = link{}, false
 	w.signal()
 	w.mu.Unlock()

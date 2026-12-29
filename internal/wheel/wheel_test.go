@@ -42,6 +42,7 @@ type fake struct {
 	url    string // Claude's page
 	target string // and its tab
 	screen string // the page in front
+	broken bool   // which did not load
 }
 
 func (f *fake) do(name, what string) error {
@@ -81,7 +82,7 @@ func (f *fake) State(context.Context) (wire.State, error) {
 	defer f.mu.Unlock()
 	s := wire.State{}
 	if f.screen != "" {
-		s.Page = &wire.Page{URL: f.screen, Target: "T1"}
+		s.Page = &wire.Page{URL: f.screen, Target: "T1", Loaded: !f.broken}
 	}
 	return s, f.fails["state"]
 }
@@ -590,7 +591,7 @@ func TestSitesAddedByAHandBack(t *testing.T) {
 			}
 			var page *wire.Page
 			if x.screen != "" {
-				page = &wire.Page{URL: x.screen}
+				page = &wire.Page{URL: x.screen, Loaded: true}
 			}
 			if got := r.View("p1", page).Adds; got == nil || !slices.Equal(got, x.adds) {
 				t.Errorf("Adds = %#v, want %q", got, x.adds)

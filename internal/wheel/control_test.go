@@ -40,7 +40,7 @@ func TestATabOpenedByAPageIsAddedAndAPopUpWindowIsNot(t *testing.T) {
 			r.hand = popping{r.f, x.window}
 			r.take("harbourstays.example")
 			r.f.screen = x.screen
-			if got := r.View("p1", &wire.Page{URL: x.screen, Popup: true, Window: x.window}).Adds; !slices.Equal(got, x.adds) {
+			if got := r.View("p1", &wire.Page{URL: x.screen, Popup: true, Window: x.window, Loaded: true}).Adds; !slices.Equal(got, x.adds) {
 				t.Errorf("Adds = %q, want %q", got, x.adds)
 			}
 			r.must(r.Give(ctx, "p1"))
@@ -82,8 +82,37 @@ func TestAnAddressTypedInControlIsOpenedAndAdded(t *testing.T) {
 
 	r.must(r.Take(ctx, "p2", "gmail.com"))
 	want = []string{"gmail.com", "google.com"}
-	if got := r.View("p2", &wire.Page{URL: "https://mail.google.com/"}).Adds; !slices.Equal(got, want) {
+	if got := r.View("p2", &wire.Page{URL: "https://mail.google.com/", Loaded: true}).Adds; !slices.Equal(got, want) {
 		t.Errorf("Adds of a provider's other name = %q, want %q", got, want)
+	}
+}
+
+func TestASiteWhosePageDidNotLoadIsNotAdded(t *testing.T) {
+	r := newRig(t)
+	r.take("microsoft.com")
+	shows := func(address string, loaded bool) []string {
+		return r.View("p1", &wire.Page{URL: address, Loaded: loaded}).Adds
+	}
+	if got := shows("https://microsoft.com/", false); len(got) > 0 {
+		t.Errorf("Adds = %q", got)
+	}
+	// One that did load is not forgotten for a later page of it that does not.
+	want := []string{"microsoft.com", "microsoftonline.com"}
+	for _, loaded := range []bool{true, false} {
+		if got := shows("https://microsoft.com/", loaded); !slices.Equal(got, want) {
+			t.Errorf("loaded %v: Adds = %q, want %q", loaded, got, want)
+		}
+	}
+	// Nor is another site that was asked for.
+	if got := shows("https://bayrooms.example/", false); !slices.Equal(got, want) {
+		t.Errorf("Adds = %q, want %q", got, want)
+	}
+
+	r.must(r.Take(ctx, "p1", "typed.example"))
+	r.f.screen, r.f.broken = "https://typed.example/", true
+	r.must(r.Give(ctx, "p1"))
+	if len(r.sites) > 0 {
+		t.Errorf("sites added = %q", r.sites)
 	}
 }
 

@@ -38,7 +38,7 @@ func (r *rig) askFor(site string) {
 // given is what the page says a hand-back at an address adds, which must be what it then adds.
 func (r *rig) given(left string) []string {
 	r.t.Helper()
-	got := r.View("p1", &wire.Page{URL: left}).Adds
+	got := r.View("p1", &wire.Page{URL: left, Loaded: true}).Adds
 	r.f.screen = left
 	r.must(r.Give(ctx, "p1"))
 	if !slices.Equal(r.sites, got) && len(got) > 0 {
