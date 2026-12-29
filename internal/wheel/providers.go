@@ -10,21 +10,33 @@ import (
 	"browser-mcp/internal/view"
 )
 
-// providers are the sites of those who sign people in to other sites, each with
-// its provider. Not here: one that keeps to itself once signed in, as
-// icloud.com and youtube.com do.
+// providers are the sites that many pages lead to and that hold an account of
+// their own: of those who sign people in to other sites, each under its
+// provider's name with its short names, and of searches.
 var providers = map[string]string{
+	"a.co":                "amazon",
+	"amzn.eu":             "amazon",
+	"amzn.to":             "amazon",
 	"apple.com":           "apple",
+	"atlassian.com":       "atlassian",
 	"auth0.com":           "auth0",
+	"bing.com":            "bing",
+	"bitbucket.org":       "atlassian",
 	"cloud.microsoft":     "microsoft",
+	"discord.com":         "discord",
+	"dropbox.com":         "dropbox",
+	"duckduckgo.com":      "duckduckgo",
 	"facebook.com":        "facebook",
 	"fb.com":              "facebook",
 	"github.com":          "github",
+	"gitlab.com":          "gitlab",
 	"gmail.com":           "google",
 	"googlemail.com":      "google",
 	"hotmail.com":         "microsoft",
+	"instagram.com":       "instagram",
 	"linkedin.com":        "linkedin",
 	"live.com":            "microsoft",
+	"lnkd.in":             "linkedin",
 	"microsoft.com":       "microsoft",
 	"microsoft365.com":    "microsoft",
 	"microsoftonline.com": "microsoft",
@@ -33,82 +45,106 @@ var providers = map[string]string{
 	"okta.com":            "okta",
 	"onedrive.com":        "microsoft",
 	"outlook.com":         "microsoft",
+	"reddit.com":          "reddit",
 	"sharepoint.com":      "microsoft",
+	"slack.com":           "slack",
+	"spotify.com":         "spotify",
+	"steamcommunity.com":  "steam",
+	"tiktok.com":          "tiktok",
+	"trello.com":          "atlassian",
+	"twitch.tv":           "twitch",
 	"twitter.com":         "x",
 	"windows.net":         "microsoft",
 	"x.com":               "x",
 	"ymail.com":           "yahoo",
 }
 
-// provider is the provider a site is of, empty when it is of none.
-func provider(site string) string {
+// provider is the provider a site is of, and whether it is a known one. Any
+// other site is taken for its own.
+func provider(site string) (name string, known bool) {
 	// These have a site for each country.
 	for _, name := range []string{"amazon", "google", "yahoo"} {
 		if strings.HasPrefix(site, name+".") {
-			return name
+			return name, true
 		}
 	}
-	return providers[site]
+	if name, known = providers[site]; known {
+		return name, true
+	}
+	return site, false
 }
 
 func ofProvider(sites []string, name string) bool {
-	return slices.ContainsFunc(sites, func(site string) bool { return provider(site) == name })
+	return slices.ContainsFunc(sites, func(site string) bool { of, _ := provider(site); return of == name })
 }
 
 // How a provider's sign-in is known: by its host, by its path, which may come
 // after a version or X's "i", or by a request in its query.
 var (
-	signInHost = regexp.MustCompile(`(^|\.)(accounts|appleid|consent|idmsa|login|pay|payments)\.|(^|\.)(auth0|okta)\.com$`)
+	signInHost = regexp.MustCompile(`(^|\.)(accounts|appleid|consent|id|idmsa|login|a?pay(ments)?(-[^.]+)?|signin)\.|(^|\.)(auth0|okta)\.com$`)
 	signInPath = regexp.MustCompile(`^[^/]+(/i|/v[\d.]+)?/(checkpoint|consent|device(login)?|dialog|flow|login(\.php)?|` +
-		`oauth2?|privacy/consent|sessions?|signup|uas)(/|$)|(^|\.)amazon\.[^/]+(/-/[^/]+)?/(ap|ax)/|^github\.com/apps/`)
+		`oauth2?|openid|privacy/consent|sessions?|signin|signup|uas)(/|$)|/authorize(/|$)|/(accounts?|users)/(login|sign_?in)$|` +
+		`(^|\.)amazon\.[^/]+(/-/[^/]+)?/(ap|ax)/|^github\.com/apps/`)
 	signInQuery = []string{"client_id", "oauth_token", "samlrequest"}
 
 	// frontDoor is where somebody goes to sign in to the provider itself.
-	frontDoor = regexp.MustCompile(`^[^/]+/((i/flow/)?login)?$`)
+	frontDoor = regexp.MustCompile(`^[^/]+/((i/flow/|uas/|accounts/)?login|login\.php|signin|users/sign_in)?$|\.okta\.com/app/userhome$`)
 
 	searches = regexp.MustCompile(`^(www\.)?google\.[^/]+/(search|url)$|(^|\.)(bing|duckduckgo|search\.yahoo)\.com/`)
 )
 
-// place is an address's host and path, as a site reads them, and whether its
-// query makes a request to sign in, with where that returns to. It is not ok for
+// place is an address's host and path, as a site reads them, and what its query
+// holds of signInQuery and redirect_uri, by names in lower case. It is not ok for
 // an address that cannot be read.
-func place(address string) (host, at string, asks bool, returns string, ok bool) {
+func place(address string) (host, at string, query map[string]string, ok bool) {
 	u, err := url.Parse(address)
 	a := view.Address(address)
 	if err != nil || a == nil {
-		return "", "", false, "", false
+		return "", "", nil, false
 	}
+	query = map[string]string{}
 	for name, values := range u.Query() {
-		name = strings.ToLower(name)
-		asks = asks || slices.Contains(signInQuery, name)
-		if name == "redirect_uri" {
-			returns = values[0]
+		if name = strings.ToLower(name); name == "redirect_uri" || slices.Contains(signInQuery, name) {
+			query[name] = values[0]
 		}
 	}
 	host = strings.TrimSuffix(a.Before+a.Site, ".")
-	return host, host + strings.ToLower(path.Clean("/"+u.Path)), asks, returns, true
+	return host, host + strings.ToLower(path.Clean("/"+u.Path)), query, true
 }
 
-// signsIn says an address of a provider's is one where people sign in, to
-// whichever site. One that cannot be read is taken for that.
+func asks(query map[string]string) bool {
+	return slices.ContainsFunc(signInQuery, func(name string) bool { _, has := query[name]; return has })
+}
+
+// signsIn says an address is one where people sign in: at a provider to
+// whichever site, and one that cannot be read is taken for that, or at any site
+// to another.
 func signsIn(address string) bool {
-	host, at, asks, _, ok := place(address)
-	return provider(siteOf(address)) != "" && (!ok || asks || signInHost.MatchString(host) || signInPath.MatchString(at))
+	host, at, query, ok := place(address)
+	if _, known := provider(siteOf(address)); !known {
+		return forAnother(address)
+	}
+	return !ok || asks(query) || signInHost.MatchString(host) || signInPath.MatchString(at)
 }
 
-// forAnother says a sign-in with a provider is plainly to a site not its own.
+// forAnother says a sign-in is plainly to a site other than its own.
 func forAnother(address string) bool {
-	_, _, asks, returns, ok := place(address)
-	return !ok || asks && provider(siteOf(returns)) != provider(siteOf(address))
+	_, _, query, _ := place(address)
+	if _, saml := query["samlrequest"]; saml {
+		return true
+	}
+	of, known := provider(siteOf(address))
+	to, _ := provider(siteOf(query["redirect_uri"]))
+	return asks(query) && to != of && (known || to != "")
 }
 
 func isFrontDoor(address string) bool {
-	_, at, _, _, ok := place(address)
+	_, at, _, ok := place(address)
 	return ok && !strings.Contains(address, "?") && frontDoor.MatchString(at)
 }
 
 func isSearch(address string) bool {
-	_, at, _, _, _ := place(address)
+	_, at, _, _ := place(address)
 	return searches.MatchString(at)
 }
 
@@ -137,10 +173,11 @@ func (e *errand) anew(sites ...string) {
 func (e *errand) open(address string) {
 	before := *e
 	before.before, before.late = nil, nil
-	if site := siteOf(address); site != "" && !signsIn(address) && !slices.Contains(e.sites, site) {
+	itself := !signsIn(address) || isFrontDoor(address) && !slices.Contains(e.passed, address)
+	if site := siteOf(address); site != "" && itself && !slices.Contains(e.sites, site) {
 		e.anew(site)
 	}
-	e.opening, e.chosen, e.before = true, true, &before
+	e.opening, e.chosen, e.before = true, !itself, &before
 	e.goOn(address)
 }
 
@@ -166,55 +203,54 @@ func (e *errand) goOn(address string) {
 	if e.late != nil && slices.Contains(e.late.passed, address) {
 		*e = *e.late
 	}
-	of := provider(site)
+	of, known := provider(site)
+	found := e.search || e.chosen && isSearch(address)
 	switch {
 	case signsIn(address):
 		e.signIn(address, of)
-	case of != "" && !ofProvider(e.sites, of) && len(e.signIns(of)) > 0:
-		// A page in the middle of a sign-in, such as one that asks for consent.
 	case slices.Contains(e.sites, site):
 		e.search = isSearch(address)
+	case (known || len(e.through(of)) > 0) && !ofProvider(e.sites, of) && !found:
+		// Only passed through, as far as anybody can tell: it may be a step of a sign-in.
 	case !e.opening || len(e.sites) == 0:
 		e.anew(site)
 		e.search = isSearch(address)
-	case of != "" && provider(e.sites[len(e.sites)-1]) == of:
+	case known && ofProvider(e.sites, of):
 		e.sites = append(slices.Clip(e.sites), site)
-	case provider(e.sites[0]) == "":
-		e.sites = []string{e.sites[0], site}
 	default:
+		first := e.sites[0]
 		e.anew(site)
+		if _, known := provider(first); !known {
+			e.sites = []string{first, site}
+		}
 	}
 	e.chosen = false
 	passed := slices.DeleteFunc(slices.Clone(e.passed), func(earlier string) bool { return earlier == address })
 	e.passed = append(passed[max(0, len(passed)-maxPassed+1):], address)
 }
 
-// signIn is goOn for a sign-in with a provider. It takes away what it shows not
-// to be asked for, and adds only a front door that nothing led to.
+// signIn is goOn for a sign-in. It takes away the providers that it shows not to
+// be asked for, and adds only a front door that a search led to.
 func (e *errand) signIn(address, of string) {
-	if e.search {
+	if e.search && !ofProvider(e.sites, of) {
 		e.anew()
-	}
-	door := isFrontDoor(address)
-	if len(e.sites) == 0 && len(e.passed) == 0 && door {
-		e.sites = []string{siteOf(address)}
+		if isFrontDoor(address) {
+			e.sites = []string{siteOf(address)}
+		}
 	}
 	unled := e.chosen && !slices.Contains(e.passed, address)
+	another := forAnother(address)
 	e.sites = slices.DeleteFunc(slices.Clone(e.sites), func(site string) bool {
-		switch provider(site) {
-		case "":
-			return false
-		case of:
-			return unled && !door || forAnother(address)
-		}
-		return unled
+		theirs, known := provider(site)
+		return known && (unled || another && theirs == of)
 	})
 }
 
-// signIns are the sites of a provider's that were passed to sign in.
-func (e *errand) signIns(of string) (sites []string) {
+// through are the sites of a provider's that were passed.
+func (e *errand) through(of string) (sites []string) {
 	for _, address := range e.passed {
-		if site := siteOf(address); provider(site) == of && signsIn(address) {
+		site := siteOf(address)
+		if its, _ := provider(site); its == of {
 			sites = append(sites, site)
 		}
 	}
@@ -229,9 +265,8 @@ func (e *errand) askedAt(address string) []string {
 	e.goOn(address)
 	sites := slices.Clone(e.sites)
 	for _, site := range e.sites {
-		if of := provider(site); of != "" {
-			sites = append(sites, e.signIns(of)...)
-		}
+		of, _ := provider(site)
+		sites = append(sites, e.through(of)...)
 	}
 	return withSignIn(sites)
 }

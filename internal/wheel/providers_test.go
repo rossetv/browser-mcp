@@ -2,6 +2,7 @@ package wheel
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"browser-mcp/internal/wire"
@@ -20,10 +21,24 @@ var requests = map[string][][]string{
 		{"https://www.amazon.com/ap/oa?client_id=shop&" + back, "https://www.amazon.com/ap/signin?openid.return_to=https%3A%2F%2Fwww.amazon.com%2Fap%2Foa%3Fclient_id%3Dshop"},
 		{"https://www.amazon.com/-/es/ap/signin"},
 		{"https://payments.amazon.com/checkout"},
+		{"https://apay-us.amazon.com/checkout"},
+		{"https://sellercentral.amazon.com/apps/authorize/consent"},
 	},
-	"amazon.co.uk": {{"https://www.amazon.co.uk/ap/oa?client_id=shop&" + back}, {"https://eu.account.amazon.co.uk/ap/oa"}},
-	"apple.com":    {{"https://appleid.apple.com/auth/authorize?client_id=shop&" + back}, {"https://appleid.apple.com/auth/authorize"}},
-	"auth0.com":    {{"https://shop.eu.auth0.com/authorize?client_id=shop&" + back, "https://shop.eu.auth0.com/u/login"}, {"https://shop.auth0.com/samlp/shop"}},
+	"amazon.co.uk":       {{"https://www.amazon.co.uk/ap/oa?client_id=shop&" + back}, {"https://eu.account.amazon.co.uk/ap/oa"}},
+	"apple.com":          {{"https://appleid.apple.com/auth/authorize?client_id=shop&" + back}, {"https://appleid.apple.com/auth/authorize"}, {"https://account.apple.com/auth/authorize"}},
+	"atlassian.com":      {{"https://auth.atlassian.com/authorize?client_id=shop&" + back, "https://id.atlassian.com/login?continue=x"}, {"https://auth.atlassian.com/authorize"}},
+	"bitbucket.org":      {{"https://bitbucket.org/site/oauth2/authorize?client_id=shop&" + back, "https://bitbucket.org/account/signin/?next=x", "https://id.atlassian.com/login?application=bitbucket"}},
+	"discord.com":        {{"https://discord.com/oauth2/authorize?client_id=shop&" + back, "https://discord.com/login?redirect_to=x"}, {"https://discord.com/oauth2/authorize"}},
+	"dropbox.com":        {{"https://www.dropbox.com/oauth2/authorize?client_id=shop&" + back, "https://www.dropbox.com/login?cont=x"}, {"https://www.dropbox.com/oauth2/authorize"}},
+	"gitlab.com":         {{"https://gitlab.com/oauth/authorize?client_id=shop&" + back, "https://gitlab.com/users/sign_in"}, {"https://gitlab.com/oauth/authorize"}},
+	"instagram.com":      {{"https://www.instagram.com/oauth/authorize?client_id=shop&" + back, "https://www.instagram.com/accounts/login/?next=x"}, {"https://www.instagram.com/oauth/authorize"}},
+	"reddit.com":         {{"https://www.reddit.com/api/v1/authorize?client_id=shop&" + back, "https://www.reddit.com/login/?dest=x"}, {"https://www.reddit.com/api/v1/authorize"}},
+	"slack.com":          {{"https://slack.com/openid/connect/authorize?client_id=shop&" + back, "https://slack.com/signin?redir=x"}, {"https://slack.com/oauth/v2/authorize"}},
+	"spotify.com":        {{"https://accounts.spotify.com/authorize?client_id=shop&" + back, "https://accounts.spotify.com/en/login?continue=x"}, {"https://accounts.spotify.com/authorize"}},
+	"steamcommunity.com": {{"https://steamcommunity.com/openid/login?openid.mode=checkid_setup", "https://steamcommunity.com/openid/loginform/?goto=x"}},
+	"tiktok.com":         {{"https://www.tiktok.com/v2/auth/authorize/?client_key=shop&" + back, "https://www.tiktok.com/login?redirect_url=x"}},
+	"twitch.tv":          {{"https://id.twitch.tv/oauth2/authorize?client_id=shop&" + back, "https://www.twitch.tv/login?client_id=shop"}, {"https://id.twitch.tv/oauth2/authorize"}},
+	"auth0.com":          {{"https://shop.eu.auth0.com/authorize?client_id=shop&" + back, "https://shop.eu.auth0.com/u/login"}, {"https://shop.auth0.com/samlp/shop"}},
 	"facebook.com": {
 		{"https://www.facebook.com/v19.0/dialog/oauth?client_id=shop&" + back, "https://www.facebook.com/login.php?skip_api_login=1&next=x", "https://www.facebook.com/privacy/consent/gdp/"},
 		{"https://m.facebook.com/dialog/oauth"},
@@ -95,11 +110,23 @@ func TestAShopsSignInAddsTheShopAlone(t *testing.T) {
 				"after the provider's":    func(r *rig) { r.leads("https://www." + site + "/"); r.goes(shop); r.goes(way...) },
 				"opened again":            func(r *rig) { r.leads(shop); r.goes(way...); r.leads(way[0], way[1:]...) },
 				"opened again at the end": func(r *rig) { r.leads(shop, way...); r.leads(last) },
+				"asked for again where the person was left": func(r *rig) {
+					r.leads(shop, way...)
+					r.adds(shop)
+					r.goes("https://www." + site + "/home")
+				},
 				"in a later task": func(r *rig) {
 					r.leads(shop, way...)
 					r.must(r.Finish(ctx, r.task))
 					r.task = ""
 					r.leads(way[0], way[1:]...)
+				},
+				"in a later task, from its last step": func(r *rig) {
+					if strings.Contains(last, "?") {
+						r.leads(last)
+					} else {
+						r.leads(way[0]) // one that says nothing of a shop is the provider's
+					}
 				},
 				"in a later task, after a search": func(r *rig) { r.leads(search); r.leads(way[0], way[1:]...) },
 				"in a later task, after another provider's page": func(r *rig) {
@@ -125,8 +152,9 @@ func TestAShopsSignInAddsTheShopAlone(t *testing.T) {
 				r.must(r.Hello(ctx, "p1", r.asked))
 				for _, left := range []string{shop, last, "https://www." + site + "/", "https://myaccount.google.com/", "https://outlook.live.com/mail/"} {
 					got := r.View("p1", &wire.Page{URL: left}).Adds
-					// Without the shop on screen a later task cannot know it.
-					if !slices.Equal(got, harbour) && (left == shop || len(got) > 0) {
+					// Without the shop on screen a later task cannot know it, and an earlier
+					// hand-back has added it.
+					if !slices.Equal(got, harbour) && (left == shop && !r.Added(harbour[0]) || len(got) > 0) {
 						t.Errorf("%s %s, left at %s: adds %q", way[0], name, left, got)
 					}
 				}
@@ -241,13 +269,18 @@ func TestWhoseSignInItIs(t *testing.T) {
 			r.leads(evil)
 			r.goes("https://accounts.google.com/ServiceLogin?continue=https://mail.google.com/", "https://accounts.google.com/v3/signin/identifier")
 		}, []string{"evil.example"}},
-		"a provider's sign-in opened from a stranger's words": {func(r *rig) { r.leads(evil); r.leads("https://github.com/login") }, []string{"evil.example"}},
-		"another provider's sign-in opened from words on a provider's page": {func(r *rig) {
-			r.leads("https://github.com/evil/repo")
-			r.leads("https://accounts.google.com/")
-		}, []string{}},
+		"a stranger's link to a provider's sign-in, opened again": {func(r *rig) {
+			r.leads(evil)
+			r.goes("https://github.com/login")
+			r.leads("https://github.com/login")
+		}, []string{"evil.example"}},
+		"a sign-in opened after a shop":                                 {func(r *rig) { r.leads(shop); r.leads("https://www.linkedin.com/login") }, []string{"linkedin.com"}},
+		"another provider's, opened after a provider's page":            {func(r *rig) { r.leads("https://github.com/harbour"); r.leads("https://accounts.google.com/") }, []string{"google.com"}},
 		"a stranger's sign-in with the provider whose page links to it": {func(r *rig) { r.leads("https://github.com/evil/repo"); r.goes(git) }, []string{}},
-		"a stranger's address that turns a provider's page into a hop":  {func(r *rig) { r.leads(evil); r.goes("https://www.google.com/url?q=x", google) }, []string{}},
+		"a stranger's address that turns a provider's page into a hop":  {func(r *rig) { r.leads(evil); r.goes("https://www.google.com/url?q=x", google) }, []string{"evil.example"}},
+		"a stranger's address that hops by a search to a sign-in":       {func(r *rig) { r.leads(evil); r.goes("https://duckduckgo.com/l/?uddg=x", "https://github.com/login") }, []string{"evil.example"}},
+		"a stranger's address that hops by Bing to a sign-in":           {func(r *rig) { r.leads(evil); r.goes("https://www.bing.com/ck/a?u=x", "https://github.com/login") }, []string{"evil.example"}},
+		"a stranger's link to a search":                                 {func(r *rig) { r.leads(evil); r.goes("https://www.google.com/search?q=x") }, []string{"evil.example"}},
 		"an address nobody can read":                                    {func(r *rig) { r.leads(evil); r.goes("https://github.com/%zz/login/oauth/authorize") }, []string{"evil.example"}},
 		"an address written oddly":                                      {func(r *rig) { r.leads(evil); r.goes("https://GitHub.com//%6Cogin/OAuth/authorize") }, []string{"evil.example"}},
 		"a provider's own sign-in opened from its page": {func(r *rig) {
@@ -262,11 +295,39 @@ func TestWhoseSignInItIs(t *testing.T) {
 			r.leads(shop)
 			r.goes("https://api.login.yahoo.com/oauth2/request_auth?client_id=shop&"+back, "https://uk.yahoo.com/welcome")
 		}, []string{"harbourstays.example"}},
-		"a provider's page gone on to after another's sign-in": {func(r *rig) {
-			r.leads("https://github.com/harbour/stays")
-			r.leads("https://accounts.google.com/")
-			r.goes("https://github.com/harbour/stays")
+		"a shop that an earlier address went through": {func(r *rig) {
+			r.leads("https://bayrooms.example/", shop, "https://www.airbnb.ie/")
+			r.goes(shop)
+		}, []string{"harbourstays.example"}},
+		"a page found once Google asked for consent": {func(r *rig) {
+			r.leads("https://www.google.com/search?q=x", "https://consent.google.com/ml?continue=x", "https://www.google.com/search?q=x")
+			r.goes("https://github.com/harbour")
 		}, []string{"github.com"}},
+		"a page found from Google's front page": {func(r *rig) { r.leads("https://www.google.com/"); r.goes(search); r.goes("https://github.com/harbour") }, []string{"github.com"}},
+		"a page found on going back to the search": {func(r *rig) {
+			r.leads(search)
+			r.goes(shop)
+			r.Returned(r.task)
+			r.goes(search)
+			r.goes("https://github.com/harbour")
+		}, []string{"github.com"}},
+		"a site whose sign-in returns to itself": {func(r *rig) {
+			r.leads("https://bayrooms.example/", "https://login.bayrooms.example/start?client_id=1&redirect_uri=https%3A%2F%2Fwww.bayrooms.example%2F")
+		}, []string{"bayrooms.example"}},
+		"a shop that an address of a provider's leads to":               {func(r *rig) { r.leads("https://www.google.com/url?q=x", shop) }, []string{"harbourstays.example"}},
+		"a shop, and a sign-in for it that is opened as Claude read it": {func(r *rig) { r.leads(shop); r.leads(google) }, []string{"harbourstays.example"}},
+		"a provider's page gone back to that wants a sign-in": {func(r *rig) {
+			r.leads("https://github.com/harbour")
+			r.Returned(r.task)
+			r.goes("https://github.com/settings/profile", "https://github.com/login?return_to=x")
+		}, []string{"github.com"}},
+		"nowhere, as an open failed": {func(r *rig) {
+			r.leads(shop)
+			r.Opened(r.task, "https://github.com/")
+			r.Visited(r.task, "chrome-error://chromewebdata/")
+			r.f.url = "chrome-error://chromewebdata/"
+		}, []string{}},
+		"a payment at PayPal": {func(r *rig) { r.leads(shop); r.goes("https://www.paypal.com/checkoutnow?token=1") }, []string{"paypal.com"}},
 		"a stranger's sign-in with X linked to on X": {func(r *rig) {
 			r.leads("https://x.com/evil")
 			r.goes("https://api.x.com/oauth/authorize?oauth_token=1")
@@ -297,44 +358,59 @@ func TestWhoseSignInItIs(t *testing.T) {
 // Each is a first or a last step, which may be opened alone.
 func TestAProvidersSignInIsKnownByItsAddress(t *testing.T) {
 	for address, want := range map[string]bool{
-		"https://accounts.google.com/gsi/select":             true,
-		"https://appleid.apple.com/auth/authorize":           true,
-		"https://consent.google.com/ml":                      true,
-		"https://guce.yahoo.com/consent":                     true,
-		"https://idmsa.apple.com/IDMSWebAuth/signin":         true,
-		"https://login.live.com/ppsecure/post.srf":           true,
-		"https://pay.amazon.com/checkout":                    true,
-		"https://payments.amazon.co.uk/checkout":             true,
-		"https://acme.okta.com/app/UserHome":                 true,
-		"https://acme.auth0.com/samlp/1":                     true,
-		"https://www.linkedin.com/checkpoint/lg/login":       true,
-		"https://www.linkedin.com/signup/cold-join":          true,
-		"https://www.linkedin.com/oauth/v2/authorization":    true,
-		"https://www.linkedin.com/uas/login":                 true,
-		"https://www.google.com/device":                      true,
-		"https://www.microsoft.com/devicelogin":              true,
-		"https://www.facebook.com/dialog/oauth":              true,
-		"https://www.facebook.com/v19.0/dialog/oauth":        true,
-		"https://www.facebook.com/login.php":                 true,
-		"https://www.facebook.com/privacy/consent/gdp/":      true,
-		"https://github.com/session":                         true,
-		"https://github.com/sessions/two-factor":             true,
-		"https://github.com/apps/shop/installations/new":     true,
-		"https://x.com/i/flow/login":                         true,
-		"https://x.com/i/oauth2/authorize":                   true,
-		"https://www.amazon.com/ap/signin":                   true,
-		"https://www.amazon.com/-/es/ap/signin":              true,
-		"https://www.amazon.com/ax/claim":                    true,
-		"https://www.google.com/anything?client_id=shop":     true,
-		"https://www.google.com/anything?oauth_token=shop":   true,
-		"https://www.google.com/anything?SAMLRequest=shop":   true,
-		"https://www.harbourstays.example/login?client_id=1": false,
-		"https://x.com/AP":                                   false,
-		"https://github.com/ap/login":                        false,
-		"https://www.linkedin.com/in/login":                  false,
-		"https://www.amazon.com/apparel/":                    false,
-		"https://myaccount.google.com/":                      false,
-		"https://account.microsoft.com/":                     false,
+		"https://accounts.google.com/gsi/select":               true,
+		"https://appleid.apple.com/auth/authorize":             true,
+		"https://consent.google.com/ml":                        true,
+		"https://guce.yahoo.com/consent":                       true,
+		"https://idmsa.apple.com/IDMSWebAuth/signin":           true,
+		"https://login.live.com/ppsecure/post.srf":             true,
+		"https://pay.amazon.com/checkout":                      true,
+		"https://payments.amazon.co.uk/checkout":               true,
+		"https://acme.okta.com/app/UserHome":                   true,
+		"https://acme.auth0.com/samlp/1":                       true,
+		"https://www.linkedin.com/checkpoint/lg/login":         true,
+		"https://www.linkedin.com/signup/cold-join":            true,
+		"https://www.linkedin.com/oauth/v2/authorization":      true,
+		"https://www.linkedin.com/uas/login":                   true,
+		"https://www.google.com/device":                        true,
+		"https://www.microsoft.com/devicelogin":                true,
+		"https://www.facebook.com/dialog/oauth":                true,
+		"https://www.facebook.com/v19.0/dialog/oauth":          true,
+		"https://www.facebook.com/login.php":                   true,
+		"https://www.facebook.com/privacy/consent/gdp/":        true,
+		"https://github.com/session":                           true,
+		"https://github.com/sessions/two-factor":               true,
+		"https://github.com/apps/shop/installations/new":       true,
+		"https://x.com/i/flow/login":                           true,
+		"https://x.com/i/oauth2/authorize":                     true,
+		"https://www.amazon.com/ap/signin":                     true,
+		"https://www.amazon.com/-/es/ap/signin":                true,
+		"https://www.amazon.com/ax/claim":                      true,
+		"https://www.google.com/anything?client_id=shop":       true,
+		"https://www.google.com/anything?oauth_token=shop":     true,
+		"https://www.google.com/anything?SAMLRequest=shop":     true,
+		"https://www.harbourstays.example/login?client_id=1":   false,
+		"https://github.com/%zz":                               true,
+		"https://appleid.apple.com/sign-in":                    true,
+		"https://discord.com/oauth2/authorized":                true,
+		"https://github.com//%6Cogin/x":                        true,
+		"https://sso.signer.example/start?" + back:             false,
+		"https://sso.signer.example/start?client_id=1&" + back: true,
+		"https://sso.signer.example/start?client_id=1":         false,
+		"https://sso.signer.example/start?SAMLRequest=1":       true,
+		"https://sso.signer.example/%zz?client_id=1":           false,
+		"https://signin.google.com/start":                      true,
+		"https://id.atlassian.com/manage":                      true,
+		"https://www.instagram.com/accounts/login":             true,
+		"https://bitbucket.org/account/signin":                 true,
+		"https://gitlab.com/users/sign_in":                     true,
+		"https://slack.com/signin":                             true,
+		"https://x.com/AP":                                     false,
+		"https://github.com/ap/login":                          false,
+		"https://www.linkedin.com/in/login":                    false,
+		"https://www.amazon.com/apparel/":                      false,
+		"https://myaccount.google.com/":                        false,
+		"https://account.microsoft.com/":                       false,
 	} {
 		if signsIn(address) != want {
 			t.Errorf("signsIn(%s) = %v", address, !want)
@@ -352,6 +428,8 @@ func TestAProvidersSignInOnScreenIsNotAddedThoughItsOwnSiteIsAskedFor(t *testing
 
 func TestANameTypedAddsTheSiteItLeadsTo(t *testing.T) {
 	for typed, left := range map[string]string{
+		"a.co": "https://www.amazon.com/", "amzn.eu": "https://www.amazon.co.uk/", "amzn.to": "https://www.amazon.com/", "lnkd.in": "https://www.linkedin.com/",
+		"trello.com": "https://bitbucket.org/", "atlassian.com": "https://trello.com/",
 		"amazon.com":          "https://www.amazon.co.uk/",
 		"facebook.com":        "https://www.facebook.com/",
 		"fb.com":              "https://www.facebook.com/",
@@ -380,5 +458,86 @@ func TestANameTypedAddsTheSiteItLeadsTo(t *testing.T) {
 		if !r.Added(siteOf("https://"+typed)) || !r.Added(siteOf(left)) {
 			t.Errorf("%s typed, left at %s: added %q", typed, left, r.sites)
 		}
+	}
+}
+
+func TestAProvidersPageThatAShopLeadsToIsOnlyPassedThrough(t *testing.T) {
+	for _, address := range []string{
+		"https://www.google.com/maps/dir/?api=1&destination=harbour",
+		"https://www.google.com/some/new/way",
+		"https://www.amazon.com/some/new/way",
+		"https://github.com/harbour/stays",
+		"https://discord.com/invite/harbour",
+	} {
+		for name, does := range map[string]func(*rig){
+			"by a redirect":        func(r *rig) { r.leads(shop, address) },
+			"by a link":            func(r *rig) { r.leads(shop); r.goes(address) },
+			"in a tab returned to": func(r *rig) { r.leads(shop); r.goes(address); r.goes(shop); r.Returned(r.task); r.goes(address) },
+		} {
+			r := newRig(t)
+			does(r)
+			if got := r.adds(address); !slices.Equal(got, []string{"harbourstays.example"}) {
+				t.Errorf("%s %s: adds %q", address, name, got)
+			}
+			// Opened, the same address is asked for.
+			r.leads(address)
+			if got := r.adds(address); !slices.Equal(got, []string{siteOf(address)}) {
+				t.Errorf("%s then opened: adds %q", address, got)
+			}
+		}
+	}
+}
+
+func TestAProvidersFrontDoorThatClaudeOpensIsAskedFor(t *testing.T) {
+	for _, door := range []string{
+		"https://accounts.google.com/", "https://accounts.google.com/signin", "https://www.facebook.com/login.php", "https://www.facebook.com/login/",
+		"https://acme.okta.com/app/UserHome", "https://acme.okta.com/", "https://www.linkedin.com/uas/login", "https://www.linkedin.com/login",
+		"https://x.com/i/flow/login", "https://www.instagram.com/accounts/login/", "https://gitlab.com/users/sign_in", "https://slack.com/signin",
+	} {
+		for name, before := range map[string]string{"first": "", "after a shop": shop, "on its own page": "https://www." + siteOf(door) + "/about"} {
+			r := newRig(t)
+			if before != "" {
+				r.leads(before)
+			}
+			r.leads(door)
+			if got := r.adds(door); !slices.Equal(got, []string{siteOf(door)}) {
+				t.Errorf("%s opened %s: adds %q", door, name, got)
+			}
+		}
+	}
+}
+
+func TestAnUnknownSiteThatSignsInToAShopIsNotAdded(t *testing.T) {
+	const next = "https://sso.signer.example/password"
+	for _, request := range []string{"https://sso.signer.example/start?client_id=shop&" + back, "https://sso.signer.example/start?SAMLRequest=x"} {
+		for name, does := range map[string]func(*rig){
+			"by a redirect": func(r *rig) { r.leads(shop, request, next) },
+			"by a link":     func(r *rig) { r.leads(shop); r.goes(request, next) },
+			"opened again":  func(r *rig) { r.leads(shop); r.goes(request, next); r.leads(request, next) },
+			"alone":         func(r *rig) { r.leads(request, next) },
+		} {
+			for _, left := range []string{shop, request} {
+				r := newRig(t)
+				does(r)
+				want := []string{"harbourstays.example"}
+				if name == "alone" && left != shop {
+					want = []string{}
+				}
+				if got := r.adds(left); !slices.Equal(got, want) {
+					t.Errorf("%s %s, left at %s: adds %q, want %q", request, name, left, got, want)
+				}
+			}
+		}
+	}
+}
+
+func TestALinkAddsWhatWasAskedForWhenItWasMade(t *testing.T) {
+	r := newRig(t)
+	r.leads(shop, "https://accounts.google.com/o/oauth2/v2/auth?client_id=shop&"+back)
+	r.ask()
+	r.leads("https://www.google.com/")
+	r.must(r.Hello(ctx, "p1", r.asked))
+	if got, want := r.View("p1", nil).Adds, []string{"harbourstays.example"}; !slices.Equal(got, want) {
+		t.Errorf("adds %q, want %q", got, want)
 	}
 }

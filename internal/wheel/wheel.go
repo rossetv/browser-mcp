@@ -232,7 +232,7 @@ func (w *Wheel) adds(screen *wire.Page) []string {
 	if screen != nil && !screen.Window {
 		site := siteOf(screen.URL)
 		// To be on a provider's page does not say that it was asked for.
-		if of := provider(site); of == "" || ofProvider(w.asked, of) && !signsIn(screen.URL) {
+		if of, known := provider(site); !signsIn(screen.URL) && (!known || ofProvider(w.asked, of)) {
 			add(site)
 		}
 	}
