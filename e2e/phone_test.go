@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -45,7 +44,6 @@ func startPhone() (func(), error) {
 		"--disable-background-networking", "--disable-component-update", "--disable-sync",
 		"--disable-features=MacAppCodeSignClone", "--ignore-certificate-errors",
 		"--host-resolver-rules=MAP browser.localhost 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "about:blank")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stderr, err := cmd.StderrPipe()
 	if err == nil {
 		err = cmd.Start()
@@ -74,7 +72,7 @@ func startPhone() (func(), error) {
 			cancel()
 			phoneConn.Close()
 		}
-		kill := time.AfterFunc(5*time.Second, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+		kill := time.AfterFunc(5*time.Second, func() { _ = cmd.Process.Kill() })
 		<-drained
 		kill.Stop()
 		_ = cmd.Wait()
