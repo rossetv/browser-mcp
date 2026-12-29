@@ -705,3 +705,34 @@ func TestACardIsNotGivenAndAPictureIs(t *testing.T) {
 		t.Errorf("no picture of a page to pay on: %v", err)
 	}
 }
+
+// leaves has the person go to an address that has no page for them, and give back there.
+func (r *rig) leaves(address string) {
+	r.t.Helper()
+	tab := r.visits(r.here + "/form")[0]
+	p := r.person()
+	s, err := p.Session(r.ctx, tab)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	_ = s.Navigate(r.ctx, address) // back once it has failed, or the answer is there
+	p.Close()
+	r.attach(tab)
+}
+
+func TestAPageThatDidNotLoadIsToldByWhereItWasToGo(t *testing.T) {
+	r := newRig(t)
+	r.ok(r.Open(r.ctx, r.here+"/next"))
+	dead := "http://127.0.0.1:81/rooms"
+	if _, err := r.Open(r.ctx, dead); err == nil {
+		t.Fatal("something is there")
+	}
+	got := r.ok(r.Read(r.ctx, 1))
+	r.has(got, "did not load", strconv.Quote(dead), `(shown), signed-in, did not load: "127.0.0.1"`)
+	r.lacks(got, "not added")
+
+	r.leaves("http://nowhere.invalid/?who=sam")
+	got = r.ok(r.Read(r.ctx, 1))
+	r.has(got, "did not load", `"nowhere.invalid" could not be reached`, `did not load: a site not added, "nowhere.invalid"`)
+	r.lacks(got, "who=sam", "ask_person", "open_page to see it")
+}

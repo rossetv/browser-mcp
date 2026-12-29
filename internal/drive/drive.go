@@ -1146,6 +1146,8 @@ type frame struct {
 	URL      string `json:"url"`
 	Fragment string `json:"urlFragment"`
 	Origin   string `json:"securityOrigin"`
+	// Failed is the address that did not load, where another page is shown for it.
+	Failed string `json:"unreachableUrl"`
 }
 
 type frameTree struct {
@@ -1190,7 +1192,16 @@ func (d *Driver) frames(ctx context.Context, p *page, s *cdp.Session) (frameTree
 	return r.FrameTree, nil
 }
 
-var errNotLoaded = errors.New("this page did not load")
+// notLoaded is for a page of Chrome's own in place of the one asked for.
+type notLoaded struct{ address string }
+
+func (n *notLoaded) Error() string {
+	if n.address == "" {
+		return "this page did not load"
+	}
+	return "this page did not load: " + quote(n.address) + " could not be reached, or gave no page. The address may be wrong, " +
+		"its site may be down, or it is inside a private network, which this browser does not open."
+}
 
 // check is the second lock: before anything of a signed-in page is given or
 // touched, its top document must be of an added site. It returns that document.
@@ -1210,6 +1221,11 @@ func (d *Driver) check(ctx context.Context, p *page) (frame, error) {
 		f.URL += f.Fragment
 	}
 	crash := p.s.Crashed()
+	if f.Failed != "" {
+		d.mu.Lock()
+		p.failed, p.loaded = f.Failed, false
+		d.mu.Unlock()
+	}
 	if open || crash {
 		// The page answers nothing then.
 		f = frame{URL: known}
@@ -1226,8 +1242,11 @@ func (d *Driver) check(ctx context.Context, p *page) (frame, error) {
 // allowed says whether a document may be given or touched.
 func (d *Driver) allowed(f frame, clean bool) error {
 	switch {
-	case strings.HasPrefix(f.URL, "chrome-error:"):
-		return errNotLoaded
+	case f.Failed != "" || strings.HasPrefix(f.URL, "chrome-error:"):
+		if clean || d.added(f.Failed) {
+			return &notLoaded{d.veil().address(f.Failed)}
+		}
+		return &notLoaded{siteOf(f.Failed)}
 	case clean, strings.HasPrefix(f.URL, "chrome://new"):
 		return nil
 	case f.URL == "about:blank" || strings.HasPrefix(f.URL, "blob:"):

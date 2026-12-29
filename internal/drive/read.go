@@ -106,10 +106,11 @@ func (d *Driver) read(ctx context.Context, l *link, p *page, part int) (string, 
 		f, err := d.check(ctx, p)
 		var blocked *Blocked
 		var crash *crashed
+		var unloaded *notLoaded
 		switch {
 		case errors.Is(err, ErrDialog):
 			continue
-		case errors.As(err, &blocked), errors.As(err, &crash), errors.Is(err, errNotLoaded):
+		case errors.As(err, &blocked), errors.As(err, &crash), errors.As(err, &unloaded):
 			d.drop(err.Error())
 			head.WriteString(err.Error() + "\n")
 		case err != nil:
@@ -325,6 +326,8 @@ func (d *Driver) named(l *link, t cdp.TargetInfo, note string) string {
 	if d.isClean(t.BrowserContextID) {
 		window = "clean"
 	}
+	p := l.pages[t.TargetID]
+	failed := p != nil && p.failed != ""
 	d.mu.Unlock()
 	if known.earlier {
 		window += ", left from before"
@@ -336,6 +339,9 @@ func (d *Driver) named(l *link, t cdp.TargetInfo, note string) string {
 		window += ", filled in"
 	case known.pressed:
 		window += ", pressed"
+	}
+	if failed {
+		window += ", did not load"
 	}
 	name := "a site not added, " + quote(siteOf(t.URL))
 	if d.shows(l, t) {
@@ -349,7 +355,7 @@ func (d *Driver) shows(l *link, t cdp.TargetInfo) bool {
 	d.mu.Lock()
 	clean, at := d.isClean(t.BrowserContextID), ""
 	if p := l.pages[t.TargetID]; p != nil {
-		at = p.url
+		at = cmp.Or(p.failed, p.url)
 	}
 	d.mu.Unlock()
 	open := func(u string) bool { return u == "" || isBlank(u) || d.added(u) }
