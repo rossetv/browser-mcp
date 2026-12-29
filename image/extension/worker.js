@@ -65,23 +65,18 @@ function bottom (trail) {
 }
 
 // The length is that of the whole tab, frames included, and says where a new entry is.
-function place (tabId, { key, how, length }) {
+function place (tabId, { key, how, length }, arrived) {
   if (!trails.has(tabId)) trails.set(tabId, newTrail(false))
   const trail = trails.get(tabId)
   // A tab that Chrome brought back began before it was seen.
   if (!trail.length && (how === 'traverse' || how === 'reload')) trail.born = false
-  if (length !== trail.length) trail.at = length - 1
+  const known = trail.keys.lastIndexOf(key)
+  // Gone back to, a page is where it was, whatever came after it and told nothing, as a load that failed does.
+  if (arrived && how === 'traverse' && known >= 0) trail.at = known
+  else if (length !== trail.length) trail.at = length - 1
   else if (key !== trail.keys[trail.at]) {
-    const known = trail.keys.lastIndexOf(key)
     if (known >= 0) trail.at = known
-    else if (how !== 'replace') {
-      // Chrome keeps 50 entries: one more pushes the oldest out.
-      if (trail.at === 49) {
-        trail.keys.shift()
-        trail.born = false
-      }
-      trail.at = length - 1
-    }
+    else if (how !== 'replace') trail.at = length - 1
   }
   if (how === 'push') trail.keys.length = Math.min(trail.keys.length, trail.at)
   if (trail.at < trail.gone) trail.gone = 0
@@ -115,13 +110,10 @@ function turnRound (tabId, url) {
 // A form's answer that Chrome did not keep is gone, and sending the form again could pay twice: Back goes past it.
 function missed ({ tabId, url }) {
   const press = going.get(tabId)
-  if (!press) return
-  if (press.back && press.to > press.bottom) {
-    press.to--
-    chrome.tabs.goBack(tabId).catch(() => turnRound(tabId, url))
-  } else {
-    turnRound(tabId, url)
-  }
+  if (press?.back) chrome.tabs.goBack(tabId).catch(() => turnRound(tabId, url))
+  else if (press) turnRound(tabId, url)
+  // With no press on its way, Chrome brought this tab back, with history from before it was seen.
+  else if (trails.has(tabId)) trails.get(tabId).born = false
 }
 
 async function state () {
@@ -228,7 +220,7 @@ const orders = {
     const found = await front()
     if (!found || !mayGoBack(found.tab)) return false
     const trail = trails.get(found.tab.id) ?? newTrail(false)
-    going.set(found.tab.id, { back: true, from: trail.at, to: trail.at - 1, bottom: bottom(trail) })
+    going.set(found.tab.id, { back: true, from: trail.at })
     return chrome.tabs.goBack(found.tab.id).then(() => true, () => {
       going.delete(found.tab.id)
       // Nothing is behind, whatever the trail said.
@@ -284,8 +276,8 @@ chrome.runtime.onConnect.addListener(port => {
       frame.last = field.id
       frame.id = ++fields
     }
+    if (page) place(tab.id, page, !frame.page)
     frame.page = page
-    if (page) place(tab.id, page)
     frame.field = field && { ...field, id: frame.id }
     frame.at = ++reports
     report()

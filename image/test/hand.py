@@ -156,7 +156,7 @@ def main():
     log = open("/tmp/log", "wb")
     for command in (["Xvnc", ":1", "-geometry", "1000x1974", "-depth", "24", "-SecurityTypes", "None",
                      "-rfbport", "-1", "-rfbunixpath", "/run/x/rfb.sock"], ["openbox"], CHROME):
-        subprocess.Popen(command, stdout=log, stderr=log)
+        chrome = subprocess.Popen(command, stdout=log, stderr=log)
         if command[0] == "Xvnc":
             until("the screen", lambda: os.path.exists("/run/x/rfb.sock"))
 
@@ -441,8 +441,28 @@ def main():
     back_is("a second answer", sent, True)
     press("with neither kept, at the site's front page", SITE, False)
 
-    for target in tab, framed, sent_on, nowhere, second_page, stuck, twice:
+    for target in framed, sent_on, nowhere, second_page, stuck, twice:
         devtools.call("Target.closeTarget", targetId=target)
+
+    lost = claudes_tab(form)
+    back_is("a tab's first page", form, False)
+    act(lost, "location.href = 'https://nowhere.example/'")
+    extension.wait("a page that did not load has one before", lambda s: s["page"] and
+                   s["page"]["url"] == "https://nowhere.example/" and s["page"]["back"] is True)
+    press("to the first page, where Back goes off", form, False)
+
+    act(lost, send)
+    back_is("a form's answer, where Chrome is then stopped", sent, True)
+    time.sleep(3)  # Chrome writes the session down a little after the page
+    chrome.terminate()
+    chrome.wait(30)
+    chrome = subprocess.Popen(CHROME, stdout=log, stderr=log)
+    extension = Extension(listener)
+    extension.wait("brought back, the answer is gone, and has pages before", lambda s: s["page"] and
+                   s["page"]["url"] == sent and not s["page"]["loaded"] and s["page"]["back"] is True)
+    check("back is done from it", extension.order("back") is True)
+    extension.wait("to the form", lambda s: s["page"] and s["page"]["url"] == form and s["page"]["loaded"])
+    devtools = DevTools()
 
     clean = devtools.call("Target.createBrowserContext")["browserContextId"]
     devtools.call("Target.createTarget", url=SITE, browserContextId=clean, newWindow=True)
