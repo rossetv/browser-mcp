@@ -28,7 +28,9 @@ fi
 # leaks CONFIG: looks for secrets in stdin.
 leaks() {
 	status=0
-	out="$(gitleaks stdin --config "$1" --redact --no-banner --no-color --log-level warn --verbose 2>&1)" || status=$?
+	# gitleaks skips a stream that starts like a PDF, an archive or another binary file; some marks
+	# sit a few hundred bytes in, so a plain line longer than that goes first.
+	out="$({ printf '%0512d\n' 0; cat; } | gitleaks stdin --config "$1" --redact --no-banner --no-color --log-level warn --verbose 2>&1)" || status=$?
 	[ "$status" = 0 ] && return 0
 	# The text around a finding can hold another secret or a private word, so only its rule is shown.
 	printf '%s\n' "$out" | grep -a '^RuleID:' >&2 || printf '%s\n' "$out" >&2
