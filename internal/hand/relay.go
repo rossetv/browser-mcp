@@ -28,10 +28,10 @@ type relay struct {
 	over          chan struct{} // closed once no more answers can come
 }
 
-// idleMethods read, or set up what ends with their session or with letRun, so
-// one that runs late changes nothing. Chrome often never answers them when a
-// frame goes. It does run a script or an input after reporting its frame gone,
-// so those are waited for.
+// idleMethods read, or set up what ends with their session, their document or
+// letRun, so one that runs late changes nothing. Chrome often never answers them
+// when a frame goes. It does run a script or an input after reporting its frame
+// gone, so those are waited for.
 var idleMethods = map[string]bool{
 	"Accessibility.getFullAXTree":     true,
 	"DOM.describeNode":                true,
@@ -44,6 +44,7 @@ var idleMethods = map[string]bool{
 	"Page.getFrameTree":               true,
 	"Page.getLayoutMetrics":           true,
 	"Page.getNavigationHistory":       true,
+	"Page.createIsolatedWorld":        true, // an empty world, which runs nothing
 	"Runtime.runIfWaitingForDebugger": true,
 	"Target.getBrowserContexts":       true,
 	"Target.getTargets":               true,

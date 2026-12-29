@@ -286,7 +286,8 @@ func TestAFrameThatWentLeavesNothingToWaitFor(t *testing.T) {
 	// What a frame is set up and read with, and Chrome never answers once the
 	// frame has gone.
 	for id, method := range []string{"Target.setAutoAttach", "Page.enable", "Fetch.enable",
-		"Runtime.runIfWaitingForDebugger", "DOM.getDocument", "Accessibility.getFullAXTree"} {
+		"Runtime.runIfWaitingForDebugger", "DOM.getDocument", "Accessibility.getFullAXTree",
+		"Page.createIsolatedWorld"} {
 		pass(t, gate, browser, on("frame", id, method))
 	}
 	pass(t, browser, gate, gone)
