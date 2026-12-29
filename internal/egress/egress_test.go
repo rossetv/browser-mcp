@@ -441,8 +441,64 @@ func TestARefusalIsCountedAndNamesNoSite(t *testing.T) {
 	if status != http.StatusForbidden || strings.TrimSpace(body) != refusal {
 		t.Errorf("status %d, body %q", status, body)
 	}
-	if got := h.logs.String(); !strings.Contains(got, "2 so far") || strings.Contains(got, "secret") {
+	if got := h.logs.String(); got != "" {
+		t.Errorf("a line for each request: %q", got)
+	}
+}
+
+func TestTheCountOfRefusalsIsWrittenOnlyWhenItGrew(t *testing.T) {
+	const tick = 10 * time.Millisecond
+	h := start(t, Options{BlockedSites: []string{"secret.example"}}, func(p *proxy) { p.countEvery = tick })
+
+	h.get(t, "http://secret.example/")
+	h.get(t, "http://secret.example/")
+	for end := time.Now().Add(20 * time.Second); !strings.Contains(h.logs.String(), "refused 2 "); time.Sleep(tick) {
+		if time.Now().After(end) {
+			t.Fatalf("no count: %q", h.logs.String())
+		}
+	}
+	// Time for more ticks, with nothing new to say.
+	time.Sleep(5 * tick)
+
+	if got := h.logs.String(); strings.Count(got, "refused 2 ") != 1 || strings.Contains(got, "secret") {
 		t.Errorf("log %q", got)
+	}
+}
+
+func TestASiteThatAnswersTooMuchWritesNoLogLine(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	left := make(chan struct{})
+	go func() {
+		defer close(left)
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.Close() }()
+		_ = c.SetDeadline(time.Now().Add(20 * time.Second))
+		if _, err := http.ReadRequest(bufio.NewReader(c)); err != nil {
+			return
+		}
+		_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\nunasked secret.example")
+		// A line, if any, is written before the proxy hangs up.
+		_, _ = io.Copy(io.Discard, c)
+	}()
+	// The standard library writes to the default logger.
+	var std lockedBuffer
+	before := log.Writer()
+	log.SetOutput(&std)
+	t.Cleanup(func() { log.SetOutput(before) })
+	h := start(t, Options{Map: map[string]string{"site.example": ln.Addr().String()}})
+
+	h.get(t, "http://site.example/")
+	<-left
+
+	if got := std.String(); got != "" {
+		t.Errorf("the default log holds %q", got)
 	}
 }
 

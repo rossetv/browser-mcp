@@ -27,6 +27,7 @@ const (
 	refusal    = "The browser may not open this address."
 	homesEvery = 5 * time.Minute
 	homesRetry = 5 * time.Second // while a home has never been looked up
+	countEvery = time.Minute
 )
 
 // Options says what the proxy refuses, and where it looks names up.
@@ -69,6 +70,8 @@ type proxy struct {
 	refusals atomic.Int64
 	log      *log.Logger
 	control  func(network, address string, c syscall.RawConn) error
+	// how often the refusals are counted in the log: a line for each would let a page fill the disk
+	countEvery time.Duration
 	// how long a client has to send its request
 	headerTimeout time.Duration
 }
@@ -107,6 +110,7 @@ func newProxy(o Options) (*proxy, error) {
 		mapped:        o.Map,
 		known:         map[string][]netip.Addr{},
 		log:           log.Default(),
+		countEvery:    countEvery,
 		headerTimeout: 10 * time.Second,
 	}
 	p.control = p.judge
@@ -161,9 +165,9 @@ func (p *proxy) serve(ctx context.Context, ln net.Listener) error {
 	transport := &http.Transport{
 		DialContext:        func(ctx context.Context, _, address string) (net.Conn, error) { return p.dial(ctx, address) },
 		DisableCompression: true,
-		IdleConnTimeout:    90 * time.Second,
+		// On a connection kept open, the standard library logs whatever a site sends unasked.
+		DisableKeepAlives: true,
 	}
-	defer transport.CloseIdleConnections()
 
 	server := &http.Server{
 		Handler:           p.handler(transport),
@@ -172,6 +176,7 @@ func (p *proxy) serve(ctx context.Context, ln net.Listener) error {
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 	go p.watchHomes(ctx)
+	go p.countRefusals(ctx)
 	stop := context.AfterFunc(ctx, func() { _ = server.Close() })
 	defer stop()
 
@@ -211,7 +216,7 @@ func (p *proxy) fail(w http.ResponseWriter, err error) {
 		http.Error(w, "The address could not be reached.", http.StatusBadGateway)
 		return
 	}
-	p.log.Printf("egress: refused a request (%d so far)", p.refusals.Add(1))
+	p.refusals.Add(1)
 	http.Error(w, refusal, http.StatusForbidden)
 }
 
@@ -366,6 +371,21 @@ func (p *proxy) watchHomes(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-time.After(wait):
+		}
+	}
+}
+
+func (p *proxy) countRefusals(ctx context.Context) {
+	told := int64(0)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(p.countEvery):
+		}
+		if n := p.refusals.Load(); n > told {
+			p.log.Printf("egress: refused %d requests so far", n)
+			told = n
 		}
 	}
 }
