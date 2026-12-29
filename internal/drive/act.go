@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,7 +39,7 @@ func (d *Driver) Open(ctx context.Context, address string) (string, error) {
 		return "", err
 	}
 	d.mu.Lock()
-	d.opened = ""
+	d.opened, d.following = "", false
 	p.refused = false
 	d.mu.Unlock()
 	err = d.call(ctx, p, func(ctx context.Context) error { return p.s.Navigate(ctx, address) })
@@ -57,58 +58,60 @@ func (d *Driver) Open(ctx context.Context, address string) (string, error) {
 
 // tabFor picks a tab of the window wanted, or makes one.
 func (d *Driver) tabFor(ctx context.Context, l *link, clean bool) (*page, error) {
-	made := false
-	d.mu.Lock()
-	id := d.clean
-	d.mu.Unlock()
-	if clean && id == "" {
-		var err error
-		if id, err = l.c.Browser().CreateBrowserContext(ctx); err != nil {
-			return nil, err
-		}
-		made = true
-		d.mu.Lock()
-		d.clean = id
-		d.mu.Unlock()
-	}
 	web, err := d.web(ctx, l)
 	if err != nil {
 		return nil, err
 	}
-	d.mu.Lock()
-	current := d.current
-	d.mu.Unlock()
-	var pick string
+	pick, blank := "", false
 	for _, t := range web {
-		if in := id != "" && t.BrowserContextID == id; in != clean {
-			continue
-		}
-		blank := t.URL == "about:blank" || strings.HasPrefix(t.URL, "chrome://new")
 		d.mu.Lock()
+		in, current := d.isClean(t.BrowserContextID), t.TargetID == d.current
 		p := l.pages[t.TargetID]
-		dialog := p != nil && p.dialog != nil
+		dialog, used := p != nil && p.dialog != nil, d.tabOf(t.TargetID).used
 		d.mu.Unlock()
 		// The person's own page on a site not added is left as it is, and a tab
 		// with a dialog open would load nothing.
-		if !clean && (dialog || !blank && !d.added(t.URL)) {
+		if in != clean || !clean && (dialog || !isBlank(t.URL) && !d.added(t.URL)) {
 			continue
 		}
-		switch {
-		case t.TargetID == current:
-			return d.pageOf(ctx, l, current)
-		// In the signed-in window only an empty tab is taken over, or the one shown.
-		case pick == "" && (clean || blank):
-			pick = t.TargetID
+		// In the signed-in window only an empty tab is taken over, or the one
+		// shown, and none that a press opened, where a page may be on its way.
+		empty := isBlank(t.URL) && !used
+		if current || pick == "" && (clean || empty) {
+			pick, blank = t.TargetID, empty
+		}
+		if current {
+			break
 		}
 	}
-	if pick == "" {
-		in := ""
-		if clean {
-			in = id
+	if pick != "" {
+		if blank {
+			// Whoever opened it, what is in it from here on is Claude's.
+			d.mu.Lock()
+			d.tabOf(pick).opened = true
+			d.mu.Unlock()
 		}
-		if pick, err = l.c.Browser().CreateTarget(ctx, "about:blank", in, made); err != nil {
-			return nil, err
+		return d.pageOf(ctx, l, pick)
+	}
+	if err := d.roomForOne(ctx, l, web); err != nil {
+		return nil, err
+	}
+	in, made := "", false
+	if clean {
+		d.mu.Lock()
+		in = d.clean
+		d.mu.Unlock()
+		if made = in == ""; made {
+			if in, err = l.c.Browser().CreateBrowserContext(ctx); err != nil {
+				return nil, err
+			}
+			d.mu.Lock()
+			d.clean = in
+			d.mu.Unlock()
 		}
+	}
+	if pick, err = d.newTab(ctx, l, in, made); err != nil {
+		return nil, err
 	}
 	return d.pageOf(ctx, l, pick)
 }
@@ -134,7 +137,7 @@ func (d *Driver) act(ctx context.Context, do func(context.Context, *link, *page)
 	}
 	d.mu.Lock()
 	open := p.dialog != nil
-	d.opened = ""
+	d.opened, d.following = "", false
 	d.mu.Unlock()
 	if open {
 		return "", ErrDialog
@@ -150,6 +153,9 @@ func (d *Driver) act(ctx context.Context, do func(context.Context, *link, *page)
 	err = do(ctx, l, p)
 	var sent *Sent
 	if err != nil && !errors.As(err, &sent) {
+		if p.s.Crashed() {
+			_, err = d.check(ctx, p)
+		}
 		return "", err
 	}
 	// An act that opens a dialog is answered only once that is closed, and one
@@ -188,7 +194,7 @@ func (d *Driver) after(ctx context.Context, l *link, opened bool) (string, error
 		}
 		loading, open := p.loading, p.dialog != nil
 		d.mu.Unlock()
-		if open {
+		if open || p.s.Crashed() {
 			break
 		}
 		settledNow := false
@@ -214,6 +220,9 @@ func (d *Driver) after(ctx context.Context, l *link, opened bool) (string, error
 			return "", ctx.Err()
 		case <-time.After(100 * time.Millisecond):
 		}
+	}
+	if err := d.makeRoom(ctx, l, p); err != nil {
+		return "", err
 	}
 	if err := d.activate(ctx, l, p); err != nil {
 		return "", err
@@ -302,7 +311,7 @@ func (d *Driver) element(ctx context.Context, p *page, n int) (ref, error) {
 // there says that the document of an element is still shown.
 func (d *Driver) there(ctx context.Context, p *page, r ref) error {
 	tree, err := d.frames(ctx, p, r.s)
-	if errors.Is(err, cdp.ErrDetached) {
+	if errors.Is(err, cdp.ErrDetached) || errors.Is(err, cdp.ErrCrashed) {
 		return ErrStale
 	}
 	if err != nil {
@@ -314,6 +323,13 @@ func (d *Driver) there(ctx context.Context, p *page, r ref) error {
 	return nil
 }
 
+// isLink is for a link that only leads to another page. One to the page itself
+// is a button by another look.
+const isLink = `function() {
+	const page = address => address.split('#')[0]
+	return this.matches('a[href]') && /^https?:$/.test(this.protocol) && page(this.href) !== page(this.ownerDocument.URL)
+}`
+
 // Click clicks the element of a ref.
 func (d *Driver) Click(ctx context.Context, n int) (string, error) {
 	return d.act(ctx, func(ctx context.Context, _ *link, p *page) error {
@@ -321,6 +337,20 @@ func (d *Driver) Click(ctx context.Context, n int) (string, error) {
 		if err != nil {
 			return err
 		}
+		el, err := d.hold(ctx, p, r.s, r.node)
+		if err != nil {
+			return err
+		}
+		var link bool
+		if err := d.ask(ctx, p, el, isLink, &link); err != nil {
+			return err
+		}
+		if !link {
+			d.use(p)
+		}
+		d.mu.Lock()
+		d.following = link
+		d.mu.Unlock()
 		return d.press(ctx, p, r)
 	})
 }
@@ -405,9 +435,10 @@ func (d *Driver) Fill(ctx context.Context, fields []Field, submit bool) (string,
 		if err := d.same(ctx, p, refs...); err != nil {
 			return err
 		}
+		d.use(p)
 		for i, field := range fields {
 			// What is typed in one field changes the words around the next.
-			refs[i].sign.around = ""
+			refs[i].sign.around = words{}
 			err := d.fill(ctx, p, refs[i], field)
 			var sent *Sent
 			switch {
@@ -495,6 +526,7 @@ func (d *Driver) Choose(ctx context.Context, n int, option string) (string, erro
 		if err := d.same(ctx, p, r); err != nil {
 			return err
 		}
+		d.use(p)
 		switch state, err := d.on(ctx, p, r, pick, option); {
 		case err != nil:
 			return err
@@ -544,7 +576,10 @@ func (d *Driver) Press(ctx context.Context, key string) (string, error) {
 	if !ok {
 		return "", errors.New("no such key: Enter, Tab, Escape, Backspace, Delete, Space, the arrows, Home, End, PageUp or PageDown")
 	}
-	return d.act(ctx, func(ctx context.Context, _ *link, p *page) error { return d.key(ctx, p, p.s, e) })
+	return d.act(ctx, func(ctx context.Context, _ *link, p *page) error {
+		d.use(p)
+		return d.key(ctx, p, p.s, e)
+	})
 }
 
 // Scroll turns the wheel up, down, left or right, over a ref or else the middle of the page.
@@ -605,7 +640,7 @@ func (d *Driver) Back(ctx context.Context) (string, error) {
 			return errors.New("there is no page to go back to")
 		}
 		d.mu.Lock()
-		clean := d.clean != "" && p.context == d.clean
+		clean := d.isClean(p.context)
 		d.mu.Unlock()
 		// A page Chrome kept comes back without a load for the first lock to see.
 		if to := history[at-1]; !clean && !d.added(to.URL) {
@@ -615,39 +650,86 @@ func (d *Driver) Back(ctx context.Context) (string, error) {
 	})
 }
 
+// numbered is the tab of a number in the list that Read gives. The turn is held.
+func (d *Driver) numbered(ctx context.Context, n int) (*link, *page, error) {
+	l, err := d.connected(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	web, err := d.web(ctx, l)
+	if err != nil {
+		return nil, nil, err
+	}
+	d.mu.Lock()
+	i := slices.IndexFunc(web, func(t cdp.TargetInfo) bool { return d.tabOf(t.TargetID).n == n })
+	d.opened, d.following = "", false
+	d.mu.Unlock()
+	if i < 0 {
+		return nil, nil, errors.New("there is no such tab")
+	}
+	p, err := d.pageOf(ctx, l, web[i].TargetID)
+	return l, p, err
+}
+
 // SwitchTab shows the tab of a number in the list that Read gives.
 func (d *Driver) SwitchTab(ctx context.Context, n int) (string, error) {
 	ctx, done := d.begin(ctx)
 	defer done()
-	l, err := d.connected(ctx)
+	l, p, err := d.numbered(ctx, n)
 	if err != nil {
 		return "", err
 	}
-	web, err := d.web(ctx, l)
-	if err != nil {
-		return "", err
-	}
-	var id string
-	d.mu.Lock()
-	for _, t := range web {
-		if d.tabs[t.TargetID] == n {
-			id = t.TargetID
-		}
-	}
-	d.opened = ""
-	d.mu.Unlock()
-	if id == "" {
-		return "", errors.New("there is no such tab")
-	}
-	p, err := d.pageOf(ctx, l, id)
-	if err != nil {
-		return "", err
-	}
-	if _, err := d.check(ctx, p); err != nil {
+	// One that crashed is shown too, so that its address is opened in its place.
+	var crash *crashed
+	if _, err := d.check(ctx, p); err != nil && !errors.As(err, &crash) {
 		return "", err
 	}
 	if err := d.activate(ctx, l, p); err != nil {
 		return "", err
+	}
+	return d.after(ctx, l, false)
+}
+
+// CloseTab closes the tab of a number in the list that Read gives, but not the
+// last one. Where its page asks whether to leave it, that dialog is shown.
+func (d *Driver) CloseTab(ctx context.Context, n int) (string, error) {
+	ctx, done := d.begin(ctx)
+	defer done()
+	l, p, err := d.numbered(ctx, n)
+	if err != nil {
+		return "", err
+	}
+	d.mu.Lock()
+	clean, open, opening := d.isClean(p.context), p.dialog, p.opening
+	d.mu.Unlock()
+	switch {
+	case !clean && !d.others(l, p.id):
+		return "", errors.New("that is the last signed-in tab, and Chrome needs one: open another page in it instead")
+	case open != nil && open.unseen:
+		return "", errors.New("that tab does not answer: ask the person to close it")
+	case open != nil:
+		return "", errors.New("that tab shows a dialog: go to it with switch_tab and answer it first")
+	}
+	err = d.send(ctx, p, p.s.ClosePage)
+	if err != nil && !errors.Is(err, ErrDialog) && !errors.Is(err, cdp.ErrDetached) {
+		return "", err
+	}
+	select {
+	case <-p.s.Gone():
+		d.mu.Lock()
+		p.closing = true
+		d.mu.Unlock()
+	case <-opening:
+		if _, err := d.check(ctx, p); err != nil {
+			return "", errors.New("that tab asks whether to leave its page, which is on a site the person did not add: ask them to close it")
+		}
+		if err := d.activate(ctx, l, p); err != nil {
+			return "", err
+		}
+	case <-time.After(endTimeout):
+		return "", errors.New("that tab has not closed yet")
+	case <-ctx.Done():
+		return "", ctx.Err()
 	}
 	return d.after(ctx, l, false)
 }
@@ -666,7 +748,7 @@ func (d *Driver) AnswerDialog(ctx context.Context, accept bool, text string) (st
 	}
 	d.mu.Lock()
 	open := p.dialog
-	d.opened = ""
+	d.opened, d.following = "", false
 	d.mu.Unlock()
 	if open == nil {
 		return "", errors.New("no dialog is open")
@@ -680,6 +762,7 @@ func (d *Driver) AnswerDialog(ctx context.Context, accept bool, text string) (st
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
+	d.use(p)
 	if err := p.s.HandleDialog(ctx, accept, text); err != nil {
 		var refused *cdp.Error
 		if errors.As(err, &refused) {

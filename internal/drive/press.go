@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"browser-mcp/internal/cdp"
 )
@@ -13,10 +16,75 @@ import (
 // sign is what an element was said to be along with its number. A page can put
 // another thing in the same element, so an act compares it first.
 type sign struct {
-	role, name string
+	role string
+	name words
 	// around is the text that tells the element from others of the same role and
-	// name, such as one "Book" of many: that of its row. It is "" for the only one.
-	around string
+	// name, such as one "Book" of many: that of its row. It is empty for the only one.
+	around words
+}
+
+// words stands for a text that is kept only to be compared, as a sign outlives
+// the page and the text may hold a secret.
+type words struct {
+	whole, shape string  // digests of the text, and of it without its numbers
+	numbers      []int64 // a time counts as one, in its smallest unit
+}
+
+// clockRe is for a number, or for a time such as 1:04:59 or 4 min 59.
+var clockRe = regexp.MustCompile(`(?i)\d+(\s*(:|h|hrs?|hours?|m|mins?|minutes?)[\s,]*\d+){0,2}`)
+
+func wordsOf(s string) words {
+	if s == "" {
+		return words{}
+	}
+	w := words{whole: digest(s)}
+	w.shape = digest(clockRe.ReplaceAllStringFunc(s, func(clock string) string {
+		var n int64
+		for _, part := range numberRe.FindAllString(clock, -1) {
+			if len(part) > 9 {
+				return clock
+			}
+			unit, _ := strconv.ParseInt(part, 10, 64)
+			n = n*60 + unit
+		}
+		w.numbers = append(w.numbers, n)
+		return "\x00"
+	}))
+	return w
+}
+
+var numberRe = regexp.MustCompile(`\d+`)
+
+func (s sign) is(other sign) bool {
+	return s.role == other.role && s.name.whole == other.name.whole && s.around.whole == other.around.whole
+}
+
+// but says two signs are the same but for their numbers.
+func (s sign) but(other sign) bool {
+	return s.role == other.role && s.name.shape == other.name.shape && s.around.shape == other.around.shape
+}
+
+func (s sign) numbers() []int64 { return slices.Concat(s.name.numbers, s.around.numbers) }
+
+// ticked says that every number that changed is a clock: from what was read to a
+// first look, and on to a second one, it went one way by the time that passed.
+func ticked(read, first, second []int64, before, between time.Duration) bool {
+	near := func(steps int64, passed, slack time.Duration) bool {
+		off := time.Duration(max(steps, -steps))*time.Second - passed
+		return max(off, -off) <= slack
+	}
+	for i := range read {
+		a, b := first[i]-read[i], second[i]-first[i]
+		if a == 0 && b == 0 {
+			continue
+		}
+		// A page counts in its own time, which falls behind a little.
+		if b == 0 || a != 0 && (a < 0) != (b < 0) ||
+			!near(b, between, 1500*time.Millisecond) || !near(a, before, 2*time.Second+before/20) {
+			return false
+		}
+	}
+	return true
 }
 
 // A row holds no more texts than this: with more it is a region of the page,
@@ -42,7 +110,8 @@ func signs(nodes []cdp.AXNode) map[int]sign {
 	var places []place
 	var texts []string
 	found := map[int]sign{}
-	same := map[sign][]int{}
+	type called struct{ role, name string }
+	same := map[called][]int{}
 	element := map[int]int{}
 	var visit func(n *cdp.AXNode, parent int)
 	visit = func(n *cdp.AXNode, parent int) {
@@ -54,9 +123,8 @@ func signs(nodes []cdp.AXNode) map[int]sign {
 				texts = append(texts, name)
 			}
 			if acts(n) && n.BackendNodeID != 0 {
-				s := sign{role: role, name: name}
-				found[n.BackendNodeID] = s
-				same[s] = append(same[s], i)
+				found[n.BackendNodeID] = sign{role: role, name: wordsOf(name)}
+				same[called{role, name}] = append(same[called{role, name}], i)
 				element[i] = n.BackendNodeID
 			}
 		}
@@ -70,7 +138,7 @@ func signs(nodes []cdp.AXNode) map[int]sign {
 	if len(nodes) > 0 {
 		visit(&nodes[0], -1)
 	}
-	for s, twins := range same {
+	for _, twins := range same {
 		if len(twins) == 1 {
 			continue
 		}
@@ -93,34 +161,62 @@ func signs(nodes []cdp.AXNode) map[int]sign {
 				}
 				around = texts[max(from, 0):row.lastText]
 			}
-			s.around = strings.Join(around, "\n")
+			s := found[element[i]]
+			s.around = wordsOf(strings.Join(around, "\n"))
 			found[element[i]] = s
 		}
-	}
-	for node, s := range found {
-		found[node] = sign{s.role, digest(s.name), digest(s.around)}
 	}
 	return found
 }
 
-// digest stands for words that are kept only to be compared, as a sign outlives
-// the page and they may hold a secret.
 func digest(s string) string {
-	if s == "" {
-		return ""
-	}
 	sum := sha256.Sum256([]byte(s))
 	return string(sum[:])
 }
 
-// same says that elements still are what Claude was told they are.
+// same says that elements still are what Claude was told they are. Where only
+// numbers differ it looks twice, as a clock may run in a name.
 func (d *Driver) same(ctx context.Context, p *page, refs ...ref) error {
+	first, err := d.signsOf(ctx, p, refs)
+	if err != nil {
+		return err
+	}
+	at, equal := d.now(), true
+	for i, r := range refs {
+		if !r.sign.but(first[i]) {
+			return ErrStale
+		}
+		equal = equal && r.sign.is(first[i])
+	}
+	if equal {
+		return nil
+	}
+	if err := d.wait(ctx, time.Second+100*time.Millisecond); err != nil {
+		return err
+	}
+	second, err := d.signsOf(ctx, p, refs)
+	if err != nil {
+		return err
+	}
+	between := d.now().Sub(at)
+	for i, r := range refs {
+		if !r.sign.but(second[i]) ||
+			!ticked(r.sign.numbers(), first[i].numbers(), second[i].numbers(), at.Sub(r.read), between) {
+			return ErrStale
+		}
+	}
+	return nil
+}
+
+// signsOf gives the signs that elements have now, as far as the refs' own go.
+func (d *Driver) signsOf(ctx context.Context, p *page, refs []ref) ([]sign, error) {
 	type document struct {
 		s     *cdp.Session
 		frame string
 	}
 	now := map[document]map[int]sign{}
-	for _, r := range refs {
+	list := make([]sign, len(refs))
+	for i, r := range refs {
 		in := document{r.s, r.frame}
 		if now[in] == nil {
 			var tree cdp.AXTree
@@ -129,29 +225,26 @@ func (d *Driver) same(ctx context.Context, p *page, refs ...ref) error {
 				return err
 			})
 			if err != nil {
-				return gone(err)
+				return nil, gone(err)
 			}
 			nodes, err := tree.Nodes()
 			if err != nil {
-				return err
+				return nil, err
 			}
 			now[in] = signs(nodes)
 		}
-		s := now[in][r.node]
-		if r.sign.around == "" {
-			s.around = ""
-		}
-		if s != r.sign {
-			return ErrStale
+		list[i] = now[in][r.node]
+		if r.sign.around.whole == "" {
+			list[i].around = words{}
 		}
 	}
-	return nil
+	return list, nil
 }
 
 // gone makes of Chrome's own errors about an element that it is no longer there.
 func gone(err error) error {
 	var refused *cdp.Error
-	if errors.As(err, &refused) || errors.Is(err, cdp.ErrDetached) {
+	if errors.As(err, &refused) || errors.Is(err, cdp.ErrDetached) || errors.Is(err, cdp.ErrCrashed) {
 		return ErrStale
 	}
 	return err

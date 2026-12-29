@@ -44,9 +44,11 @@ type Browser interface {
 	Scroll(ctx context.Context, ref int, direction string) (string, error)
 	Back(ctx context.Context) (string, error)
 	SwitchTab(ctx context.Context, tab int) (string, error)
+	CloseTab(ctx context.Context, tab int) (string, error)
 	AnswerDialog(ctx context.Context, accept bool, text string) (string, error)
 	Picture(ctx context.Context) ([]byte, error)
-	Close(ctx context.Context) error
+	// Close ends the task, and lists the tabs that it leaves open.
+	Close(ctx context.Context) (kept string, err error)
 	Where() (address string, clean bool)
 	Attach(ctx context.Context, address string) error
 	DismissDialog(ctx context.Context) error

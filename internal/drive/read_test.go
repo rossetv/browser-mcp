@@ -4,13 +4,11 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"browser-mcp/internal/drive"
 )
 
 func TestASecretIsHiddenWhereverThePageShowsIt(t *testing.T) {
 	r := newRig(t)
-	secrets := []string{"unter2", "UNTER2", "four words", "482913,", "7351", `"book"`, "then book", "kept/unseen", "dotted", "closed-secret"}
+	secrets := []string{"unter2", "UNTER2", "four words", "482913,", "7351", `"book"`, "then book", "kept/unseen", "dotted", "closed-secret", "246810"}
 	got := r.ok(r.Open(r.ctx, r.here+"/shown"))
 	r.lacks(got, secrets...)
 	r.has(got, `textbox "Digit A" (password, filled)`, `textbox "Your one-time code" (password, filled)`,
@@ -79,8 +77,8 @@ func TestLongWordsAndNumbersAreGivenWhole(t *testing.T) {
 }
 
 func TestAFrameThatDoesNotAnswerHoldsUpNothing(t *testing.T) {
-	t.Cleanup(drive.SetFrameTimeout(500 * time.Millisecond))
 	r := newRig(t)
+	r.SetFrameTimeout(500 * time.Millisecond)
 	got := r.ok(r.Open(r.ctx, r.here+"/frozen"))
 	r.hears("asked")
 	for !strings.Contains(got, "(this frame cannot be read)") && r.ctx.Err() == nil {
@@ -107,7 +105,7 @@ func TestFramesAreCountedAndAreNotLeftOutInSilence(t *testing.T) {
 func TestAPageTooLargeToReadIsSaidToBe(t *testing.T) {
 	r := newRig(t)
 	r.ok(r.Open(r.ctx, r.here+"/home"))
-	t.Cleanup(drive.SetMaxSize(1000))
+	r.SetMaxSize(1000)
 	got := r.ok(r.Read(r.ctx, 1))
 	r.has(got, "too large to read", r.here+"/home")
 	if _, err := r.Picture(r.ctx); err == nil || !strings.Contains(err.Error(), "too large") {
@@ -117,9 +115,9 @@ func TestAPageTooLargeToReadIsSaidToBe(t *testing.T) {
 
 func TestADialogThatOpensWhileThePageIsReadIsShownOnce(t *testing.T) {
 	r := newRig(t)
-	restore := drive.SetFrameTimeout(100 * time.Millisecond)
+	r.SetFrameTimeout(100 * time.Millisecond)
 	r.ok(r.Open(r.ctx, r.here+"/interrupts"))
-	restore()
+	r.SetFrameTimeout(5 * time.Second)
 	r.hears("asked")
 	// The read is then waiting for the frame when the dialog opens.
 	r.mu.Lock()

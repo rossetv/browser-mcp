@@ -31,23 +31,32 @@ import (
 //go:embed testdata
 var pages embed.FS
 
-var chrome struct {
-	once sync.Once
+// chromes are shared by the tests, which run side by side: each has one to
+// itself while it runs, as a Driver takes every tab for its own.
+var chromes = make(chan *chrome, 4)
+
+type chrome struct {
 	url  string
-	err  error
 	stop func()
 }
 
 func TestMain(m *testing.M) {
-	code := m.Run()
-	if chrome.stop != nil {
-		chrome.stop()
+	for range cap(chromes) {
+		chromes <- &chrome{}
 	}
+	code := m.Run()
+	var stopped sync.WaitGroup
+	for range cap(chromes) {
+		if c := <-chromes; c.stop != nil {
+			stopped.Go(c.stop)
+		}
+	}
+	stopped.Wait()
 	os.Exit(code)
 }
 
-// chromeURL starts one headless Chrome for the package, with a throwaway profile
-// and a port of its own.
+// chromeURL lends the test a headless Chrome with a throwaway profile and a port
+// of its own, once one is free.
 func chromeURL(t *testing.T) string {
 	t.Helper()
 	var bin string
@@ -66,11 +75,15 @@ func chromeURL(t *testing.T) string {
 		}
 		t.Skip("no Chrome")
 	}
-	chrome.once.Do(func() { chrome.url, chrome.stop, chrome.err = startChrome(bin) })
-	if chrome.err != nil {
-		t.Fatal(chrome.err)
+	c := <-chromes
+	t.Cleanup(func() { chromes <- c })
+	if c.stop == nil {
+		var err error
+		if c.url, c.stop, err = startChrome(bin); err != nil {
+			t.Fatal(err)
+		}
 	}
-	return chrome.url
+	return c.url
 }
 
 func startChrome(bin string) (url string, stop func(), err error) {
@@ -94,9 +107,7 @@ func startChrome(bin string) (url string, stop func(), err error) {
 		return "", nil, err
 	}
 	found := make(chan string, 1)
-	drained := make(chan struct{})
 	go func() {
-		defer close(drained)
 		lines := bufio.NewScanner(stderr)
 		for lines.Scan() {
 			if u, ok := strings.CutPrefix(lines.Text(), "DevTools listening on "); ok {
@@ -104,6 +115,13 @@ func startChrome(bin string) (url string, stop func(), err error) {
 			}
 		}
 		_, _ = io.Copy(io.Discard, stderr)
+	}()
+	// The end of the output is no sign that it has gone: what Chrome started, such
+	// as its updater, holds that open for minutes.
+	exited := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(exited)
 	}()
 	stop = func() {
 		// Asked to close, Chrome takes its own temporary folder with it; a
@@ -115,13 +133,12 @@ func startChrome(bin string) (url string, stop func(), err error) {
 			defer c.Close()
 		}
 		select {
-		case <-drained:
+		case <-exited:
 		case <-ctx.Done():
 			_ = cmd.Process.Signal(syscall.SIGTERM)
 		}
 		kill := time.AfterFunc(15*time.Second, func() { _ = cmd.Process.Kill() })
-		<-drained
-		_ = cmd.Wait()
+		<-exited
 		kill.Stop()
 		// A helper process may still be writing as the browser leaves.
 		for range 50 {
@@ -134,7 +151,7 @@ func startChrome(bin string) (url string, stop func(), err error) {
 	select {
 	case url = <-found:
 		return url, stop, nil
-	case <-drained:
+	case <-exited:
 	case <-time.After(60 * time.Second):
 	}
 	stop()
@@ -160,6 +177,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
+	t.Parallel()
 	url := chromeURL(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	t.Cleanup(cancel)
@@ -332,7 +350,7 @@ func TestTheCleanWindowHasNoLoginsAndGoesWithTheTask(t *testing.T) {
 	}
 
 	r.allow("127.0.0.1")
-	if err := r.Close(r.ctx); err != nil {
+	if _, err := r.Close(r.ctx); err != nil {
 		t.Fatal(err)
 	}
 	got = r.ok(r.Read(r.ctx, 1))

@@ -1,0 +1,27 @@
+<!doctype html><title>Clock</title>
+<p id="out">nothing yet</p>
+<div id="all"></div>
+<script>
+	// What each button says at first, and after each step.
+	const names = {
+		pay: ['Pay now 10:00', 'Pay now 09:51', 'Pay now 09:50', 'Pay now 09:49', 'Pay now 09:48'],
+		train: ['Train 08:30', 'Train 08:39'],
+		price: ['Reserve for 90, held 10:00', 'Reserve for 91, held 09:51', 'Reserve for 91, held 09:50', 'Reserve for 91, held 09:49'],
+		fast: ['Left: 100', 'Left: 91', 'Left: 80', 'Left: 70', 'Left: 60'],
+		jump: ['Held 10:00', 'Held 08:00', 'Held 07:59', 'Held 07:58'],
+	}
+	const buttons = Object.values(names).map(says => {
+		const b = document.createElement('button')
+		b.textContent = says[0]
+		b.onclick = () => { out.textContent = 'pressed ' + says[0] }
+		all.append(b)
+		return [b, says]
+	})
+	;(async () => {
+		for (let i = 1; i < 6; i++) {
+			await fetch('/when')
+			for (const [b, says] of buttons) b.textContent = says[Math.min(i, says.length - 1)]
+			await fetch('/said?changed')
+		}
+	})()
+</script>

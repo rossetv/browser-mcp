@@ -55,6 +55,7 @@ type browser struct {
 	clean bool
 	// at is the address of Claude's page, when a test sets one.
 	at   string
+	kept string // the tabs that the end of a task leaves
 	fail error
 	// during runs inside each call that reads or acts, with that call's context.
 	during func(context.Context)
@@ -103,6 +104,9 @@ func (b *browser) Back(ctx context.Context) (string, error) { return b.note(ctx,
 func (b *browser) SwitchTab(ctx context.Context, n int) (string, error) {
 	return b.note(ctx, "tab "+strconv.Itoa(n))
 }
+func (b *browser) CloseTab(ctx context.Context, n int) (string, error) {
+	return b.note(ctx, "close tab "+strconv.Itoa(n))
+}
 func (b *browser) AnswerDialog(ctx context.Context, accept bool, text string) (string, error) {
 	return b.note(ctx, "dialog "+strconv.FormatBool(accept)+" "+text)
 }
@@ -110,9 +114,9 @@ func (b *browser) Picture(ctx context.Context) ([]byte, error) {
 	_, err := b.note(ctx, "picture")
 	return []byte("jpeg-of-the-page"), err
 }
-func (b *browser) Close(ctx context.Context) error {
+func (b *browser) Close(ctx context.Context) (string, error) {
 	_, err := b.note(ctx, "close")
-	return err
+	return b.kept, err
 }
 func (b *browser) Where() (string, bool) {
 	b.mu.Lock()
@@ -262,6 +266,7 @@ func every(task string) map[string]map[string]any {
 		"scroll":          with(map[string]any{"direction": "down"}),
 		"go_back":         with(nil),
 		"switch_tab":      with(map[string]any{"tab": 1}),
+		"close_tab":       with(map[string]any{"tab": 1}),
 		"answer_dialog":   with(map[string]any{"accept": true}),
 		"screenshot":      with(nil),
 		"ask_person":      with(nil),
@@ -299,7 +304,7 @@ func TestTheToolsAreExactlyTheseAndAllButOpenPageNeedTheTask(t *testing.T) {
 		}
 	}
 	want := []string{"open_page", "read_page", "click", "fill", "choose", "press_key", "scroll", "go_back",
-		"switch_tab", "answer_dialog", "screenshot", "ask_person", "wait_for_person", "finish"}
+		"switch_tab", "close_tab", "answer_dialog", "screenshot", "ask_person", "wait_for_person", "finish"}
 	slices.Sort(names)
 	slices.Sort(want)
 	if !slices.Equal(names, want) {
@@ -422,7 +427,8 @@ func TestOneConversationAtATimeAndAFailedOpenKeepsItsTaskWord(t *testing.T) {
 		t.Errorf("the task's own tabs were closed: %v", did)
 	}
 
-	if done := r.call("finish", map[string]any{"task": task}); done.failed {
+	r.browser.kept = "Tab 2, signed-in, the person's: \"Basket\"\n"
+	if done := r.call("finish", map[string]any{"task": task}); done.failed || !strings.Contains(done.text, r.browser.kept) {
 		t.Fatalf("finish: %+v", done)
 	}
 	if got := r.call("read_page", map[string]any{"task": task}); !strings.HasPrefix(got.text, "This task has ended") {
@@ -452,6 +458,7 @@ func TestEachToolAsksTheBrowserForWhatClaudeAsked(t *testing.T) {
 		{"scroll", map[string]any{"direction": "up", "ref": 5}, "scroll 5 up"},
 		{"go_back", nil, "back"},
 		{"switch_tab", map[string]any{"tab": 2}, "tab 2"},
+		{"close_tab", map[string]any{"tab": 3}, "close tab 3"},
 		{"answer_dialog", map[string]any{"accept": false, "text": "no"}, "dialog false no"},
 	} {
 		if c.args == nil {

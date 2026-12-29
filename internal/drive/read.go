@@ -25,6 +25,7 @@ type ref struct {
 	// hops lead from the page down through the frames it is in.
 	hops []hop
 	sign sign
+	read time.Time
 }
 
 type refKey struct {
@@ -62,7 +63,7 @@ func (d *Driver) read(ctx context.Context, l *link, p *page, part int) (string, 
 	var head strings.Builder
 	d.mu.Lock()
 	window := "signed-in"
-	if d.clean != "" && p.context == d.clean {
+	if d.isClean(p.context) {
 		window = "clean"
 	}
 	d.mu.Unlock()
@@ -74,10 +75,11 @@ func (d *Driver) read(ctx context.Context, l *link, p *page, part int) (string, 
 		fmt.Fprintf(&head, "%sWindow: %s\n", preamble, window)
 		f, err := d.check(ctx, p)
 		var blocked *Blocked
+		var crash *crashed
 		switch {
 		case errors.Is(err, ErrDialog):
 			continue
-		case errors.As(err, &blocked), errors.Is(err, errNotLoaded):
+		case errors.As(err, &blocked), errors.As(err, &crash), errors.Is(err, errNotLoaded):
 			d.drop(err.Error())
 			head.WriteString(err.Error() + "\n")
 		case err != nil:
@@ -90,8 +92,8 @@ func (d *Driver) read(ctx context.Context, l *link, p *page, part int) (string, 
 				v := d.veil()
 				fmt.Fprintf(&head, "Address: %s\n", quote(v.address(f.URL)))
 				if open.unseen {
-					head.WriteString("The page does not answer. It may show a dialog that cannot be answered from here: " +
-						"ask the person to answer it, or to see what is wrong.\n")
+					head.WriteString("The page does not answer. It may have crashed, or show a dialog that cannot be answered " +
+						"from here: ask the person to answer it, or to see what is wrong.\n")
 					break
 				}
 				fmt.Fprintf(&head, "A dialog is open (%s): %s\n", plain(open.kind), quoteLong(v.mask(open.message)))
@@ -131,21 +133,23 @@ func (d *Driver) read(ctx context.Context, l *link, p *page, part int) (string, 
 		break
 	}
 
-	tabs, title, err := d.tabList(ctx, l, p)
+	web, err := d.web(ctx, l)
 	if err != nil {
 		return "", err
 	}
-	if title != "" {
-		head.WriteString("Title: " + title + "\n")
-	}
 	v := d.veil()
+	for _, t := range web {
+		if t.TargetID == p.id && d.shows(l, t) {
+			head.WriteString("Title: " + quote(v.mask(t.Title)) + "\n")
+		}
+	}
 	d.mu.Lock()
 	for _, n := range d.notes {
 		head.WriteString(v.mask(n) + "\n")
 	}
 	d.notes = nil
 	d.mu.Unlock()
-	head.WriteString(tabs)
+	head.WriteString(d.list(l, web, p.id))
 
 	part = max(part, 1)
 	text, given, parts := cut(v.render(lines), part)
@@ -219,50 +223,51 @@ func cut(lines iter.Seq2[string, *numbered], part int) (text string, given []*nu
 	return b.String(), given, parts
 }
 
-// tabList names every tab, and the shown page's title. A signed-in tab on a site
-// not added is named by its site alone.
-func (d *Driver) tabList(ctx context.Context, l *link, shown *page) (list, title string, err error) {
-	web, err := d.web(ctx, l)
-	if err != nil {
-		return "", "", err
+// list names tabs, one on a line.
+func (d *Driver) list(l *link, tabs []cdp.TargetInfo, shown string) string {
+	var b strings.Builder
+	for _, t := range tabs {
+		note := ""
+		if t.TargetID == shown {
+			note = " (shown)"
+		}
+		b.WriteString(d.named(l, t, note) + "\n")
 	}
+	return b.String()
+}
+
+// named gives a tab's number, window and title, and why it is not closed by
+// itself. A signed-in one on a site not added is named by its site alone.
+func (d *Driver) named(l *link, t cdp.TargetInfo, note string) string {
 	d.mu.Lock()
-	clean := d.clean
-	known := map[string]string{}
-	for id, p := range l.pages {
-		known[id] = p.url
-	}
-	number := map[string]int{}
-	for _, t := range web {
-		number[t.TargetID] = d.tabs[t.TargetID]
+	known, window := *d.tabOf(t.TargetID), "signed-in"
+	if d.isClean(t.BrowserContextID) {
+		window = "clean"
 	}
 	d.mu.Unlock()
-	v := d.veil()
-	slices.SortFunc(web, func(a, b cdp.TargetInfo) int { return number[a.TargetID] - number[b.TargetID] })
-
-	var b strings.Builder
-	for _, t := range web {
-		fmt.Fprintf(&b, "Tab %d", number[t.TargetID])
-		if t.TargetID == shown.id {
-			b.WriteString(" (shown)")
-		}
-		open := func(u string) bool {
-			return u == "" || u == "about:blank" || strings.HasPrefix(u, "chrome://new") || d.added(u)
-		}
-		switch {
-		case clean != "" && t.BrowserContextID == clean:
-			fmt.Fprintf(&b, ", clean: %s\n", quote(v.mask(t.Title)))
-		case open(t.URL) && open(known[t.TargetID]):
-			fmt.Fprintf(&b, ", signed-in: %s\n", quote(v.mask(t.Title)))
-		default:
-			fmt.Fprintf(&b, ", signed-in: a site not added, %s\n", quote(siteOf(t.URL)))
-			continue
-		}
-		if t.TargetID == shown.id {
-			title = quote(v.mask(t.Title))
-		}
+	switch {
+	case !known.opened:
+		window += ", the person's"
+	case known.used:
+		window += ", filled in or pressed"
 	}
-	return b.String(), title, nil
+	name := "a site not added, " + quote(siteOf(t.URL))
+	if d.shows(l, t) {
+		name = quote(d.veil().mask(t.Title))
+	}
+	return fmt.Sprintf("Tab %d%s, %s: %s", known.n, note, window, name)
+}
+
+// shows says a tab's title may be told.
+func (d *Driver) shows(l *link, t cdp.TargetInfo) bool {
+	d.mu.Lock()
+	clean, at := d.isClean(t.BrowserContextID), ""
+	if p := l.pages[t.TargetID]; p != nil {
+		at = p.url
+	}
+	d.mu.Unlock()
+	open := func(u string) bool { return u == "" || isBlank(u) || d.added(u) }
+	return clean || open(t.URL) && open(at)
 }
 
 const (
@@ -271,12 +276,6 @@ const (
 	framesTimeout = 10 * time.Second
 	maxFrames     = 8   // frames inside one another
 	maxNested     = 500 // elements inside one another
-)
-
-// Variables for the tests alone.
-var (
-	frameTimeout = 5 * time.Second // for one call to a frame inside the page
-	maxSize      = 32 << 20        // for the trees of a page and its frames, in bytes
 )
 
 // line is one line of a page. The page's own words stay apart until all secrets
@@ -317,6 +316,7 @@ type place struct {
 	hops  []hop
 	byID  map[string]*cdp.AXNode
 	signs map[int]sign // by element
+	read  time.Time
 }
 
 var (
@@ -370,7 +370,7 @@ func (w *walk) within(ctx context.Context, in int, ask func(context.Context) err
 	if in == 0 {
 		return ask(ctx)
 	}
-	ctx, cancel := context.WithTimeout(ctx, min(frameTimeout, w.left))
+	ctx, cancel := context.WithTimeout(ctx, min(w.d.frameTimeout, w.left))
 	defer cancel()
 	start := time.Now()
 	err := ask(ctx)
@@ -391,8 +391,9 @@ func (w *walk) frame(ctx context.Context, at place, depth int) error {
 	if err != nil {
 		return err
 	}
+	at.read = w.d.now()
 	// The trees around it are held while a frame is read.
-	if w.size += len(tree); w.size > maxSize {
+	if w.size += len(tree); w.size > w.d.maxSize {
 		return cdp.ErrTooLarge
 	}
 	// Unpacked here and not in the call, which outlives a read that was given up.
@@ -450,7 +451,7 @@ func (w *walk) node(ctx context.Context, at *place, n *cdp.AXNode, depth, nested
 		return nil
 	}
 
-	value, secret := strings.TrimSpace(text(n.Value)), false
+	value, holds := strings.TrimSpace(text(n.Value)), ordinary
 	act := acts(n)
 	var said strings.Builder
 	for _, prop := range n.Properties {
@@ -461,12 +462,12 @@ func (w *walk) node(ctx context.Context, at *place, n *cdp.AXNode, depth, nested
 	}
 	if n.BackendNodeID != 0 && (fieldRoles[role] || value != "") && role != "RootWebArea" {
 		var err error
-		if secret, err = w.secret(ctx, at, n.BackendNodeID, name, value); err != nil {
+		if holds, err = w.holds(ctx, at, n.BackendNodeID, name, value); err != nil {
 			return err
 		}
 	}
 
-	show := name != "" || act || secret || role == "image" || role == "dialog" || role == "alert" || role == "alertdialog"
+	show := name != "" || act || holds != ordinary || role == "image" || role == "dialog" || role == "alert" || role == "alertdialog"
 	if role == "RootWebArea" || role == "none" || role == "generic" && !act {
 		show = false
 	}
@@ -479,9 +480,16 @@ func (w *walk) node(ctx context.Context, at *place, n *cdp.AXNode, depth, nested
 		out.what = fmt.Sprintf("[%d] %s", out.gives.n, role)
 	}
 	switch {
-	case secret && value == "":
+	case holds == secret && value == "":
 		out.tail = " (password, empty)" + out.tail
-	case secret:
+	case holds == cardCode && value == "":
+		out.tail = " (card security code, empty)" + out.tail
+	case holds == cardCode:
+		out.tail = " (card security code, filled)" + out.tail
+	case holds == cardNumber && value != "":
+		out.value = lastDigits(value)
+		out.tail = " (card number, filled: no more than its last four digits are given)" + out.tail
+	case holds == secret:
 		out.tail = " (password, filled)" + out.tail
 		out.shown = strings.Trim(value, masked) != ""
 	case value != name:
@@ -489,7 +497,7 @@ func (w *walk) node(ctx context.Context, at *place, n *cdp.AXNode, depth, nested
 	}
 	w.lines = append(w.lines, out)
 	// What a field holds is in the nodes below it too.
-	if secret || fieldRoles[role] {
+	if holds != ordinary || fieldRoles[role] {
 		return nil
 	}
 	// A name that is cut leaves its words to the texts below.
@@ -505,49 +513,55 @@ func (w *walk) skip(depth int, why string) {
 	w.lines = append(w.lines, line{depth: depth, what: why})
 }
 
-// secret says whether an element holds a password or a code, and learns it.
-func (w *walk) secret(ctx context.Context, at *place, id int, label, value string) (bool, error) {
+// holds says what an element holds, and learns it where that is a secret.
+func (w *walk) holds(ctx context.Context, at *place, id int, label, value string) (content, error) {
 	var node cdp.Node
 	err := w.call(ctx, len(at.hops), func(ctx context.Context) (err error) {
 		node, err = at.s.DescribeNode(ctx, id)
 		return err
 	})
 	if err != nil {
-		return false, err
+		return ordinary, err
 	}
 	typed := node.NodeName == "INPUT" || node.NodeName == "TEXTAREA"
-	is := typed && namesSecret(label)
+	hides, names := false, []string{label}
 	for i := 0; i+1 < len(node.Attributes); i += 2 {
 		switch name, v := strings.ToLower(node.Attributes[i]), node.Attributes[i+1]; name {
 		case "type":
-			is = is || strings.EqualFold(v, "password")
+			hides = strings.EqualFold(v, "password")
 		case "autocomplete", "name", "id":
-			is = is || typed && namesSecret(v)
+			names = append(names, v)
 		}
 	}
+	if !typed {
+		names = nil
+	}
+	is := contentOf(hides, names)
 	key := secretKey{at.Loader, id}
 	w.d.mu.Lock()
-	if is {
+	switch {
+	case is == secret:
 		w.known.fields[key] = true
+	case is == ordinary && w.known.fields[key]:
+		// Once it held one, it always does, as a button that shows a password
+		// makes a plain field of it.
+		is = secret
 	}
-	// Once it held one, it always does, as a button that shows a password makes a
-	// plain field of it.
-	is = w.known.fields[key]
 	w.d.mu.Unlock()
-	if !is || value == "" {
+	if is != secret || value == "" {
 		return is, nil
 	}
 	// findFields does not see into a closed shadow tree.
-	var holds string
+	var held string
 	err = w.call(ctx, len(at.hops), func(ctx context.Context) (err error) {
-		holds, err = at.s.FieldText(ctx, id)
+		held, err = at.s.FieldText(ctx, id)
 		return err
 	})
 	if err != nil {
-		return false, err
+		return ordinary, err
 	}
-	w.d.learn(w.known, holds)
-	return true, nil
+	w.d.learn(w.known, held)
+	return secret, nil
 }
 
 // number gives an element the same ref for as long as its document lives. It can
@@ -562,7 +576,7 @@ func (w *walk) number(at *place, node int) *numbered {
 		n = w.d.lastRef
 		w.d.refs[key] = n
 	}
-	return &numbered{n, ref{refKey: key, page: w.p.id, frame: at.ID, hops: at.hops, sign: at.signs[node]}}
+	return &numbered{n, ref{refKey: key, page: w.p.id, frame: at.ID, hops: at.hops, sign: at.signs[node], read: at.read}}
 }
 
 // inside reads the frame that an element holds, or says that it cannot be read.

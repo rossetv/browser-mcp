@@ -1,16 +1,19 @@
 package drive
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
-// SetFrameTimeout and SetMaxSize return what puts the old value back.
-func SetFrameTimeout(d time.Duration) func() {
-	old := frameTimeout
-	frameTimeout = d
-	return func() { frameTimeout = old }
-}
+func (d *Driver) SetFrameTimeout(to time.Duration) { d.frameTimeout = to }
 
-func SetMaxSize(n int) func() {
-	old := maxSize
-	maxSize = n
-	return func() { maxSize = old }
+func (d *Driver) SetMaxSize(n int) { d.maxSize = n }
+
+// SetClock has the driver go by a clock of the test's, and run pass in place of a wait.
+func (d *Driver) SetClock(now func() time.Time, pass func(time.Duration)) {
+	d.now = now
+	d.wait = func(_ context.Context, long time.Duration) error {
+		pass(long)
+		return nil
+	}
 }

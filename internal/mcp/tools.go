@@ -139,6 +139,12 @@ func (s *server) register(m *sdk.Server) map[string]bool {
 		func(ctx context.Context, in tabIn) *sdk.CallToolResult {
 			return s.act(ctx, in.Task, func(ctx context.Context) (string, error) { return b.SwitchTab(ctx, in.Tab) })
 		})
+	add(m, names, "close_tab", "Closes a tab, by the number the page text lists. What is filled in there is lost: where "+
+		"the list says that the tab is the person's, or filled in or pressed, ask the person first. The last tab "+
+		"stays. If the page asks whether to leave it, answer_dialog answers that.", acts, nil,
+		func(ctx context.Context, in tabIn) *sdk.CallToolResult {
+			return s.act(ctx, in.Task, func(ctx context.Context) (string, error) { return b.CloseTab(ctx, in.Tab) })
+		})
 	add(m, names, "answer_dialog", "Answers the dialog a page shows. Accepting may send, book or pay: do that only "+
 		"when the person asked for it.", acts, nil,
 		func(ctx context.Context, in dialogIn) *sdk.CallToolResult {
@@ -237,7 +243,7 @@ func (s *server) open(ctx context.Context, in openIn) *sdk.CallToolResult {
 		defer s.visited(task)
 		if fresh {
 			// Tabs left by a task that never called finish; Open says if the browser is out of reach.
-			_ = s.Browser.Close(ctx)
+			_, _ = s.Browser.Close(ctx)
 		}
 		text, err := s.Browser.Open(ctx, in.URL)
 		if err != nil {
@@ -307,9 +313,10 @@ func (s *server) wait(ctx context.Context, in taskIn) *sdk.CallToolResult {
 }
 
 func (s *server) finish(ctx context.Context, in taskIn) *sdk.CallToolResult {
+	var kept string
 	res := s.use(ctx, in.Task, func(ctx context.Context) (*sdk.CallToolResult, error) {
 		// The task ends below whether or not its tabs could be closed.
-		_ = s.Browser.Close(ctx)
+		kept, _ = s.Browser.Close(ctx)
 		return nil, nil
 	})
 	if res != nil {
@@ -322,5 +329,10 @@ func (s *server) finish(ctx context.Context, in taskIn) *sdk.CallToolResult {
 		}
 	}
 	// Any other error comes after the task has ended, and the wheel has dealt with the window.
-	return say("The task is finished. There is nothing more to call: tell the person what you found or did.")
+	const finished = "The task is finished. There is nothing more to call: tell the person what you found or did."
+	if kept != "" {
+		return say(finished+" These tabs stay open, as the person opened or used them, or something was filled in or "+
+			"pressed there.", kept)
+	}
+	return say(finished)
 }

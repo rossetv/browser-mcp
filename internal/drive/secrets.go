@@ -3,15 +3,12 @@ package drive
 import (
 	"cmp"
 	"iter"
-	"maps"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"browser-mcp/internal/cdp"
 )
 
 // known is what is known of the secrets of one tab.
@@ -41,11 +38,7 @@ const (
 func (d *Driver) knownOf(tab, loader string) *known {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	k := d.known[tab]
-	if k == nil {
-		k = &known{fields: map[secretKey]bool{}}
-		d.known[tab] = k
-	}
+	k := &d.tabOf(tab).known
 	if k.loader != loader {
 		k.loader, k.values = loader, map[string]bool{}
 	}
@@ -64,44 +57,89 @@ func (d *Driver) learn(k *known, values ...string) {
 
 // left forgets the values of a page that its tab has left for another. d.mu is held.
 func (d *Driver) left(tab, loader string) {
-	if k := d.known[tab]; k != nil && k.loader != loader {
+	if k := d.tabs[tab]; k != nil && k.loader != loader {
 		k.loader, k.values = "", nil
 	}
 }
 
-// forgetOthers forgets the tabs that are gone. d.mu is held.
-func (d *Driver) forgetOthers(there []cdp.TargetInfo) {
-	maps.DeleteFunc(d.known, func(tab string, _ *known) bool {
-		return !slices.ContainsFunc(there, func(t cdp.TargetInfo) bool { return t.TargetID == tab })
-	})
-}
-
 var (
 	// secretRe is for the words of a name. A postcode, a promo code, a country
-	// code, a booking's confirmation code and a card's security code stay
-	// readable: a booking needs them.
+	// code and a booking's confirmation code stay readable: a booking needs them.
 	secretRe = regexp.MustCompile(`pass ?w|pass ?code|pass ?phrase|\bpwd` +
 		`|\b(one ?time|sms|login|log in|sign in|verif[a-z]*|auth[a-z]*|2 ?fa|two factor|two step) (pass|pin|code)` +
 		`|\b[th]?otps?\b|\botc\b|\bm ?fa\b|\b2 ?fa\b|\bpin( \d+| number)?$` +
 		`|\b\d digit ([a-z]+ )?code|\bdigit \d`)
+	// A code to sign in with may be called a security code too, so that alone is
+	// for a field that is not known to hold one.
+	cardCodeRe   = regexp.MustCompile(`cv[cv]|\bcvn\b|\bcsc\b|card (security|verification)|\b3 digit`)
+	securityRe   = regexp.MustCompile(`security code`)
+	cardNumberRe = regexp.MustCompile(`(card|\bcc) ?(num(ber)?|no|nr)\b`)
+
 	humpRe  = regexp.MustCompile(`([a-z])([A-Z])|([A-Z])([A-Z][a-z])`)
 	digitRe = regexp.MustCompile(`([a-z])(\d)|(\d)([a-z])`)
 	gapRe   = regexp.MustCompile(`[^\pL\pN]+`)
 )
 
-// namesSecret says whether what a field is called, such as userOtp1 or "Your
-// one-time code", is the name of a password or of a code to sign in with.
-func namesSecret(s string) bool {
+// plainly gives what a field is called, such as userOtp1, as words: user otp 1.
+func plainly(s string) string {
 	s = strings.ToLower(humpRe.ReplaceAllString(s, "$1$3 $2$4"))
 	s = digitRe.ReplaceAllString(s, "$1$3 $2$4")
-	return secretRe.MatchString(strings.TrimSpace(gapRe.ReplaceAllString(s, " ")))
+	return strings.TrimSpace(gapRe.ReplaceAllString(s, " "))
+}
+
+// namesSecret says whether what a field is called is the name of a password or
+// of a code to sign in with.
+func namesSecret(s string) bool { return secretRe.MatchString(plainly(s)) }
+
+// content is what a field holds that is not given as it stands.
+type content int
+
+const (
+	ordinary   content = iota
+	secret             // a password, or a code to sign in with: hidden wherever it stands
+	cardCode           // a card's security code: hidden in its field alone
+	cardNumber         // its last digits are given
+)
+
+// contentOf tells what a field holds by what it is called. hides says it does
+// not show what is typed in it.
+func contentOf(hides bool, names []string) content {
+	any := func(re *regexp.Regexp) bool {
+		return slices.ContainsFunc(names, func(name string) bool { return re.MatchString(plainly(name)) })
+	}
+	switch {
+	case any(cardCodeRe):
+		return cardCode
+	case any(cardNumberRe):
+		return cardNumber
+	case hides || any(secretRe):
+		return secret
+	case any(securityRe):
+		return cardCode
+	}
+	return ordinary
+}
+
+// lastDigits are the last four of a card's number, or "" where the field holds
+// no more than those, as one of four boxes does.
+func lastDigits(number string) string {
+	digits := strings.Map(func(r rune) rune {
+		if r < '0' || r > '9' {
+			return -1
+		}
+		return r
+	}, number)
+	if len(digits) <= 4 {
+		return ""
+	}
+	return digits[len(digits)-4:]
 }
 
 // field is a field with something in it, as findFields gives it.
 type field struct {
-	Secret bool     `json:"secret"`
-	Names  []string `json:"names"`
-	Value  string   `json:"value"`
+	Hides bool     `json:"hides"`
+	Names []string `json:"names"`
+	Value string   `json:"value"`
 }
 
 // findFields runs in a frame's window. It finds the fields that do not show too,
@@ -120,8 +158,8 @@ const findFields = `function() {
 			const list = is ? secret : other
 			if (list.length >= 1000) continue
 			const label = [...el.labels ?? []].map(l => l.textContent).join(' ')
-			const names = is ? [] : [el.autocomplete, el.name, el.id, el.placeholder, el.title, el.ariaLabel, label]
-			list.push({ secret: is, names: names.map(s => (s ?? '').slice(0, 200)), value: el.value.slice(0, 1000) })
+			const names = [el.autocomplete, el.name, el.id, el.placeholder, el.title, el.ariaLabel, label]
+			list.push({ hides: is, names: names.map(s => (s ?? '').slice(0, 200)), value: el.value.slice(0, 1000) })
 		}
 	}
 	return [...secret, ...other]
@@ -136,7 +174,7 @@ func secretsOf(fields []field) []string {
 		values, joined = append(values, joined), ""
 	}
 	for _, f := range fields {
-		if !f.Secret && !slices.ContainsFunc(f.Names, namesSecret) {
+		if contentOf(f.Hides, f.Names) != secret {
 			end()
 			continue
 		}
@@ -173,7 +211,7 @@ type secretValue struct {
 func (d *Driver) veil() veil {
 	d.mu.Lock()
 	all := map[string]bool{}
-	for _, k := range d.known {
+	for _, k := range d.tabs {
 		for v := range k.values {
 			all[v] = true
 			all[url.QueryEscape(v)] = true
@@ -213,16 +251,16 @@ func (v veil) mask(s string) string {
 		return s
 	}
 	lower := strings.ToLower(s)
-	for _, secret := range v {
-		if !strings.Contains(lower, secret.probe) {
+	for _, known := range v {
+		if !strings.Contains(lower, known.probe) {
 			continue
 		}
 		var b strings.Builder
 		from := 0
-		for _, at := range secret.re.FindAllStringIndex(s, -1) {
+		for _, at := range known.re.FindAllStringIndex(s, -1) {
 			before, _ := utf8.DecodeLastRuneInString(s[:at[0]])
 			after, _ := utf8.DecodeRuneInString(s[at[1]:])
-			if secret.word && (inWord(before) || inWord(after)) {
+			if known.word && (inWord(before) || inWord(after)) {
 				continue
 			}
 			b.WriteString(s[from:at[0]] + hidden)
