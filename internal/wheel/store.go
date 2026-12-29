@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"browser-mcp/internal/wire"
 )
@@ -16,6 +17,34 @@ type saved struct {
 	// Asked is the site a hand-back adds besides the one on screen.
 	Asked string   `json:"asked,omitempty"`
 	Sites []string `json:"sites"`
+}
+
+// markEvery is how often use of the browser is noted for after a restart.
+const markEvery = time.Minute
+
+// mark notes that the browser is in use, in the time of a file of its own: the
+// saved state is written only as control changes. w.mu is held.
+func (w *Wheel) mark() {
+	now := w.now()
+	if now.Sub(w.marked) < markEvery {
+		return
+	}
+	w.marked = now
+	// Without it, only a restart of Chrome may come too early.
+	if os.WriteFile(w.path+markSuffix, nil, 0o600) == nil {
+		_ = os.Chtimes(w.path+markSuffix, now, now)
+	}
+}
+
+const markSuffix = ".used"
+
+// lastUse is when mark last noted a use, zero if there is none.
+func lastUse(path string) time.Time {
+	info, err := os.Stat(path + markSuffix)
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
 }
 
 // syncFile is a variable so that tests need not wait on the disk.

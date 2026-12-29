@@ -124,6 +124,60 @@ func TestAnAddressTypedInControlIsOpenedAndAdded(t *testing.T) {
 	r.is(p)
 }
 
+func TestChromeIsNotRenewedUnderAnybodyAfterARestart(t *testing.T) {
+	for name, x := range map[string]struct {
+		before  func(*rig)
+		renewed bool
+	}{
+		"nobody was there":   {func(*rig) {}, true},
+		"Claude was at work": {func(r *rig) { r.begin(); r.must(r.use()) }, false},
+		"Claude had ended":   {func(r *rig) { r.begin(); r.must(r.use()); r.must(r.Finish(ctx, r.task)) }, true},
+		"the person had it":  {func(r *rig) { r.take("") }, false},
+		"the person gave it back": {func(r *rig) {
+			r.take("")
+			r.Touch()
+			r.must(r.Give(ctx, "p1"))
+			r.begin()
+			r.must(r.Finish(ctx, r.task))
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			x.before(r)
+			r.k.pass(5 * time.Minute)
+			r.restart()
+			r.f.took()
+			r.must(r.Renew(ctx))
+			if got := slices.Contains(r.f.took(), "restart"); got != x.renewed {
+				t.Errorf("Chrome restarted: %v", got)
+			}
+			if x.renewed {
+				return
+			}
+			r.k.pass(time.Hour)
+			r.f.on["restart"] = func() {
+				if r.act.TryLock() {
+					r.act.Unlock()
+					t.Error("somebody could take the browser as Chrome restarts")
+				}
+			}
+			r.must(r.Renew(ctx))
+			if got := r.f.took(); !slices.Contains(got, "restart") {
+				t.Errorf("Chrome is never restarted: %q", got)
+			}
+		})
+	}
+}
+
+// use is one call of Claude's.
+func (r *rig) use() error {
+	_, done, err := r.Use(ctx, r.task)
+	if err != nil {
+		return err
+	}
+	return done()
+}
+
 func TestOnlyTheSitesThePageShowedAreAdded(t *testing.T) {
 	r := newRig(t)
 	r.take("harbourstays.example")

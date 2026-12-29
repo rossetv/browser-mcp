@@ -72,10 +72,10 @@ func (s *Site) update(ctx context.Context) {
 	b := s.browser
 	s.mu.Unlock()
 	newer := b.Chrome == wire.ChromeUp && b.Version != "" && b.Newest != "" && b.Newest != b.Version
-	if !newer || !s.Wheel.Free() {
+	if !newer {
 		return
 	}
-	if err := s.Hand.Restart(ctx); err != nil {
+	if err := s.Wheel.Renew(ctx); err != nil {
 		s.Log.Warn("Chrome could not be restarted for its update")
 	}
 }

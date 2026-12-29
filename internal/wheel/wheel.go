@@ -8,6 +8,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -111,6 +112,8 @@ type Wheel struct {
 	page      string // the person's page in control
 	connected map[string]int
 	touched   time.Time // the person's last touch
+	before    time.Time // the last use of the browser before this start
+	marked    time.Time // when a use was last noted for the next start
 
 	task   string
 	called time.Time
@@ -127,7 +130,7 @@ func New(path string, hand Hand, drive Drive, now func() time.Time) *Wheel {
 	s := load(path)
 	w := &Wheel{
 		path: path, hand: hand, drive: drive, now: now, settle: settleLimit,
-		holder: s.Holder, asked: s.Asked, sites: s.Sites,
+		holder: s.Holder, asked: s.Asked, sites: s.Sites, before: lastUse(path),
 		connected: map[string]int{}, calls: map[*call]struct{}{}, changed: make(chan struct{}),
 	}
 	if w.holder == wire.HolderPerson {
@@ -323,6 +326,7 @@ func (w *Wheel) Use(ctx context.Context, task string) (context.Context, func() e
 		return nil, nil, err
 	}
 	w.called = w.now()
+	w.mark()
 	ctx, cancel := context.WithCancelCause(ctx)
 	c := &call{cancel: cancel, done: make(chan struct{})}
 	w.calls[c] = struct{}{}
@@ -388,6 +392,11 @@ func (w *Wheel) stopCalls(why error) []chan struct{} {
 func (w *Wheel) endTask() {
 	w.stopCalls(ErrEnded)
 	w.task, w.opened, w.link, w.handed = "", "", link{}, false
+	if w.now().Sub(w.touched) >= taskIdle {
+		// Nobody has used it lately but the task.
+		_ = os.Remove(w.path + markSuffix)
+		w.marked = time.Time{}
+	}
 }
 
 // closeClean restarts Chrome when the clean window will not go, which ends it.
@@ -484,6 +493,7 @@ func (w *Wheel) Wait(ctx context.Context, task string, d time.Duration) (Waited,
 			return "", err
 		}
 		w.called = w.now()
+		w.mark()
 		theirs, given, changed := w.refusal() != nil, w.handed, w.changed
 		w.mu.Unlock()
 		switch {
@@ -543,6 +553,7 @@ func (w *Wheel) Touch() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.touched = w.now()
+	w.mark()
 }
 
 // Take gives the person control, on this page, at the address they typed or,
@@ -644,6 +655,7 @@ func (w *Wheel) goTo(ctx context.Context, typed string) error {
 	}
 	w.mu.Lock()
 	w.asked, w.failed, w.touched = asked, false, w.now()
+	w.mark()
 	w.signal()
 	w.mu.Unlock()
 	return w.open(ctx, wire.OpenRequest{URL: address})
@@ -838,11 +850,23 @@ func (w *Wheel) letIn(ctx context.Context, before saved, sites []string, then fu
 	return errors.Join(err, w.hand.Claude(ctx, false), store(w.path, before))
 }
 
+// Renew restarts Chrome for a newer one, if nobody is using it. Nobody can take
+// it, or begin a task, before that is done.
+func (w *Wheel) Renew(ctx context.Context) error {
+	w.act.Lock()
+	defer w.act.Unlock()
+	if !w.Free() {
+		return nil
+	}
+	return w.hand.Restart(ctx)
+}
+
 // Free says nobody is using the browser, so that Chrome may be restarted.
 func (w *Wheel) Free() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.moving != "" || w.now().Sub(w.touched) < personIdle {
+	// A task or a touch from before a restart of the gate is known by its time alone.
+	if w.moving != "" || w.now().Sub(w.touched) < personIdle || w.now().Sub(w.before) < taskIdle {
 		return false
 	}
 	// A page left open holds off no longer than the person's last touch does.
