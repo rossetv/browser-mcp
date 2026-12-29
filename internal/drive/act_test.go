@@ -106,6 +106,26 @@ func TestFillingPressesNoButton(t *testing.T) {
 	r.has(got, "The next page")
 }
 
+func TestTheKeysOfAFilledFieldAreHeard(t *testing.T) {
+	r := newRig(t)
+	page := r.ok(r.Open(r.ctx, r.here+"/typed"))
+	for _, c := range []struct{ field, value, want string }{
+		{`textbox "Station"`, "Cork", "Cork"},
+		{`spinbutton "Nights"`, "12.5", "12.5"},
+		{`textbox "Short"`, "abcdef", "abcd"},
+		{`textbox "Card"`, "12345678", "1234 5678"},
+		{`textbox "Digits"`, "12345", "12345"},
+		{`textbox "Note"`, "one\ntwo", "one\\\\ntwo"},
+		{`textbox "Free"`, "words", "words"},
+	} {
+		got := r.ok(r.Fill(r.ctx, []drive.Field{{Ref: r.ref(page, c.field), Value: c.value}}, false))
+		name := strings.Trim(strings.SplitN(c.field, " ", 2)[1], `"`)
+		r.has(got, "after a key: "+name+" holds "+c.want+" and has the focus")
+		r.lacks(got, "sent", "untrusted")
+	}
+	r.has(r.ok(r.Fill(r.ctx, []drive.Field{{Ref: r.ref(page, `Date "Day"`), Value: "2027-03-01"}}, false)), `2027-03-01`)
+}
+
 func TestANumberMeansWhatItMeantWhenItWasGiven(t *testing.T) {
 	r := newRig(t)
 	address := r.here + "/changes"

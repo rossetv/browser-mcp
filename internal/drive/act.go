@@ -539,7 +539,12 @@ func (d *Driver) fill(ctx context.Context, p *page, r ref, field Field, slider b
 	case state == "ok" && field.Value == "":
 		return d.key(ctx, p, r.s, keys["Delete"])
 	case state == "ok":
-		return d.send(ctx, p, func(ctx context.Context) error { return r.s.InsertText(ctx, field.Value) })
+		return d.send(ctx, p, func(ctx context.Context) error {
+			if err := r.s.InsertText(ctx, field.Value); err != nil {
+				return err
+			}
+			return pressKey(ctx, r.s, typedKey)
+		})
 	}
 	return nil
 }
@@ -597,18 +602,24 @@ var keys = map[string]cdp.KeyEvent{
 	"PageDown":   {Key: "PageDown", Code: "PageDown", KeyCode: 34},
 }
 
+// typedKey is what a phone's keyboard says of every letter: that some key was
+// pressed. It does nothing by itself. Some pages look at what was typed only then.
+var typedKey = cdp.KeyEvent{Key: "Unidentified", KeyCode: 229}
+
 func (d *Driver) key(ctx context.Context, p *page, s *cdp.Session, e cdp.KeyEvent) error {
+	return d.send(ctx, p, func(ctx context.Context) error { return pressKey(ctx, s, e) })
+}
+
+func pressKey(ctx context.Context, s *cdp.Session, e cdp.KeyEvent) error {
 	down, up := e, e
 	down.Type, up.Type, up.Text = "keyDown", "keyUp", ""
 	if down.Text == "" {
 		down.Type = "rawKeyDown"
 	}
-	return d.send(ctx, p, func(ctx context.Context) error {
-		if err := s.DispatchKeyEvent(ctx, down); err != nil {
-			return err
-		}
-		return s.DispatchKeyEvent(ctx, up)
-	})
+	if err := s.DispatchKeyEvent(ctx, down); err != nil {
+		return err
+	}
+	return s.DispatchKeyEvent(ctx, up)
 }
 
 // Press presses one key, such as Enter or ArrowDown.
