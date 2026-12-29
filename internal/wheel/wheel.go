@@ -38,8 +38,9 @@ type Drive interface {
 	DismissDialog(ctx context.Context) error
 	// CloseClean disposes of the clean window, and does nothing when there is none.
 	CloseClean(ctx context.Context) error
-	// Attach picks up the tab the person left, after a hand-back.
-	Attach(ctx context.Context, url string) error
+	// Attach picks up the tab the person left, after a hand-back. target is
+	// DevTools' name for it, "" when not known.
+	Attach(ctx context.Context, target string) error
 }
 
 // Why a call is refused.
@@ -747,7 +748,7 @@ func (w *Wheel) give(ctx context.Context, page string, shown func(string) bool) 
 
 	var front string
 	if screen != nil {
-		front = screen.URL
+		front = screen.Target
 	}
 	if err := w.letIn(ctx, before, sites, func() error { return w.drive.Attach(ctx, front) }); err != nil {
 		return w.fail(err)

@@ -231,7 +231,7 @@ func TestATabThatIsSlowToCloseIsNotShownAgain(t *testing.T) {
 		}
 	}
 	c.Close()
-	if err := r.Attach(r.ctx, "about:blank"); err != nil {
+	if err := r.Attach(r.ctx, r.tab("about:blank")); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.ok(r.Read(r.ctx, 1)); tabs(got) != 1 {

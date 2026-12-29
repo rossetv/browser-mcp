@@ -14,6 +14,10 @@ def without_id(field):
     return field and {name: value for name, value in field.items() if name != "id"}
 
 
+def without_target(page):
+    return {name: value for name, value in page.items() if name != "target"}
+
+
 def check(what, ok, got=None):
     if not ok:
         raise SystemExit(f"FAIL {what}: {got!r}")
@@ -102,9 +106,9 @@ class DevTools:
                     raise SystemExit(f"FAIL {method}: {answer['error']}")
                 return answer["result"]
 
-    def evaluate(self, target, expression):
+    def evaluate(self, target, expression, **more):
         session = self.call("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
-        value = self.call("Runtime.evaluate", session, expression=expression, returnByValue=True)["result"].get("value")
+        value = self.call("Runtime.evaluate", session, expression=expression, returnByValue=True, **more)["result"].get("value")
         self.call("Target.detachFromTarget", sessionId=session)
         return value
 
@@ -160,7 +164,7 @@ def main():
     extension.wait("the extension answers", lambda s: True)
 
     check("open is done", extension.order("open", url=SITE) is True)
-    state = extension.wait("the address of the page", lambda s: s["page"] == {"url": SITE, "popup": False})
+    state = extension.wait("the address of the page", lambda s: s["page"] and without_target(s["page"]) == {"url": SITE, "popup": False})
     check("Chrome's bars are 87 px", state["bars"] == 87, state["bars"])
     check("insert without a field is refused", extension.order("insert", s="x") is False)
 
@@ -185,7 +189,7 @@ def main():
     extension.wait("the frame's field took it", lambda s: s["page"] and s["page"]["url"] == SITE + "#sam%40example.com")
 
     click(state, 100, 220)
-    popup = extension.wait("a pop-up", lambda s: s["page"] == {"url": SITE + "popup", "popup": True} and s["bars"] == 35)
+    popup = extension.wait("a pop-up", lambda s: s["page"] and without_target(s["page"]) == {"url": SITE + "popup", "popup": True} and s["bars"] == 35)
     check("no field on the pop-up", popup["focused"] is None, popup["focused"])
     geometry = subprocess.run(["xdotool", "getactivewindow", "getwindowgeometry"], capture_output=True, text=True).stdout
     check("openbox makes the pop-up fill the screen", "Position: 0,0" in geometry and "Geometry: 1000x1974" in geometry, geometry)
@@ -210,6 +214,44 @@ def main():
     go("'http://' + 'bank.example.'.repeat(500) + 'other.example/'")
     extension.wait("a host too long to send whole is not sent at all",
                    lambda s: s["page"] and s["page"]["url"] == "http://")
+
+    def in_front(what, target):
+        extension.wait(what, lambda s: s["page"] and s["page"]["target"] == target)
+
+    def show(target):
+        devtools.call("Target.activateTarget", targetId=target)
+
+    go(f"'{SITE}popup'")
+    first = pages[0]["targetId"]
+    at = SITE + "popup"
+    extension.wait("the one page", lambda s: s["page"] and s["page"]["url"] == at)
+    second, third = (devtools.call("Target.createTarget", url=at)["targetId"] for _ in range(2))
+    for name, target in ("third", third), ("first", first), ("second", second):
+        show(target)
+        in_front(f"the {name} of three tabs at one address is told from the others", target)
+    check("open is done with three tabs at the address", extension.order("open", url=at) is True)
+    in_front("open keeps to the tab in front", second)
+    other = devtools.call("Target.createTarget", url=SITE)["targetId"]
+    in_front("a tab at another address", other)
+    check("open is done from another tab", extension.order("open", url=at) is True)
+    in_front("open goes back to the tab that was in front last", second)
+
+    before = {t["targetId"] for t in devtools.call("Target.getTargets")["targetInfos"]}
+    devtools.evaluate(second, "void open(location.href, '_blank', 'popup,width=400,height=300')", userGesture=True)
+    popup = extension.wait("a pop-up at its opener's address",
+                           lambda s: s["page"] and s["page"]["url"] == at and s["page"]["target"] not in before)["page"]["target"]
+    check("open is done with a pop-up in front", extension.order("open", url=at) is True)
+    in_front("open keeps to the pop-up", popup)
+    show(second)
+    in_front("its opener is told from it", second)
+
+    devtools.evaluate(third, "void setTimeout(() => { for (;;); })")
+    show(third)
+    in_front("a tab that hangs is told too", third)
+    show(first)
+    in_front("and is left again", first)
+    for target in second, third, other, popup:
+        devtools.call("Target.closeTarget", targetId=target)
 
     clean = devtools.call("Target.createBrowserContext")["browserContextId"]
     devtools.call("Target.createTarget", url=SITE, browserContextId=clean, newWindow=True)

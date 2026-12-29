@@ -627,7 +627,7 @@ func TestAttachingLeavesTheTabTheyLeftAndNoOtherSiteNotAdded(t *testing.T) {
 	}
 	c.Close()
 
-	if err := r.Attach(r.ctx, r.there+"/far"); err != nil {
+	if err := r.Attach(r.ctx, r.tab(r.there+"/far")); err != nil {
 		t.Fatal(err)
 	}
 	if address, _ := r.Where(); address != "" && address != r.there+"/far" {
@@ -722,11 +722,11 @@ func (r *rig) dialog(p person, kind string) {
 }
 
 // attach must be done long before a call on a page gives up.
-func (r *rig) attach(address string) {
+func (r *rig) attach(tab string) {
 	r.t.Helper()
 	ctx, cancel := context.WithTimeout(r.ctx, 20*time.Second)
 	defer cancel()
-	if err := r.Attach(ctx, address); err != nil {
+	if err := r.Attach(ctx, tab); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -742,7 +742,7 @@ func TestAttachingDismissesADialogAndKeepsThePageAndTheLock(t *testing.T) {
 	r.dialog(p, "confirm")
 	p.Close()
 
-	r.attach(address)
+	r.attach(r.tab(address))
 	got := r.ok(r.Read(r.ctx, 1))
 	r.has(got, "Address: "+strconv.Quote(address), `value "Sam"`, "answered false", "A dialog was open and was dismissed.")
 	if r.elsewhere.Load() {
@@ -779,7 +779,7 @@ func TestAttachingKeepsAPageWhoseDialogItCannotClose(t *testing.T) {
 	r.dialog(p, "beforeunload")
 	p.Close()
 
-	r.attach(address)
+	r.attach(r.tab(address))
 	got := r.ok(r.Read(r.ctx, 1))
 	r.has(got, "Address: "+strconv.Quote(address), "The page does not answer.")
 	if _, err := r.AnswerDialog(r.ctx, false, ""); err == nil {
@@ -818,7 +818,7 @@ func TestAPageThatWasOnlyBusyIsReadOnceItAnswers(t *testing.T) {
 	}
 	p.Close()
 
-	r.attach(address)
+	r.attach(r.tab(address))
 	r.has(r.ok(r.Read(r.ctx, 1)), "The page does not answer.")
 	r.when <- struct{}{}
 	for {

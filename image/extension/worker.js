@@ -34,11 +34,21 @@ function shorten (address) {
   return url.origin.length > longest ? url.protocol + '//' : url.href.slice(0, longest)
 }
 
+// DevTools' name for a tab. Asking for it attaches to nothing, so no page can tell.
+async function targetOf (tab) {
+  const targets = await chrome.debugger.getTargets().catch(() => [])
+  return targets.find(t => t.type === 'page' && t.tabId === tab.id)?.id ?? ''
+}
+
 async function state () {
   const found = await front().catch(() => null)
   // A new pop-up has no address at first.
   const page = found?.tab.url
-    ? { url: shorten(found.tab.url), popup: found.window.type === 'popup' || found.tab.openerTabId !== undefined }
+    ? {
+        url: shorten(found.tab.url),
+        popup: found.window.type === 'popup' || found.tab.openerTabId !== undefined,
+        target: await targetOf(found.tab)
+      }
     : null
   if (found?.tab.height) bars = found.window.height - found.tab.height
   return { t: 'state', page, bars, focused: (page && focusedFrame(found.tab.id)?.field) || null }
@@ -46,6 +56,7 @@ async function state () {
 
 let reporting = false
 let again = false
+let later = 0
 
 async function report () {
   again = true
@@ -60,28 +71,41 @@ async function report () {
         native.postMessage(now)
         sent = text
       }
+      // Chrome tells of a window's focus before the window has it, and never again.
+      clearTimeout(later)
+      if (!now.page) later = setTimeout(report, 500)
     }
   } finally {
     reporting = false
   }
 }
 
+// The tab Claude was on is in front. Failing that, it was in front last of those at its address.
+async function tabAt (url) {
+  const tabs = (await chrome.tabs.query({})).filter(t => t.url === url)
+  const window = await chrome.windows.getLastFocused().catch(() => null)
+  return tabs.find(t => t.active && t.windowId === window?.id) ??
+    tabs.sort((a, b) => b.lastAccessed - a.lastAccessed)[0]
+}
+
 const orders = {
   async open ({ url }) {
     if (!/^https?:\/\//i.test(url)) return false
+    const there = await tabAt(url)
+    if (there) {
+      await chrome.tabs.update(there.id, { active: true })
+      await chrome.windows.update(there.windowId, { focused: true })
+      return true
+    }
     const window = await chrome.windows.getLastFocused({ populate: true, windowTypes: ['normal'] }).catch(() => null)
     if (!window) {
       await chrome.windows.create({ url, focused: true })
       return true
     }
-    const tabs = await chrome.tabs.query({ windowType: 'normal' })
-    const there = tabs.find(t => t.url === url)
     const active = window.tabs.find(t => t.active)
-    let tab
-    if (there) tab = await chrome.tabs.update(there.id, { active: true })
-    else if (active.url.startsWith('chrome://new')) tab = await chrome.tabs.update(active.id, { url })
-    else tab = await chrome.tabs.create({ windowId: window.id, url })
-    await chrome.windows.update(tab.windowId, { focused: true })
+    if (active.url.startsWith('chrome://new')) await chrome.tabs.update(active.id, { url })
+    else await chrome.tabs.create({ windowId: window.id, url })
+    await chrome.windows.update(window.id, { focused: true })
     return true
   },
 

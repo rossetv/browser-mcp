@@ -439,9 +439,9 @@ func TestALostExtensionLeavesNoPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	extension := connectExtension(t, s.NativeSocket)
-	extension.send(`{"t":"state","page":{"url":"https://example.com/","popup":true},"bars":87,"focused":{"kind":"password","code":false,"x":1,"y":2,"w":3,"h":4}}`)
+	extension.send(`{"t":"state","page":{"url":"https://example.com/","popup":true,"target":"T1"},"bars":87,"focused":{"kind":"password","code":false,"x":1,"y":2,"w":3,"h":4}}`)
 	got := watch(t, events, func(st wire.State) bool { return st.Page != nil })
-	if !got.Page.Popup || got.Bars != 87 || got.Focused == nil || got.Focused.Kind != wire.KindPassword {
+	if !got.Page.Popup || got.Page.Target != "T1" || got.Bars != 87 || got.Focused == nil || got.Focused.Kind != wire.KindPassword {
 		t.Fatalf("state = %+v", got)
 	}
 	_ = extension.c.Close()

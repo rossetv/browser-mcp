@@ -1063,10 +1063,11 @@ func (d *Driver) Where() (address string, clean bool) {
 	return p.url, d.isClean(p.context)
 }
 
-// Attach connects anew, after a hand-back: it goes to the tab at address, the
-// one the person left, and closes the other signed-in tabs on sites not added.
-// Those that stay are the person's from then on.
-func (d *Driver) Attach(ctx context.Context, address string) error {
+// Attach connects anew, after a hand-back: it goes to the tab with this target
+// id, the one the person left, and closes the other signed-in tabs on sites not
+// added. Those that stay are the person's from then on. An address would not do
+// for an id: several tabs may be at one. Claude is told when the tab is not known.
+func (d *Driver) Attach(ctx context.Context, target string) error {
 	ctx, done := d.begin(ctx)
 	defer done()
 	d.Detach()
@@ -1089,8 +1090,12 @@ func (d *Driver) Attach(ctx context.Context, address string) error {
 		return d.isClean(t.BrowserContextID)
 	})
 	left := ""
-	if i := slices.IndexFunc(web, func(t cdp.TargetInfo) bool { return t.URL == address }); i >= 0 {
-		left = web[i].TargetID
+	if slices.ContainsFunc(web, func(t cdp.TargetInfo) bool { return t.TargetID == target }) {
+		left = target
+		// A page may have opened another in front of it since.
+		if err := l.c.Browser().ActivateTarget(ctx, left); err != nil {
+			return err
+		}
 	}
 	var other []cdp.TargetInfo
 	var sites []string
@@ -1107,6 +1112,10 @@ func (d *Driver) Attach(ctx context.Context, address string) error {
 		if left, err = d.newTab(ctx, l, "", false); err != nil {
 			return err
 		}
+	}
+	if left == "" && len(web)-len(other) > 1 {
+		d.note("Which tab the person left could not be told, so this may be another one. Look at the list of tabs, " +
+			"and ask the person if it is not clear, before you go on.")
 	}
 	d.mu.Lock()
 	d.current = left

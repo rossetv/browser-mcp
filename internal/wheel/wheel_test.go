@@ -76,7 +76,7 @@ func (f *fake) State(context.Context) (wire.State, error) {
 	defer f.mu.Unlock()
 	s := wire.State{}
 	if f.screen != "" {
-		s.Page = &wire.Page{URL: f.screen}
+		s.Page = &wire.Page{URL: f.screen, Target: "T1"}
 	}
 	return s, f.fails["state"]
 }
@@ -87,8 +87,8 @@ func (f *fake) URL(context.Context) (string, error) {
 }
 func (f *fake) DismissDialog(context.Context) error { return f.do("dismiss", "dismiss") }
 func (f *fake) CloseClean(context.Context) error    { return f.do("closeClean", "closeClean") }
-func (f *fake) Attach(_ context.Context, url string) error {
-	return f.do("attach", "attach "+url)
+func (f *fake) Attach(_ context.Context, target string) error {
+	return f.do("attach", "attach "+target)
 }
 
 func (f *fake) in() bool {
@@ -611,7 +611,7 @@ func TestSitesAddedByAHandBack(t *testing.T) {
 	}
 }
 
-func TestGiveAttachesToThePageLeftOnceTheSitesCount(t *testing.T) {
+func TestGiveAttachesToTheTabLeftOnceTheSitesCount(t *testing.T) {
 	r := newRig(t)
 	r.take("harbourstays.example")
 	r.f.screen = "https://harbourstays.example/trips"
@@ -627,7 +627,7 @@ func TestGiveAttachesToThePageLeftOnceTheSitesCount(t *testing.T) {
 		}
 	}
 	r.must(r.Give(ctx, "p1"))
-	want := []string{"letIn", "attach https://harbourstays.example/trips"}
+	want := []string{"letIn", "attach T1"}
 	if got := r.f.took(); !slices.Equal(got, want) {
 		t.Errorf("steps = %q, want %q", got, want)
 	}

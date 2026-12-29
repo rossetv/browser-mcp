@@ -36,6 +36,8 @@ type Page struct {
 	URL string `json:"url"`
 	// Popup is true for a pop-up, and for a tab opened from another page.
 	Popup bool `json:"popup"`
+	// Target is DevTools' name for its tab, "" when not known.
+	Target string `json:"target"`
 }
 
 // Kind is the sort of field that has the focus.

@@ -87,7 +87,7 @@ func TestAFrameThatDoesNotAnswerHoldsUpNothing(t *testing.T) {
 	r.has(got, "words before", "words after")
 
 	r.Detach()
-	r.attach(r.here + "/frozen")
+	r.attach(r.tab(r.here + "/frozen"))
 	got = r.ok(r.Read(r.ctx, 1))
 	r.has(got, "words before", "words after", "(this frame cannot be read)")
 	if _, err := r.Picture(r.ctx); err == nil || !strings.Contains(err.Error(), "frame") {
@@ -151,6 +151,6 @@ func TestAttachingIsNotHeldUpByAPageThatNeverAnswers(t *testing.T) {
 	}
 	r.hears("asked")
 	p.Close()
-	r.attach(address)
+	r.attach(r.tab(address))
 	r.has(r.ok(r.Read(r.ctx, 1)), "The page does not answer.")
 }

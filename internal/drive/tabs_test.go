@@ -1,7 +1,9 @@
 package drive_test
 
 import (
+	"encoding/json"
 	"errors"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -16,8 +18,16 @@ import (
 // at the last one, or at the address.
 func (r *rig) theirs(at string, addresses ...string) {
 	r.t.Helper()
+	r.visits(addresses...)
+	r.attach(r.tab(at))
+}
+
+// visits is theirs before they give back. It gives the tabs' target ids.
+func (r *rig) visits(addresses ...string) (ids []string) {
+	r.t.Helper()
 	r.Detach()
 	p := r.person()
+	defer p.Close()
 	for _, address := range addresses {
 		id, err := p.Browser().CreateTarget(r.ctx, address, "", false)
 		if err != nil {
@@ -33,9 +43,53 @@ func (r *rig) theirs(at string, addresses ...string) {
 				loaded = loaded || info.TargetID == id && info.Title != "" && !strings.Contains(address, info.Title)
 			}
 		}
+		ids = append(ids, id)
 	}
-	p.Close()
-	r.attach(at)
+	return ids
+}
+
+// tab is the target id of the page at an address, asked for without attaching to anything.
+func (r *rig) tab(address string) string {
+	r.t.Helper()
+	host, _, _ := strings.Cut(strings.TrimPrefix(r.url, "ws://"), "/")
+	answer, err := http.Get("http://" + host + "/json/list")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer func() { _ = answer.Body.Close() }()
+	var list []struct{ ID, Type, URL string }
+	if err := json.NewDecoder(answer.Body).Decode(&list); err != nil {
+		r.t.Fatal(err)
+	}
+	for _, info := range list {
+		if info.Type == "page" && info.URL == address {
+			return info.ID
+		}
+	}
+	r.t.Fatalf("no tab at %s in %v", address, list)
+	return ""
+}
+
+// onPage runs a function on the document of a tab, on a connection of its own.
+func (r *rig) onPage(id, function string, result any) {
+	r.t.Helper()
+	p := r.person()
+	defer p.Close()
+	s, err := p.Session(r.ctx, id)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	root, err := s.GetDocument(r.ctx)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	object, err := s.ResolveNode(r.ctx, root.BackendNodeID)
+	if err == nil {
+		err = s.CallFunctionOn(r.ctx, object, function, result)
+	}
+	if err != nil {
+		r.t.Fatal(err)
+	}
 }
 
 // opens follows a link that opens a tab, from the tab with this number, and comes back to it.
@@ -205,6 +259,91 @@ func TestTheEndOfATaskLeavesWhatSomebodyUsed(t *testing.T) {
 	got := r.ok(r.Open(r.ctx, r.here+"/home"))
 	r.lists(got, "1 2 3 5 6 7")
 	r.has(got, `"Opens"`, `"Form"`)
+}
+
+// titled gives a tab a title to tell it by. Its number says nothing, as Chrome
+// lists new tabs in no order.
+func (r *rig) titled(id, title string) {
+	r.t.Helper()
+	var ok bool
+	r.onPage(id, "function() { this.title = "+strconv.Quote(title)+"; return true }", &ok)
+}
+
+func (r *rig) shows(text, title string) {
+	r.t.Helper()
+	if !regexp.MustCompile(`(?m)^Tab \d+ \(shown\),.*: ` + strconv.Quote(title) + `$`).MatchString(text) {
+		r.t.Errorf("%s is not the tab shown in:\n%s", title, text)
+	}
+}
+
+func TestClaudeGoesOnInTheVeryTabThatWasLeft(t *testing.T) {
+	r := newRig(t)
+	next := r.here + "/next"
+	r.ok(r.Open(r.ctx, next))
+	ids := r.visits(next, next)
+	r.titled(ids[0], "Left")
+	r.titled(ids[1], "Later")
+	// The last one is in front, as when a page opens a tab at the last moment.
+	r.attach(ids[0])
+	r.shows(r.ok(r.Read(r.ctx, 1)), "Left")
+	var seen string
+	r.onPage(ids[0], `function() { return this.visibilityState }`, &seen)
+	if seen != "visible" {
+		t.Errorf("the tab is %s in Chrome", seen)
+	}
+
+	r.Detach()
+	r.attach(ids[1])
+	got := r.ok(r.Read(r.ctx, 1))
+	r.shows(got, "Later")
+	r.lists(got, "1 2 3")
+	r.lacks(got, "could not be told")
+}
+
+func TestAPopUpAtItsOpenersAddressIsTheTabThatWasLeft(t *testing.T) {
+	r := newRig(t)
+	next := r.here + "/next"
+	opener := r.visits(next)[0]
+	var opened bool
+	r.onPage(opener, `function() { return !!this.defaultView.open(this.URL, '', 'popup,width=300,height=300') }`, &opened)
+	popup := ""
+	for popup == "" && r.ctx.Err() == nil {
+		if id := r.tab(next); id != opener {
+			popup = id
+		}
+	}
+	for title, id := range map[string]string{"Pop-up": popup, "Opener": opener} {
+		r.Detach()
+		r.titled(id, title)
+		r.attach(id)
+		r.shows(r.ok(r.Read(r.ctx, 1)), title)
+	}
+}
+
+func TestATabThatHangsIsStillTheOneThatWasLeft(t *testing.T) {
+	r := newRig(t)
+	next := r.here + "/next"
+	ids := r.visits(next, next)
+	r.titled(ids[1], "Left")
+	var ok bool
+	r.onPage(ids[1], `function() { setTimeout(() => { for (;;); }); return true }`, &ok)
+	r.attach(ids[1])
+	got := r.ok(r.Read(r.ctx, 1))
+	r.has(got, "The page does not answer.")
+	r.shows(got, "Left")
+	r.lists(got, "1 2 3")
+}
+
+func TestATabThatCannotBeToldIsNotTakenInSilence(t *testing.T) {
+	const unknown = "could not be told"
+	r := newRig(t)
+	r.ok(r.Open(r.ctx, r.here+"/next"))
+	r.Detach()
+	r.attach("")
+	r.lacks(r.ok(r.Read(r.ctx, 1)), unknown) // there is no other
+	r.visits(r.here + "/next")
+	r.attach("gone")
+	r.has(r.ok(r.Read(r.ctx, 1)), unknown)
 }
 
 func TestATabClosedAtTheHandBackIsNamedByItsSite(t *testing.T) {
