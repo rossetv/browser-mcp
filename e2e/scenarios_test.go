@@ -223,7 +223,7 @@ func TestClaudeIsShutOutWhileThePersonTypes(t *testing.T) {
 	for tool, a := range map[string]args{
 		"read_page": {}, "screenshot": {}, "click": {"ref": 1}, "choose": {"ref": 1, "option": "1"},
 		"fill": {"fields": []args{{"ref": 1, "value": "x"}}}, "press_key": {"key": "Enter"},
-		"scroll": {"direction": "down"}, "go_back": {}, "switch_tab": {"tab": 1}, "answer_dialog": {"accept": true},
+		"scroll": {"direction": "down"}, "go_back": {}, "switch_tab": {"tab": 1}, "close_tab": {"tab": 1}, "answer_dialog": {"accept": true},
 		"ask_person": {}, "finish": {}, "open_page": {"url": harbour + "/"},
 	} {
 		a["task"] = task

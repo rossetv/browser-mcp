@@ -53,9 +53,7 @@ func startPhone() (func(), error) {
 		return nil, err
 	}
 	found := make(chan string, 1)
-	drained := make(chan struct{})
 	go func() {
-		defer close(drained)
 		lines := bufio.NewScanner(stderr)
 		for lines.Scan() {
 			if u, ok := strings.CutPrefix(lines.Text(), "DevTools listening on "); ok {
@@ -63,6 +61,13 @@ func startPhone() (func(), error) {
 			}
 		}
 		_, _ = io.Copy(io.Discard, stderr)
+	}()
+	// The end of the output is no sign that it has gone: what Chrome started, such
+	// as its updater, holds that open for minutes.
+	exited := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(exited)
 	}()
 	stop := func() {
 		// Asked to close, Chrome takes its own temporary folder with it; a signal leaves it behind.
@@ -73,10 +78,15 @@ func startPhone() (func(), error) {
 			phoneConn.Close()
 		}
 		kill := time.AfterFunc(5*time.Second, func() { _ = cmd.Process.Kill() })
-		<-drained
+		<-exited
 		kill.Stop()
-		_ = cmd.Wait()
-		_ = os.RemoveAll(dir)
+		// A helper process may still be writing as the browser leaves.
+		for range 50 {
+			if os.RemoveAll(dir) == nil {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
 	}
 	select {
 	case url := <-found:
