@@ -1,0 +1,222 @@
+"""Stands in for hand: starts the screen, openbox and Chrome as hand does, and checks
+what the image promises through the extension, the debugging port and real clicks."""
+import json, os, pathlib, re, signal, socket, struct, subprocess, time, urllib.request
+
+import websocket
+
+CHROME = ["/chrome/current/opt/google/chrome/chrome", "--remote-debugging-port=9222", "--user-data-dir=/profile/p",
+          "--password-store=basic", "--force-device-scale-factor=2", "--no-first-run", "--no-default-browser-check",
+          "--hide-crash-restore-bubble"]
+SITE = "http://page.example/"
+
+
+def check(what, ok, got=None):
+    if not ok:
+        raise SystemExit(f"FAIL {what}: {got!r}")
+    print("ok  ", what, flush=True)
+
+
+def until(what, probe, seconds=15):
+    end = time.monotonic() + seconds
+    while True:
+        try:
+            if found := probe():
+                return found
+        except OSError:
+            pass
+        if time.monotonic() > end:
+            raise SystemExit(f"FAIL timed out: {what}")
+        time.sleep(0.1)
+
+
+class Extension:
+    def __init__(self, listener):
+        self.socket, _ = listener.accept()
+        self.data = b""
+        self.state = None
+        self.done = {}
+        self.orders = 0
+
+    def read(self, wait):
+        self.socket.settimeout(wait)
+        try:
+            chunk = self.socket.recv(65536)
+        except TimeoutError:
+            return
+        if not chunk:
+            raise SystemExit("FAIL the extension's connection ended")
+        self.data += chunk
+        while len(self.data) >= 4:
+            end = 4 + struct.unpack("=I", self.data[:4])[0]
+            if len(self.data) < end:
+                return
+            message, self.data = json.loads(self.data[4:end]), self.data[end:]
+            if message["t"] == "state":
+                self.state = message
+            else:
+                self.done[message["id"]] = message["ok"]
+
+    def wait(self, what, probe, seconds=15):
+        end = time.monotonic() + seconds
+        while not (self.state and probe(self.state)):
+            if time.monotonic() > end:
+                raise SystemExit(f"FAIL timed out: {what}: {self.state!r}")
+            self.read(0.1)
+        print("ok  ", what, flush=True)
+        return self.state
+
+    def order(self, t, **more):
+        self.orders += 1
+        payload = json.dumps({"t": t, "id": self.orders, **more}).encode()
+        self.socket.sendall(struct.pack("=I", len(payload)) + payload)
+        end = time.monotonic() + 5
+        while self.orders not in self.done:
+            if time.monotonic() > end:
+                raise SystemExit(f"FAIL no answer to {t}")
+            self.read(0.1)
+        return self.done[self.orders]
+
+
+class DevTools:
+    def __init__(self):
+        version = until("the debugging port", lambda: json.load(
+            urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+                "http://127.0.0.1:9222/json/version", timeout=2)))
+        self.socket = websocket.create_connection(version["webSocketDebuggerUrl"], timeout=10, suppress_origin=True)
+        self.calls = 0
+
+    def call(self, method, session=None, **params):
+        self.calls += 1
+        self.socket.send(json.dumps({"id": self.calls, "method": method, "params": params,
+                                     **({"sessionId": session} if session else {})}))
+        while True:
+            answer = json.loads(self.socket.recv())
+            if answer.get("id") == self.calls:
+                if "error" in answer:
+                    raise SystemExit(f"FAIL {method}: {answer['error']}")
+                return answer["result"]
+
+    def evaluate(self, target, expression):
+        session = self.call("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+        value = self.call("Runtime.evaluate", session, expression=expression, returnByValue=True)["result"].get("value")
+        self.call("Target.detachFromTarget", sessionId=session)
+        return value
+
+    def read(self, url, ready):
+        """The text of a new tab at url, shadow trees included, once it holds one of `ready`."""
+        target = self.call("Target.createTarget", url=url)["targetId"]
+        deep = """(function text(n) { return (n.shadowRoot ? text(n.shadowRoot) : '') +
+            Array.from(n.childNodes, c => c.nodeType === 3 ? c.data : /STYLE|SCRIPT/.test(c.nodeName) ? '' : text(c)).join(' ')
+            })(document.documentElement)"""
+
+        def probe():
+            text = " ".join((self.evaluate(target, deep) or "").split())
+            return any(word in text for word in ready) and text
+
+        text = until(f"the text of {url}", probe)
+        self.call("Target.closeTarget", targetId=target)
+        return text
+
+
+def click(state, x, y):
+    """Clicks at CSS px of the page: the screen is at scale 2 and the page starts below Chrome's bars."""
+    subprocess.run(["xdotool", "mousemove", str(2 * x), str(2 * (state["bars"] + y)), "click", "1"], check=True)
+
+
+def command_lines():
+    for path in pathlib.Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            words = path.read_bytes().replace(b"\0", b" ").split()
+        except OSError:
+            continue
+        if words and words[0].endswith(b"/chrome"):
+            yield words
+
+
+def main():
+    pathlib.Path("/run/x").mkdir()
+    pathlib.Path("/run/browser-mcp").mkdir()
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind("/run/browser-mcp/native.sock")
+    os.chmod("/run/browser-mcp/native.sock", 0o600)
+    listener.listen()
+    listener.settimeout(30)
+
+    os.environ["DISPLAY"] = ":1"
+    log = open("/tmp/log", "wb")
+    for command in (["Xvnc", ":1", "-geometry", "1000x1974", "-depth", "24", "-SecurityTypes", "None",
+                     "-rfbport", "-1", "-rfbunixpath", "/run/x/rfb.sock"], ["openbox"], CHROME):
+        subprocess.Popen(command, stdout=log, stderr=log)
+        if command[0] == "Xvnc":
+            until("the screen", lambda: os.path.exists("/run/x/rfb.sock"))
+
+    extension = Extension(listener)
+    extension.wait("the extension answers", lambda s: True)
+
+    check("open is done", extension.order("open", url=SITE) is True)
+    state = extension.wait("the address of the page", lambda s: s["page"] == {"url": SITE, "popup": False})
+    check("Chrome's bars are 87 px", state["bars"] == 87, state["bars"])
+    check("insert without a field is refused", extension.order("insert", s="x") is False)
+
+    time.sleep(1)  # the page is committed before it is drawn, and only then takes a click
+    click(state, 100, 40)
+    extension.wait("a text field with its rectangle",
+                   lambda s: s["focused"] == {"kind": "text", "code": False, "x": 20, "y": 20, "w": 300, "h": 40})
+    check("insert is done", extension.order("insert", s="é қ") is True)
+    extension.wait("the field took é қ", lambda s: s["page"] and s["page"]["url"] == SITE + "#%C3%A9%20%D2%9B")
+
+    click(state, 100, 100)
+    extension.wait("a password field", lambda s: s["focused"] and s["focused"]["kind"] == "password")
+    click(state, 100, 160)
+    extension.wait("a one-time code", lambda s: s["focused"] and s["focused"]["code"] and s["focused"]["kind"] == "number")
+    click(state, 100, 290)
+    extension.wait("a field in another site's frame, with no rectangle",
+                   lambda s: s["focused"] == {"kind": "email", "code": False})
+    check("insert into the frame is done", extension.order("insert", s="sam@example.com") is True)
+    extension.wait("the frame's field took it", lambda s: s["page"] and s["page"]["url"] == SITE + "#sam%40example.com")
+
+    click(state, 100, 220)
+    popup = extension.wait("a pop-up", lambda s: s["page"] == {"url": SITE + "popup", "popup": True} and s["bars"] == 35)
+    check("no field on the pop-up", popup["focused"] is None, popup["focused"])
+    geometry = subprocess.run(["xdotool", "getactivewindow", "getwindowgeometry"], capture_output=True, text=True).stdout
+    check("openbox makes the pop-up fill the screen", "Position: 0,0" in geometry and "Geometry: 1000x1974" in geometry, geometry)
+    check("close is done", extension.order("close") is True)
+    extension.wait("back on the first page",
+                   lambda s: s["page"] and s["page"]["url"].startswith(SITE + "#") and not s["page"]["popup"] and s["bars"] == 87)
+    check("close of the last page is refused", extension.order("close") is False)
+
+    devtools = DevTools()
+    pages = [t for t in devtools.call("Target.getTargets")["targetInfos"] if t["type"] == "page" and t["url"].startswith("http")]
+    check("one page is left", len(pages) == 1, pages)
+    check("navigator.webdriver is false", devtools.evaluate(pages[0]["targetId"], "navigator.webdriver") is False)
+
+    clean = devtools.call("Target.createBrowserContext")["browserContextId"]
+    devtools.call("Target.createTarget", url=SITE, browserContextId=clean, newWindow=True)
+    extension.wait("no page while a clean window is in front", lambda s: s["page"] is None and s["focused"] is None)
+    devtools.call("Target.disposeBrowserContext", browserContextId=clean)
+    extension.wait("the page again once it is gone", lambda s: s["page"] is not None)
+
+    text = devtools.read("http://127.0.0.1:9222/json/version", ["refused", "Browser"])
+    check("loopback goes to the proxy too", "refused by the stand-in" in text, text)
+    text = devtools.read("file:///etc/passwd", ["This page is blocked", "root:"])
+    check("file:///etc/passwd stays closed", "This page is blocked" in text and "root:" not in text, text)
+    text = devtools.read("chrome://policy", ["URLBlocklist"])
+    shipped = json.loads(pathlib.Path("/etc/opt/chrome/policies/managed/browser-mcp.json").read_text())
+    taken = re.findall(r"(\w+) \S+ Platform Machine Mandatory OK ", text)
+    check("Chrome took every policy", set(shipped) == set(taken), set(shipped) ^ set(taken))
+    text = devtools.read("chrome://sandbox", ["sandboxed"])
+    check("Chrome's sandbox is on", "You are adequately sandboxed" in text, text)
+
+    lines = list(command_lines())
+    weak = [w for line in lines for w in line if w in (b"--no-sandbox", b"--enable-automation")]
+    check("no process of Chrome's is unsandboxed or marked automated", lines and not weak, weak)
+
+
+signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(SystemExit("FAIL the test took too long")))
+signal.alarm(150)
+try:
+    main()
+except BaseException:
+    if os.path.exists("/tmp/log"):
+        print(pathlib.Path("/tmp/log").read_text(errors="replace")[-3000:])
+    raise

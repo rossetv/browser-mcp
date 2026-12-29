@@ -1,0 +1,40 @@
+"""Stands in for egress: a proxy that serves two made-up sites and refuses all else."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PAGE = b"""<!doctype html><meta charset="utf-8"><title>page</title>
+<style>input, button, iframe { position: fixed; left: 20px; width: 300px; height: 40px; border: 1px solid; margin: 0; box-sizing: border-box }</style>
+<input style="top: 20px" oninput="location.hash = encodeURIComponent(value)">
+<input style="top: 80px" type="password">
+<input style="top: 140px" inputmode="numeric" autocomplete="one-time-code">
+<button style="top: 200px" onclick="window.open('/popup', '_blank', 'popup,width=400,height=300')">Sign in</button>
+<iframe style="top: 260px; height: 80px" src="http://frame.example/"></iframe>
+<script>addEventListener('message', e => { location.hash = encodeURIComponent(e.data) })</script>
+"""
+FRAME = b"""<!doctype html><meta charset="utf-8">
+<input style="width: 250px; height: 60px" type="email" oninput="parent.postMessage(value, '*')">
+"""
+SITES = {
+    "http://page.example/": PAGE,
+    "http://page.example/popup": b"<!doctype html><title>popup</title>pop-up",
+    "http://frame.example/": FRAME,
+}
+
+
+class Proxy(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = SITES.get(self.path)
+        self.send_response(200 if body else 403)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        body = body or b"refused by the stand-in"
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_CONNECT(self):
+        self.send_error(403)
+
+    def log_message(self, *args):
+        pass
+
+
+ThreadingHTTPServer(("0.0.0.0", 3128), Proxy).serve_forever()

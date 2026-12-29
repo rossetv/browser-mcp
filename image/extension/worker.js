@@ -1,0 +1,139 @@
+// Tells hand which page is in front and which field has the focus, and does what hand orders.
+
+const frames = new Map() // tab id -> frame id -> what that frame last reported
+let native = null
+let sent = ''
+let bars = 0
+let reports = 0
+
+async function front () {
+  const window = await chrome.windows.getLastFocused({ populate: true })
+  // A window of another browser context leaves ours the last focused one, but not focused.
+  const tab = window.focused && window.tabs.find(t => t.active)
+  return tab ? { window, tab } : null
+}
+
+function focusedFrame (tabId) {
+  let latest = null
+  for (const [frameId, frame] of frames.get(tabId) ?? []) {
+    if (frame.field && !(latest?.at > frame.at)) latest = { frameId, ...frame }
+  }
+  return latest
+}
+
+async function state () {
+  const found = await front().catch(() => null)
+  // A new pop-up has no address at first.
+  const page = found?.tab.url
+    ? { url: found.tab.url, popup: found.window.type === 'popup' || found.tab.openerTabId !== undefined }
+    : null
+  if (found?.tab.height) bars = found.window.height - found.tab.height
+  return { t: 'state', page, bars, focused: (page && focusedFrame(found.tab.id)?.field) || null }
+}
+
+let reporting = false
+let again = false
+
+async function report () {
+  again = true
+  if (reporting) return
+  reporting = true
+  try {
+    while (again) {
+      again = false
+      const now = await state()
+      const text = JSON.stringify(now)
+      if (native && text !== sent) {
+        native.postMessage(now)
+        sent = text
+      }
+    }
+  } finally {
+    reporting = false
+  }
+}
+
+const orders = {
+  async open ({ url }) {
+    if (!/^https?:\/\//i.test(url)) return false
+    const window = await chrome.windows.getLastFocused({ populate: true, windowTypes: ['normal'] }).catch(() => null)
+    if (!window) {
+      await chrome.windows.create({ url, focused: true })
+      return true
+    }
+    const tabs = await chrome.tabs.query({ windowType: 'normal' })
+    const there = tabs.find(t => t.url === url)
+    const active = window.tabs.find(t => t.active)
+    let tab
+    if (there) tab = await chrome.tabs.update(there.id, { active: true })
+    else if (active.url.startsWith('chrome://new')) tab = await chrome.tabs.update(active.id, { url })
+    else tab = await chrome.tabs.create({ windowId: window.id, url })
+    await chrome.windows.update(tab.windowId, { focused: true })
+    return true
+  },
+
+  async close () {
+    const found = await front()
+    if (!found || (await chrome.tabs.query({})).length < 2) return false
+    await chrome.tabs.remove(found.tab.id)
+    return true
+  },
+
+  async insert ({ s }) {
+    const found = await front()
+    const frame = found && focusedFrame(found.tab.id)
+    if (!frame) return false
+    return chrome.tabs.sendMessage(found.tab.id, { insert: s }, { frameId: frame.frameId })
+  }
+}
+
+async function order (message) {
+  const port = native
+  const ok = await orders[message.t](message).catch(() => false)
+  // Whoever gave the order is gone if the port is.
+  if (port === native) port.postMessage({ t: 'done', id: message.id, ok })
+  report()
+}
+
+function connect () {
+  native = chrome.runtime.connectNative('browser_mcp')
+  sent = ''
+  native.onMessage.addListener(order)
+  native.onDisconnect.addListener(() => {
+    void chrome.runtime.lastError
+    native = null
+    setTimeout(connect, 1000)
+  })
+  report()
+}
+
+chrome.runtime.onConnect.addListener(port => {
+  const { tab, frameId } = port.sender
+  if (!tab) return
+  if (!frames.has(tab.id)) frames.set(tab.id, new Map())
+  const tabFrames = frames.get(tab.id)
+  const frame = { field: null, at: 0 }
+  tabFrames.set(frameId, frame)
+  port.onMessage.addListener(({ field }) => {
+    frame.field = field
+    frame.at = ++reports
+    report()
+  })
+  port.onDisconnect.addListener(() => {
+    // The frame's next document may have connected already.
+    if (tabFrames.get(frameId) === frame) tabFrames.delete(frameId)
+    if (!tabFrames.size && frames.get(tab.id) === tabFrames) frames.delete(tab.id)
+    report()
+  })
+})
+
+for (const event of [
+  chrome.windows.onFocusChanged, chrome.windows.onCreated, chrome.windows.onRemoved, chrome.windows.onBoundsChanged,
+  chrome.tabs.onActivated, chrome.tabs.onCreated, chrome.tabs.onUpdated, chrome.tabs.onRemoved,
+  chrome.tabs.onReplaced, chrome.tabs.onAttached
+]) event.addListener(() => { report() })
+
+// Without a listener the worker is not started with the browser.
+chrome.runtime.onStartup.addListener(() => {})
+
+connect()
