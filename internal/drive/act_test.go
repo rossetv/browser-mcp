@@ -3,8 +3,10 @@ package drive_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -138,6 +140,50 @@ func TestNumbersAreNotGivenTwice(t *testing.T) {
 	r.ok(r.Open(r.ctx, r.here+"/next"))
 	if _, err := r.Click(r.ctx, pay); !errors.Is(err, drive.ErrStale) {
 		t.Errorf("a number of before the connection was made again: %v", err)
+	}
+}
+
+func TestEveryAddressOnTheWayOfClaudesPageIsPassedOn(t *testing.T) {
+	r := newRig(t)
+	var mu sync.Mutex
+	var passed []string
+	d := drive.New(drive.Options{URL: r.url, Added: func(string) bool { return true }, Passed: func(address string) {
+		mu.Lock()
+		defer mu.Unlock()
+		passed = append(passed, address)
+	}})
+	defer d.Detach()
+	seen := func(address string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Contains(passed, address)
+	}
+	r.ok(d.Open(r.ctx, r.here+"/go"))
+	page := r.ok(d.Open(r.ctx, r.here+"/opens"))
+	r.ok(d.Click(r.ctx, r.ref(page, `link "Result"`)))
+	// One that the site's own worker answers is asked of no server.
+	r.ok(d.Open(r.ctx, r.there+"/worker"))
+	r.hears("ready")
+	r.ok(d.Open(r.ctx, r.there+"/worked"))
+	r.ok(d.SwitchTab(r.ctx, 1))
+	r.ok(d.Open(r.ctx, r.here+"/home"))
+	for _, address := range []string{r.here + "/go", r.there + "/other", r.here + "/next", r.there + "/worked"} {
+		if !seen(address) {
+			t.Errorf("%s is not among %q", address, passed)
+		}
+	}
+
+	// What another tab does by itself says nothing of where Claude goes.
+	p := r.person()
+	s, err := p.Session(r.ctx, r.tab(r.there+"/worked"))
+	if err == nil {
+		err = s.Navigate(r.ctx, r.here+"/form")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen(r.here + "/form") {
+		t.Error("the address of another tab was passed on")
 	}
 }
 

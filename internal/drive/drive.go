@@ -28,6 +28,9 @@ type Options struct {
 	// domain. It is asked while pages load, so it must not wait for anything
 	// that is waiting for the Driver.
 	Added func(site string) bool
+	// Passed is told each address that Claude's page goes to, those it only goes
+	// through too. It may be nil, and must not wait for the Driver either.
+	Passed func(address string)
 }
 
 var (
@@ -432,6 +435,7 @@ func (d *Driver) event(l *link, e cdp.Event) {
 			before := p.url
 			p.url = m.Frame.URL + m.Frame.Fragment
 			d.left(id, m.Frame.Loader)
+			d.passed(p, p.url) // the site's own worker may have answered it
 			// A load that began before this connection is the person's.
 			if p.loading || p.s.Waiting {
 				d.arrived(l, p, before, p.url)
@@ -471,6 +475,9 @@ func (d *Driver) paused(l *link, p *page, requestID, frameID, address string) {
 	// A new window has no document yet, and is closed with its load.
 	fresh := p.url == "" || p.url == "about:blank"
 	closing := p.closing
+	if top && !closing {
+		d.passed(p, address)
+	}
 	go func() {
 		defer cancel()
 		if closing {
@@ -492,6 +499,13 @@ func (d *Driver) paused(l *link, p *page, requestID, frameID, address string) {
 			d.closePage(ctx, l, p)
 		}
 	}()
+}
+
+// passed tells of an address that Claude's page, or one just opened from it, goes to. d.mu is held.
+func (d *Driver) passed(p *page, address string) {
+	if d.o.Passed != nil && (p.id == d.current || p.id == d.opened) {
+		d.o.Passed(address)
+	}
 }
 
 // arrived takes the signed-in window off a site not added that no lock stopped,
