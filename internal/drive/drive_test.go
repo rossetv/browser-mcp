@@ -269,8 +269,8 @@ func TestTheCleanWindowHasNoLoginsAndGoesWithTheTask(t *testing.T) {
 	if address, clean := r.Where(); address != r.here+"/who" || !clean {
 		t.Errorf("Where = %q, %v", address, clean)
 	}
-	if address, target := r.Tab(); address != r.here+"/who" || target != "" {
-		t.Errorf("Tab = %q, %q", address, target)
+	if address, target, err := r.Tab(r.ctx); address != r.here+"/who" || target != "" || err != nil {
+		t.Errorf("Tab = %q, %q, %v", address, target, err)
 	}
 
 	r.allow("127.0.0.1")

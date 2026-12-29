@@ -124,7 +124,10 @@ func (b *browser) Where() (string, bool) {
 	defer b.mu.Unlock()
 	return cmp.Or(b.at, "https://harbourstays.example/sign-in"), b.clean
 }
-func (b *browser) Tab() (string, string) { address, _ := b.Where(); return address, "" }
+func (b *browser) Tab(context.Context) (string, string, error) {
+	address, _ := b.Where()
+	return address, "", nil
+}
 func (b *browser) goTo(address string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

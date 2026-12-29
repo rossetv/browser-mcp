@@ -26,8 +26,11 @@ func (d *Driver) Open(ctx context.Context, address string) (string, error) {
 	}
 	ctx, done := d.begin(ctx)
 	defer done()
-	l, err := d.connected(ctx)
-	if err != nil {
+	l, err := d.resume(ctx)
+	var restarted *Restarted
+	if errors.As(err, &restarted) {
+		d.note(restarted.gone)
+	} else if err != nil {
 		return "", err
 	}
 	wantClean := !d.added(address)
@@ -143,7 +146,7 @@ func (d *Driver) activate(ctx context.Context, l *link, p *page) error {
 func (d *Driver) act(ctx context.Context, do func(context.Context, *link, *page) error) (string, error) {
 	ctx, done := d.begin(ctx)
 	defer done()
-	l, err := d.connected(ctx)
+	l, err := d.resume(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -689,7 +692,7 @@ func (d *Driver) Back(ctx context.Context) (string, error) {
 
 // numbered is the tab of a number in the list that Read gives. The turn is held.
 func (d *Driver) numbered(ctx context.Context, n int) (*link, *page, error) {
-	l, err := d.connected(ctx)
+	l, err := d.resume(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -775,7 +778,7 @@ func (d *Driver) CloseTab(ctx context.Context, n int) (string, error) {
 func (d *Driver) AnswerDialog(ctx context.Context, accept bool, text string) (string, error) {
 	ctx, done := d.begin(ctx)
 	defer done()
-	l, err := d.connected(ctx)
+	l, err := d.resume(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -820,7 +823,7 @@ func (d *Driver) AnswerDialog(ctx context.Context, accept bool, text string) (st
 func (d *Driver) Picture(ctx context.Context) ([]byte, error) {
 	ctx, done := d.begin(ctx)
 	defer done()
-	l, err := d.connected(ctx)
+	l, err := d.resume(ctx)
 	if err != nil {
 		return nil, err
 	}

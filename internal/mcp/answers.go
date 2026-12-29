@@ -3,10 +3,13 @@ package mcp
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strconv"
+	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"browser-mcp/internal/cdp"
 	"browser-mcp/internal/drive"
 	"browser-mcp/internal/wheel"
 )
@@ -73,26 +76,57 @@ func (s *server) refused(why error, task string) *sdk.CallToolResult {
 		return problem("ended", "This task has ended, finished or left alone too long, and its clean window is "+
 			"forgotten. Call open_page without a task to start again.")
 	}
-	return s.failed(why)
+	// The wheel's own refusals are above: this is of what it asked of the browser.
+	return starting()
+}
+
+func starting() *sdk.CallToolResult {
+	return problem("starting", "Chrome is starting, so nothing was done now. Call again in a few seconds. If it still says so "+
+		"after some minutes, tell the person that their browser does not start.")
+}
+
+var netErrorRe = regexp.MustCompile(`net::ERR_[A-Z0-9_]+`)
+
+// plainly is what an error says, without the words of the connection to Chrome in it: they mean nothing to
+// Claude, and may hold an address from inside.
+func plainly(err error) string {
+	said := err.Error()
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		inner := e.Error()
+		if !strings.HasPrefix(inner, "cdp: ") {
+			continue
+		}
+		why := "the browser could not do it"
+		if known := netErrorRe.FindString(inner); known != "" {
+			why = known
+		}
+		return strings.TrimSuffix(said, inner) + why
+	}
+	return said
 }
 
 // failed is for an act that did not work. The browser's own errors quote whatever they take from a page.
 func (s *server) failed(err error) *sdk.CallToolResult {
 	var blocked *drive.Blocked
 	var sent *drive.Sent
+	var restarted *drive.Restarted
 	switch {
 	// First, as what it wraps would say that nothing was done.
 	case errors.As(err, &sent):
 		return problem("sent", "It was sent to the page and most likely done, but the page could not be read after it. Do not do it again: "+
 			"call read_page to see what came of it.")
+	case errors.As(err, &restarted):
+		return problem("restarted", restarted.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		return problem("too-slow", "That took too long. Call read_page to see where the page is now.")
+	case errors.Is(err, drive.ErrStarting), errors.Is(err, cdp.ErrClosed):
+		return starting()
 	case errors.As(err, &blocked):
 		return problem("blocked", blocked.Error()+" That is open_page or ask_person.")
 	case errors.Is(err, drive.ErrDialog):
 		return problem("dialog", "The page shows a dialog. Call read_page to see what it says, then answer_dialog.")
 	}
-	return problem("failed", "That did not work: "+err.Error()+"\nCall read_page to see where the page is now.")
+	return problem("failed", "That did not work: "+plainly(err)+"\nCall read_page to see where the page is now.")
 }
 
 // use runs a call as the task's, and gives out what it returned only if Claude kept control all through it. That

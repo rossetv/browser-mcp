@@ -28,6 +28,12 @@ func (r *rig) theirs(at string, addresses ...string) {
 func (r *rig) visits(addresses ...string) (ids []string) {
 	r.t.Helper()
 	r.Detach()
+	return r.brings(addresses...)
+}
+
+// brings opens tabs beside the Driver.
+func (r *rig) brings(addresses ...string) (ids []string) {
+	r.t.Helper()
 	p := r.person()
 	defer p.Close()
 	for _, address := range addresses {
@@ -299,8 +305,8 @@ func TestClaudeGoesOnInTheVeryTabThatWasLeft(t *testing.T) {
 	r.attach(ids[1])
 	got := r.ok(r.Read(r.ctx, 1))
 	r.shows(got, "Later")
-	if address, target := r.Tab(); address != next || target != ids[1] {
-		t.Errorf("Tab = %q, %q, want %q", address, target, ids[1])
+	if address, target, err := r.Tab(r.ctx); address != next || target != ids[1] || err != nil {
+		t.Errorf("Tab = %q, %q, %v, want %q", address, target, err, ids[1])
 	}
 	r.lists(got, "1 2 3")
 	r.lacks(got, "could not be told")

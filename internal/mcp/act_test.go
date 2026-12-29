@@ -2,9 +2,14 @@ package mcp
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"browser-mcp/internal/cdp"
 	"browser-mcp/internal/drive"
 )
 
@@ -51,6 +56,44 @@ func TestAWaitWithTheWordOfAnEndedTaskIsNotToBeRepeated(t *testing.T) {
 	if !a.failed || !strings.Contains(a.text, "task has ended") || !strings.Contains(a.text, "open_page") ||
 		strings.Contains(a.text, "wait_for_person") {
 		t.Errorf("%+v", a)
+	}
+}
+
+func TestAChromeThatStartsIsSaidWithNothingFromInside(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	task := r.open()
+	inside := errors.New(`cdp: failed to WebSocket dial: Get "http://browser:7000/cdp": dial tcp 192.0.2.7:7000: connection refused`)
+	for _, err := range []error{
+		fmt.Errorf("%w: %w", drive.ErrStarting, inside),
+		fmt.Errorf("the page did not load: %w", fmt.Errorf("%w: %w", cdp.ErrClosed, inside)),
+	} {
+		r.browser.fail = err
+		a := r.call("read_page", map[string]any{"task": task})
+		if !a.failed || !strings.Contains(a.text, "Chrome is starting") || !strings.Contains(a.text, "again in a few seconds") ||
+			strings.Contains(a.text, "cdp") || strings.Contains(a.text, "browser:7000") {
+			t.Errorf("%+v", a)
+		}
+	}
+
+	// What else the connection says is as raw. What is ours beside it stays.
+	r.browser.fail = fmt.Errorf("the fields before [2] were filled, but not that one: %w", &cdp.Error{Code: -32000, Message: "No node with given id"})
+	a := r.call("click", map[string]any{"task": task, "ref": 1})
+	if !strings.Contains(a.text, "the fields before [2] were filled") || strings.Contains(a.text, "cdp") || strings.Contains(a.text, "given id") {
+		t.Errorf("%+v", a)
+	}
+	r.browser.fail = fmt.Errorf("the page did not load: %w", errors.New("cdp: navigate: net::ERR_NAME_NOT_RESOLVED"))
+	if a := r.call("click", map[string]any{"task": task, "ref": 1}); !strings.Contains(a.text, "net::ERR_NAME_NOT_RESOLVED") {
+		t.Errorf("%+v", a)
+	}
+}
+
+func TestATaskThatCannotBeginIsNotToldWhatIsInside(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	if a := r.server.refused(errors.New(`Post "http://browser:7000/restart": connection refused`), ""); !a.IsError ||
+		strings.Contains(a.Content[0].(*sdk.TextContent).Text, "7000") {
+		t.Errorf("%+v", a.Content[0])
 	}
 }
 

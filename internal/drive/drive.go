@@ -110,6 +110,7 @@ type Driver struct {
 	// following says the last act was to press a link, which a tab it opens is for.
 	following bool
 	grew      bool // a page opened a tab since makeRoom last looked
+	lost      *lost
 	refs      map[refKey]int
 	byRef     map[int]ref // as last given to Claude
 	lastRef   int         // never goes back, so that no number comes to mean another thing
@@ -256,17 +257,26 @@ func (d *Driver) Detach() {
 	}
 }
 
+// live is the link to Chrome, nil when there is none that still stands. d.mu is held.
+func (d *Driver) live() *link {
+	if d.link == nil {
+		return nil
+	}
+	select {
+	case <-d.link.c.Done():
+		return nil
+	default:
+		return d.link
+	}
+}
+
 // connected gives the link to Chrome, dialling if there is none. The turn is held.
 func (d *Driver) connected(ctx context.Context) (*link, error) {
 	d.mu.Lock()
-	l := d.link
+	was, l := d.link, d.live()
 	d.mu.Unlock()
 	if l != nil {
-		select {
-		case <-l.c.Done():
-		default:
-			return l, nil
-		}
+		return l, nil
 	}
 	l = &link{pages: map[string]*page{}}
 	c, err := cdp.Dial(ctx, d.o.URL, cdp.Options{
@@ -274,12 +284,16 @@ func (d *Driver) connected(ctx context.Context) (*link, error) {
 		Events: func(e cdp.Event) { d.event(l, e) },
 	})
 	if err != nil {
-		return nil, fmt.Errorf("the browser cannot be reached: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrStarting, err)
 	}
 	d.mu.Lock()
 	l.c = c
 	d.mu.Unlock()
-	if err := d.dropContexts(ctx, l); err != nil {
+	err = d.losing(ctx, was, l)
+	if err == nil {
+		err = d.dropContexts(ctx, l)
+	}
+	if err != nil {
 		c.Close()
 		return nil, err
 	}
@@ -984,7 +998,7 @@ func (d *Driver) pick(ctx context.Context, l *link) (*page, error) {
 	d.mu.Lock()
 	current := d.current
 	d.mu.Unlock()
-	var pick string
+	pick := ""
 	for _, t := range web {
 		d.mu.Lock()
 		clean := d.isClean(t.BrowserContextID)
@@ -998,6 +1012,9 @@ func (d *Driver) pick(ctx context.Context, l *link) (*page, error) {
 	}
 	if pick == "" && len(web) > 0 {
 		pick = web[0].TargetID
+	}
+	if len(web) > 1 {
+		pick = cmp.Or(d.front(ctx, l, web), pick)
 	}
 	if pick == "" {
 		if pick, err = d.newTab(ctx, l, "", false); err != nil {
@@ -1104,14 +1121,15 @@ func (d *Driver) allowed(f frame, clean bool) error {
 }
 
 // Where is the address of the page Claude is on, and whether it is in the clean
-// window. It is "" when not known, and never waits.
+// window. It is "" when not known, as while no connection stands, and never waits.
 func (d *Driver) Where() (address string, clean bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.link == nil {
+	l := d.live()
+	if l == nil {
 		return "", false
 	}
-	p := d.link.pages[d.current]
+	p := l.pages[d.current]
 	if p == nil {
 		return "", false
 	}
@@ -1119,21 +1137,33 @@ func (d *Driver) Where() (address string, clean bool) {
 }
 
 // Tab is the address of the page Claude is on, and the target id of its tab,
-// which is "" in the clean window: that is no tab for the person. It never waits.
-func (d *Driver) Tab() (address, target string) {
+// which is "" in the clean window: that is no tab for the person. It waits only
+// where the connection was cut since, and must be made again to know.
+func (d *Driver) Tab(ctx context.Context) (address, target string, err error) {
+	d.mu.Lock()
+	cut := d.current != "" && d.live() == nil
+	d.mu.Unlock()
+	if cut {
+		ctx, done := d.begin(ctx)
+		defer done()
+		if _, err := d.connected(ctx); err != nil {
+			return "", "", err
+		}
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.link == nil {
-		return "", ""
+	l := d.live()
+	if l == nil {
+		return "", "", nil
 	}
-	p := d.link.pages[d.current]
-	if p == nil {
-		return "", ""
+	p := l.pages[d.current]
+	switch {
+	case p == nil:
+		return "", "", nil
+	case d.isClean(p.context):
+		return p.url, "", nil
 	}
-	if d.isClean(p.context) {
-		return p.url, ""
-	}
-	return p.url, p.id
+	return p.url, p.id, nil
 }
 
 // Attach connects anew, after a hand-back: it goes to the tab with this target
@@ -1148,6 +1178,7 @@ func (d *Driver) Attach(ctx context.Context, target string) error {
 	d.Detach()
 	before := map[string]bool{}
 	d.mu.Lock()
+	d.lost = nil // the person saw what there is now
 	for id, t := range d.tabs {
 		before[id] = t.n > 0
 	}
@@ -1268,6 +1299,11 @@ func (d *Driver) Close(ctx context.Context) (kept string, err error) {
 		defer d.mu.Unlock()
 		for _, t := range d.tabs {
 			t.earlier = true
+		}
+		// The next task has lost nothing.
+		d.lost = nil
+		if err != nil {
+			d.current = ""
 		}
 	}()
 	if err := d.disposeClean(ctx); err != nil {
