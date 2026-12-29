@@ -456,18 +456,45 @@ def main():
                    s["page"]["url"] == "https://nowhere.example/" and s["page"]["back"] is True)
     press("to the first page, where Back goes off", form, False)
 
+    def gone(what):
+        """A form's answer that Chrome did not keep, and what is done about it, if anything, has had its time."""
+        extension.wait(what, lambda s: s["page"] and s["page"]["url"] == sent and not s["page"]["loaded"])
+        time.sleep(2)
+        extension.read(0.1)
+        check("and it is left there", extension.state["page"]["url"] == sent, extension.state["page"])
+
+    act(lost, send)
+    back_is("a form's answer", sent, True)
+    act(lost, "location.href = '/popup'")
+    back_is("a page after it", popup, True)
+    act(lost, "history.back()")
+    gone("gone back to by the page itself, the answer is gone")
+    act(lost, "location.href = 'http://page.example/form'")
+    back_is("the form again", form, True)
     act(lost, send)
     back_is("a form's answer, where Chrome is then stopped", sent, True)
-    time.sleep(3)  # Chrome writes the session down a little after the page
-    chrome.terminate()
-    chrome.wait(30)
-    chrome = subprocess.Popen(CHROME, stdout=log, stderr=log)
-    extension = Extension(listener)
-    extension.wait("brought back, the answer is gone, and has pages before", lambda s: s["page"] and
-                   s["page"]["url"] == sent and not s["page"]["loaded"] and s["page"]["back"] is True)
-    check("back is done from it", extension.order("back") is True)
-    extension.wait("to the form", lambda s: s["page"] and s["page"]["url"] == form and s["page"]["loaded"])
-    devtools = DevTools()
+    sent_before = devtools.read(SITE + "count", ["forms"])
+    show(lost)
+
+    def restart():
+        nonlocal chrome, extension, devtools
+        time.sleep(3)  # Chrome writes the session down a little after the page
+        chrome.terminate()
+        chrome.wait(30)
+        chrome = subprocess.Popen(CHROME, stdout=log, stderr=log)
+        extension = Extension(listener)
+        devtools = DevTools()
+
+    restart()
+    extension.wait("brought back, a tab goes from the answer that is gone to the form by itself",
+                   lambda s: s["page"] and s["page"]["url"] == form and s["page"]["loaded"])
+    sent_after = devtools.read(SITE + "count", ["forms"])
+    check("and sends no form again", sent_after == sent_before, (sent_before, sent_after))
+    tab = claudes_tab(form)
+    back_is("a form", form, False)
+    answer_first()
+    restart()
+    gone("brought back with nothing behind, the answer is gone")
 
     clean = devtools.call("Target.createBrowserContext")["browserContextId"]
     devtools.call("Target.createTarget", url=SITE, browserContextId=clean, newWindow=True)
@@ -492,7 +519,7 @@ def main():
 
 
 signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(SystemExit("FAIL the test took too long")))
-signal.alarm(150)
+signal.alarm(180)
 try:
     main()
 except BaseException:

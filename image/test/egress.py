@@ -30,8 +30,12 @@ SENT = b"<!doctype html><title>sent</title>sent"
 
 
 class Proxy(BaseHTTPRequestHandler):
+    posts = 0
+
     def do_GET(self):
         body = SITES.get(self.path)
+        if self.path == "http://page.example/count":
+            body = b"forms sent: %d" % Proxy.posts
         self.send_response(200 if body else 403)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         if self.path == "http://refused.example/":
@@ -42,6 +46,7 @@ class Proxy(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
+        Proxy.posts += self.path == "http://page.example/sent"  # Chrome sends some of its own
         self.rfile.read(int(self.headers["Content-Length"]))
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
