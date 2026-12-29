@@ -184,6 +184,13 @@ func newRig(t *testing.T) *rig {
 			case <-release:
 			}
 			return
+		case "/nothing":
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case "/sw.js":
+			w.Header().Set("Content-Type", "text/javascript")
+			_, _ = io.WriteString(w, `onfetch = e => e.respondWith(new Response("<p>from the worker</p>", { headers: { "Content-Type": "text/html" } }))`)
+			return
 		case "/go":
 			http.Redirect(w, req, r.there+"/other", http.StatusFound)
 			return
@@ -580,7 +587,7 @@ func TestAttachingLeavesTheTabTheyLeftAndNoOtherSiteNotAdded(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The person leaves the page once it is there.
+	// The person leaves the page once it is there: its address is told before that.
 	for loaded := false; !loaded; {
 		targets, err := b.GetTargets(r.ctx)
 		if err != nil {
@@ -588,7 +595,7 @@ func TestAttachingLeavesTheTabTheyLeftAndNoOtherSiteNotAdded(t *testing.T) {
 		}
 		n := 0
 		for _, info := range targets {
-			if info.Title == "Title elsewhere" || info.Title == "Next" || info.URL == r.there+"/far" {
+			if info.Title == "Title elsewhere" || info.Title == "Next" || info.Title == "Far" {
 				n++
 			}
 		}

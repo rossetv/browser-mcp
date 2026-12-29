@@ -19,8 +19,9 @@ type ref struct {
 	refKey
 	page  string
 	frame string
-	// hops lead from the page down through frames of other sites.
+	// hops lead from the page down through the frames it is in.
 	hops []hop
+	sign sign
 }
 
 type refKey struct {
@@ -35,7 +36,7 @@ type secretKey struct {
 	node   int
 }
 
-// hop is the element that holds a frame with a session of its own.
+// hop is the element that holds a frame.
 type hop struct {
 	s     *cdp.Session
 	owner int
@@ -61,6 +62,7 @@ func (d *Driver) Read(ctx context.Context, part int) (string, error) {
 // read gives the header, one part of the page's tree, and the tabs. The turn is held.
 func (d *Driver) read(ctx context.Context, l *link, p *page, part int) (string, error) {
 	var lines []string
+	var given map[int]numbered
 	var head strings.Builder
 	d.mu.Lock()
 	window := "signed-in"
@@ -101,7 +103,7 @@ func (d *Driver) read(ctx context.Context, l *link, p *page, part int) (string, 
 				break
 			}
 			fmt.Fprintf(&head, "Address: %s\n", quote(f.URL))
-			w := walk{d: d, l: l, p: p}
+			w := walk{d: d, l: l, p: p, given: map[int]numbered{}, signs: map[refKey]sign{}}
 			err := w.frame(ctx, p.s, nil, f, 0)
 			// The tree is given only if the same document is still there.
 			after, again := d.check(ctx, p)
@@ -119,7 +121,7 @@ func (d *Driver) read(ctx context.Context, l *link, p *page, part int) (string, 
 				}
 				return "", err
 			}
-			lines = w.lines
+			lines, given = w.lines, w.given
 		}
 		break
 	}
@@ -144,6 +146,19 @@ func (d *Driver) read(ctx context.Context, l *link, p *page, part int) (string, 
 	if part > len(parts) {
 		return head.String() + fmt.Sprintf("The page has %d part(s).\n", len(parts)), nil
 	}
+	// Only what is given now has a new meaning: a number from an earlier part
+	// still stands for what was said there.
+	first := 0
+	for _, before := range parts[:part-1] {
+		first += strings.Count(before, "\n")
+	}
+	d.mu.Lock()
+	for i := range strings.Count(parts[part-1], "\n") {
+		if g, ok := given[first+i]; ok {
+			d.byRef[g.n] = g.ref
+		}
+	}
+	d.mu.Unlock()
 	if parts[part-1] != "" {
 		fmt.Fprintf(&head, "Page, part %d of %d:\n%s", part, len(parts), parts[part-1])
 	}
@@ -222,6 +237,13 @@ type walk struct {
 	l     *link
 	p     *page
 	lines []string
+	given map[int]numbered // by line
+	signs map[refKey]sign
+}
+
+type numbered struct {
+	n int
+	ref
 }
 
 var (
@@ -261,6 +283,9 @@ func (w *walk) frame(ctx context.Context, s *cdp.Session, hops []hop, f frame, d
 	for _, n := range nodes {
 		byID[n.NodeID] = n
 	}
+	for node, sign := range signs(nodes) {
+		w.signs[refKey{s, f.Loader, node}] = sign
+	}
 	return w.node(ctx, s, hops, f, byID, nodes[0], depth, "")
 }
 
@@ -294,13 +319,10 @@ func (w *walk) node(ctx context.Context, s *cdp.Session, hops []hop, f frame, by
 	}
 
 	value, secret := strings.TrimSpace(text(n.Value)), false
-	act := actRoles[role]
+	act := acts(n)
 	var said []string
 	for _, prop := range n.Properties {
 		v := text(prop.Value)
-		if prop.Name == "focusable" && v == "true" && role != "RootWebArea" {
-			act = true
-		}
 		if say, ok := states[prop.Name]; ok && (say || v == "true") {
 			said = append(said, plain(prop.Name)+"="+plain(v))
 		}
@@ -380,16 +402,18 @@ func (w *walk) secret(ctx context.Context, s *cdp.Session, key refKey) (bool, er
 	return w.d.secrets[id], nil
 }
 
-// number gives an element the same ref for as long as its document lives.
+// number gives an element the same ref for as long as its document lives. It is
+// for the next line, and can be acted on once that line is given out.
 func (w *walk) number(key refKey, frameID string, hops []hop) int {
 	w.d.mu.Lock()
 	defer w.d.mu.Unlock()
 	n := w.d.refs[key]
 	if n == 0 {
-		n = len(w.d.refs) + 1
+		w.d.lastRef++
+		n = w.d.lastRef
 		w.d.refs[key] = n
 	}
-	w.d.byRef[n] = ref{refKey: key, page: w.p.id, frame: frameID, hops: slices.Clone(hops)}
+	w.given[len(w.lines)] = numbered{n, ref{refKey: key, page: w.p.id, frame: frameID, hops: hops, sign: w.signs[key]}}
 	return n
 }
 
@@ -410,6 +434,7 @@ func (w *walk) inside(ctx context.Context, s *cdp.Session, hops []hop, owner, de
 	if err != nil {
 		return err
 	}
+	hops = append(slices.Clone(hops), hop{s, owner})
 	if f := tree.find(node.FrameID); f != nil {
 		return w.frame(ctx, s, hops, *f, depth)
 	}
@@ -428,5 +453,5 @@ func (w *walk) inside(ctx context.Context, s *cdp.Session, hops []hop, owner, de
 	if err != nil {
 		return err
 	}
-	return w.frame(ctx, other, append(slices.Clone(hops), hop{s, owner}), tree.Frame, depth)
+	return w.frame(ctx, other, hops, tree.Frame, depth)
 }

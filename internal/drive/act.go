@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 
@@ -21,8 +20,7 @@ const (
 // Open goes to an address: in the signed-in window for an added site, and in the
 // task's clean window for any other.
 func (d *Driver) Open(ctx context.Context, address string) (string, error) {
-	u, err := url.Parse(address)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || siteOf(address) == "" {
+	if !isWeb(address) {
 		return "", errors.New("only an http or https address can be opened, its host in ASCII")
 	}
 	ctx, done := d.begin(ctx)
@@ -41,13 +39,19 @@ func (d *Driver) Open(ctx context.Context, address string) (string, error) {
 	}
 	d.mu.Lock()
 	d.opened = ""
+	p.refused = false
 	d.mu.Unlock()
 	err = d.call(ctx, p, func(ctx context.Context) error { return p.s.Navigate(ctx, address) })
 	// A load the first lock stopped, or that opened a dialog, is told by the page read.
-	aborted := err != nil && (strings.Contains(err.Error(), "ERR_ABORTED") || errors.Is(err, cdp.ErrDetached) || errors.Is(err, errGone))
-	if err != nil && !aborted && !errors.Is(err, ErrDialog) {
+	aborted := err != nil && strings.Contains(err.Error(), "ERR_ABORTED")
+	if err != nil && !aborted && !errors.Is(err, cdp.ErrDetached) && !errors.Is(err, errGone) && !errors.Is(err, ErrDialog) {
 		return "", fmt.Errorf("the page did not load: %w", err)
 	}
+	d.mu.Lock()
+	if aborted && !p.refused {
+		d.noteLocked("That address gave no page: it may be a download, or its answer was empty. This is what the tab shows now.")
+	}
+	d.mu.Unlock()
 	return d.after(ctx, l, true)
 }
 
@@ -79,11 +83,21 @@ func (d *Driver) tabFor(ctx context.Context, l *link, clean bool) (*page, error)
 		if in := id != "" && t.BrowserContextID == id; in != clean {
 			continue
 		}
+		blank := t.URL == "about:blank" || strings.HasPrefix(t.URL, "chrome://new")
+		d.mu.Lock()
+		p := l.pages[t.TargetID]
+		dialog := p != nil && p.dialog != nil
+		d.mu.Unlock()
+		// The person's own page on a site not added is left as it is, and a tab
+		// with a dialog open would load nothing.
+		if !clean && (dialog || !blank && !d.added(t.URL)) {
+			continue
+		}
 		switch {
 		case t.TargetID == current:
 			return d.pageOf(ctx, l, current)
 		// In the signed-in window only an empty tab is taken over, or the one shown.
-		case pick == "" && (clean || t.URL == "about:blank" || strings.HasPrefix(t.URL, "chrome://new")):
+		case pick == "" && (clean || blank):
 			pick = t.TargetID
 		}
 	}
@@ -133,11 +147,26 @@ func (d *Driver) act(ctx context.Context, do func(context.Context, *link, *page)
 	}
 	// Changes count from before the act.
 	d.quietFor(ctx, p)
-	// An act that opens a dialog is answered only once that is closed.
-	if err := do(ctx, l, p); err != nil && !errors.Is(err, ErrDialog) {
+	err = do(ctx, l, p)
+	var sent *Sent
+	if err != nil && !errors.As(err, &sent) {
 		return "", err
 	}
-	return d.after(ctx, l, false)
+	// An act that opens a dialog is answered only once that is closed, and one
+	// that closes its own tab is not answered at all.
+	if err != nil && !errors.Is(err, ErrDialog) && !errors.Is(err, cdp.ErrDetached) {
+		d.note("The page did not say whether that was done: look before doing it again.")
+	}
+	return d.outcome(ctx, l)
+}
+
+// outcome reads the page after an act that was sent to it.
+func (d *Driver) outcome(ctx context.Context, l *link) (string, error) {
+	text, err := d.after(ctx, l, false)
+	if err != nil {
+		return "", &Sent{err}
+	}
+	return text, nil
 }
 
 // after waits for the page to settle, follows a pop-up, and reads. A page just
@@ -267,85 +296,22 @@ func (d *Driver) element(ctx context.Context, p *page, n int) (ref, error) {
 	if !ok || r.page != p.id {
 		return r, ErrStale
 	}
+	return r, d.there(ctx, p, r)
+}
+
+// there says that the document of an element is still shown.
+func (d *Driver) there(ctx context.Context, p *page, r ref) error {
 	tree, err := d.frames(ctx, p, r.s)
 	if errors.Is(err, cdp.ErrDetached) {
-		return r, ErrStale
+		return ErrStale
 	}
 	if err != nil {
-		return r, err
+		return err
 	}
 	if f := tree.find(r.frame); f == nil || f.Loader != r.loader {
-		return r, ErrStale
-	}
-	return r, nil
-}
-
-// point is where on the page's viewport a mouse finds the element.
-func (d *Driver) point(ctx context.Context, p *page, r ref) (x, y float64, err error) {
-	var quads [][]float64
-	err = d.call(ctx, p, func(ctx context.Context) error {
-		if err := r.s.ScrollIntoView(ctx, r.node); err != nil {
-			return err
-		}
-		quads, err = r.s.GetContentQuads(ctx, r.node)
-		return err
-	})
-	var refused *cdp.Error
-	if errors.As(err, &refused) {
-		return 0, 0, errors.New("that is gone or does not show: read the page again")
-	}
-	if err != nil {
-		return 0, 0, err
-	}
-	found := false
-	for _, q := range quads {
-		if len(q) == 8 && (q[2]-q[0] != 0 || q[5]-q[1] != 0) {
-			x, y = (q[0]+q[2]+q[4]+q[6])/4, (q[1]+q[3]+q[5]+q[7])/4
-			found = true
-			break
-		}
-	}
-	if !found {
-		return 0, 0, errors.New("that does not show on the page")
-	}
-	for i := len(r.hops) - 1; i >= 0; i-- {
-		h := r.hops[i]
-		var box struct {
-			Model struct {
-				Content []float64 `json:"content"`
-			} `json:"model"`
-		}
-		err := d.call(ctx, p, func(ctx context.Context) error {
-			return h.s.Call(ctx, "DOM.getBoxModel", map[string]any{"backendNodeId": h.owner}, &box)
-		})
-		if err != nil || len(box.Model.Content) != 8 {
-			return 0, 0, ErrStale
-		}
-		x, y = x+box.Model.Content[0], y+box.Model.Content[1]
-	}
-	return x, y, nil
-}
-
-func (d *Driver) mouse(ctx context.Context, p *page, events ...cdp.MouseEvent) error {
-	for _, e := range events {
-		err := d.call(ctx, p, func(ctx context.Context) error { return p.s.DispatchMouseEvent(ctx, e) })
-		if err != nil {
-			return err
-		}
+		return ErrStale
 	}
 	return nil
-}
-
-func (d *Driver) click(ctx context.Context, p *page, r ref) error {
-	x, y, err := d.point(ctx, p, r)
-	if err != nil {
-		return err
-	}
-	return d.mouse(ctx, p,
-		cdp.MouseEvent{Type: "mouseMoved", X: x, Y: y},
-		cdp.MouseEvent{Type: "mousePressed", X: x, Y: y, Button: "left", Buttons: 1, ClickCount: 1},
-		cdp.MouseEvent{Type: "mouseReleased", X: x, Y: y, Button: "left", ClickCount: 1},
-	)
 }
 
 // Click clicks the element of a ref.
@@ -355,30 +321,39 @@ func (d *Driver) Click(ctx context.Context, n int) (string, error) {
 		if err != nil {
 			return err
 		}
-		return d.click(ctx, p, r)
+		return d.press(ctx, p, r)
 	})
 }
 
-// on runs a fixed function of ours with the element as this.
-func (d *Driver) on(ctx context.Context, p *page, r ref, function, arg string) (result string, err error) {
-	err = d.call(ctx, p, func(ctx context.Context) error {
-		object, err := r.s.ResolveNode(ctx, r.node)
-		if err != nil {
-			return err
-		}
-		return r.s.CallFunctionOn(ctx, object, function, &result, arg)
+// on runs a fixed function of ours that may change the page, with the element as this.
+func (d *Driver) on(ctx context.Context, p *page, r ref, function string, args ...any) (string, error) {
+	h, err := d.hold(ctx, p, r.s, r.node)
+	if err != nil {
+		return "", err
+	}
+	var state string
+	err = d.send(ctx, p, func(ctx context.Context) error {
+		return h.s.CallFunctionOn(ctx, h.object, function, &state, args...)
 	})
-	return result, err
+	if err != nil {
+		return "", err
+	}
+	return state, nil
 }
 
-// takeText gets a field ready to be typed over. Dates cannot be typed, so their
-// value is set here.
-const takeText = `function(value) {
-	const tag = this.tagName
-	const dated = tag === 'INPUT' && ['date', 'time', 'datetime-local', 'month', 'week'].includes(this.type)
-	const typed = tag === 'TEXTAREA' || this.isContentEditable ||
-		(tag === 'INPUT' && ['text', 'email', 'password', 'tel', 'number', 'search', 'url'].includes(this.type))
-	if ((!typed && !dated) || this.disabled || this.readOnly) return 'not'
+// Dates cannot be typed, so their value is set.
+const typing = `
+	const dated = this.tagName === 'INPUT' && ['date', 'time', 'datetime-local', 'month', 'week'].includes(this.type)
+	const typed = this.tagName === 'TEXTAREA' || this.isContentEditable ||
+		(this.tagName === 'INPUT' && ['text', 'email', 'password', 'tel', 'number', 'search', 'url'].includes(this.type))
+	const field = (typed || dated) && !this.disabled && !this.readOnly
+`
+
+const isField = `function() {` + typing + `return field }`
+
+// takeText gets a field ready to be typed over.
+const takeText = `function(value) {` + typing + `
+	if (!field) return 'not'
 	this.focus()
 	if (this.getRootNode().activeElement !== this) return 'lost'
 	if (dated) {
@@ -392,6 +367,12 @@ const takeText = `function(value) {
 	return 'ok'
 }`
 
+const focus = `function() {
+	const root = this.getRootNode()
+	if (root.activeElement !== this || !this.ownerDocument.hasFocus()) this.focus()
+	return root.activeElement === this ? 'ok' : 'lost'
+}`
+
 // Field is one field to fill.
 type Field struct {
 	Ref   int
@@ -401,38 +382,94 @@ type Field struct {
 // Fill types over each field in turn, and presses Enter after them if submit.
 func (d *Driver) Fill(ctx context.Context, fields []Field, submit bool) (string, error) {
 	return d.act(ctx, func(ctx context.Context, _ *link, p *page) error {
-		var last *cdp.Session
-		for _, field := range fields {
+		refs := make([]ref, len(fields))
+		// All are looked at before any is touched.
+		for i, field := range fields {
 			r, err := d.element(ctx, p, field.Ref)
 			if err != nil {
 				return err
 			}
-			if err := d.click(ctx, p, r); err != nil {
-				return err
-			}
-			state, err := d.on(ctx, p, r, takeText, field.Value)
-			switch {
-			case err != nil:
-				return err
-			case state == "not":
-				return fmt.Errorf("[%d] is not a field that can be typed in", field.Ref)
-			case state == "lost":
-				return fmt.Errorf("[%d] did not take the focus", field.Ref)
-			case state == "ok" && field.Value == "":
-				err = d.key(ctx, p, r.s, keys["Delete"])
-			case state == "ok":
-				err = d.call(ctx, p, func(ctx context.Context) error { return r.s.InsertText(ctx, field.Value) })
-			}
+			h, err := d.hold(ctx, p, r.s, r.node)
 			if err != nil {
 				return err
 			}
-			last = r.s
+			var ok bool
+			if err := d.ask(ctx, p, h, isField, &ok); err != nil {
+				return err
+			}
+			if !ok {
+				return notField(field.Ref)
+			}
+			refs[i] = r
 		}
-		if submit && last != nil {
-			return d.key(ctx, p, last, keys["Enter"])
+		if err := d.same(ctx, p, refs...); err != nil {
+			return err
 		}
-		return nil
+		for i, field := range fields {
+			// What is typed in one field changes the words around the next.
+			refs[i].sign.around = ""
+			err := d.fill(ctx, p, refs[i], field)
+			var sent *Sent
+			switch {
+			case errors.As(err, &sent):
+				if submit || i < len(fields)-1 {
+					d.note(fmt.Sprintf("Filling stopped at [%d]: what was to come after it was not done.", field.Ref))
+				}
+				return err
+			case err != nil && i > 0:
+				return fmt.Errorf("the fields before [%d] were filled, but not that one: %w", field.Ref, err)
+			case err != nil:
+				return err
+			}
+		}
+		if !submit || len(fields) == 0 {
+			return nil
+		}
+		last := refs[len(refs)-1]
+		// Enter is for that field, not for whatever has taken the focus since.
+		err := d.there(ctx, p, last)
+		if errors.Is(err, ErrStale) {
+			d.note("The page went on by itself once the fields were filled, so Enter was not pressed.")
+			return nil
+		}
+		if err == nil {
+			var state string
+			if state, err = d.on(ctx, p, last, focus); state == "lost" {
+				err = errors.New("the last one did not keep the focus")
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("the fields were filled, but Enter was not pressed: %w", err)
+		}
+		return d.key(ctx, p, last.s, keys["Enter"])
 	})
+}
+
+func notField(n int) error { return fmt.Errorf("[%d] is not a field that can be typed in", n) }
+
+func (d *Driver) fill(ctx context.Context, p *page, r ref, field Field) error {
+	if err := d.there(ctx, p, r); err != nil {
+		return err
+	}
+	// Some pages lay words over a field: it takes the focus without a press.
+	var c *covered
+	if err := d.press(ctx, p, r); err != nil && !errors.As(err, &c) {
+		return err
+	}
+	state, err := d.on(ctx, p, r, takeText, field.Value)
+	switch {
+	case err != nil:
+		return err
+	case state == "not":
+		return notField(field.Ref)
+	case state == "lost":
+		return fmt.Errorf("[%d] did not take the focus", field.Ref)
+	case state == "ok" && field.Value == "":
+		return d.key(ctx, p, r.s, keys["Delete"])
+	case state == "ok":
+		return d.send(ctx, p, func(ctx context.Context) error { return r.s.InsertText(ctx, field.Value) })
+	}
+	return nil
 }
 
 const pick = `function(want) {
@@ -453,6 +490,9 @@ func (d *Driver) Choose(ctx context.Context, n int, option string) (string, erro
 	return d.act(ctx, func(ctx context.Context, _ *link, p *page) error {
 		r, err := d.element(ctx, p, n)
 		if err != nil {
+			return err
+		}
+		if err := d.same(ctx, p, r); err != nil {
 			return err
 		}
 		switch state, err := d.on(ctx, p, r, pick, option); {
@@ -490,12 +530,12 @@ func (d *Driver) key(ctx context.Context, p *page, s *cdp.Session, e cdp.KeyEven
 	if down.Text == "" {
 		down.Type = "rawKeyDown"
 	}
-	for _, e := range []cdp.KeyEvent{down, up} {
-		if err := d.call(ctx, p, func(ctx context.Context) error { return s.DispatchKeyEvent(ctx, e) }); err != nil {
+	return d.send(ctx, p, func(ctx context.Context) error {
+		if err := s.DispatchKeyEvent(ctx, down); err != nil {
 			return err
 		}
-	}
-	return nil
+		return s.DispatchKeyEvent(ctx, up)
+	})
 }
 
 // Press presses one key, such as Enter or ArrowDown.
@@ -528,12 +568,24 @@ func (d *Driver) Scroll(ctx context.Context, n int, direction string) (string, e
 			if err != nil {
 				return err
 			}
-			if x, y, err = d.point(ctx, p, r); err != nil {
+			el, holders, err := d.target(ctx, p, r)
+			if err != nil {
 				return err
 			}
+			at, err := d.aim(ctx, p, r, el, holders, false)
+			var c *covered
+			if errors.As(err, &c) {
+				at, err = d.aim(ctx, p, r, el, holders, true)
+			}
+			if err != nil {
+				return err
+			}
+			x, y = at.pageX, at.pageY
 		}
-		return d.mouse(ctx, p, cdp.MouseEvent{Type: "mouseWheel", X: x, Y: y,
-			DeltaX: turn[0] * v.ClientWidth * 0.8, DeltaY: turn[1] * v.ClientHeight * 0.8})
+		return d.send(ctx, p, func(ctx context.Context) error {
+			return p.s.DispatchMouseEvent(ctx, cdp.MouseEvent{Type: "mouseWheel", X: x, Y: y,
+				DeltaX: turn[0] * v.ClientWidth * 0.8, DeltaY: turn[1] * v.ClientHeight * 0.8})
+		})
 	})
 }
 
@@ -557,9 +609,9 @@ func (d *Driver) Back(ctx context.Context) (string, error) {
 		d.mu.Unlock()
 		// A page Chrome kept comes back without a load for the first lock to see.
 		if to := history[at-1]; !clean && !d.added(to.URL) {
-			return &Blocked{siteOf(to.URL)}
+			return &Blocked{Site: siteOf(to.URL)}
 		}
-		return d.call(ctx, p, func(ctx context.Context) error { return p.s.NavigateToHistoryEntry(ctx, history[at-1].ID) })
+		return d.send(ctx, p, func(ctx context.Context) error { return p.s.NavigateToHistoryEntry(ctx, history[at-1].ID) })
 	})
 }
 
@@ -625,8 +677,15 @@ func (d *Driver) AnswerDialog(ctx context.Context, accept bool, text string) (st
 	if _, err := d.check(ctx, p); err != nil {
 		return "", err
 	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 	if err := p.s.HandleDialog(ctx, accept, text); err != nil {
-		return "", err
+		var refused *cdp.Error
+		if errors.As(err, &refused) {
+			return "", err
+		}
+		return "", &Sent{err}
 	}
 	// Chrome says the dialog closed before it answers, but the event may still be queued.
 	d.mu.Lock()
@@ -634,7 +693,7 @@ func (d *Driver) AnswerDialog(ctx context.Context, accept bool, text string) (st
 		p.dialog, p.opening = nil, make(chan struct{})
 	}
 	d.mu.Unlock()
-	return d.after(ctx, l, false)
+	return d.outcome(ctx, l)
 }
 
 // Picture photographs what the page shows, as a JPEG at one pixel for each CSS px.

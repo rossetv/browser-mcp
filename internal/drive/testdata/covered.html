@@ -1,0 +1,16 @@
+<!doctype html><title>Covered</title>
+<style>
+	body { height: 3000px; margin: 0 }
+	.low { position: absolute; top: calc(100vh - 88px); left: 0; width: 100% }
+	.bar { position: fixed; bottom: 0; left: 0; width: 100%; height: 90px; z-index: 2 }
+	.under, .over { position: fixed; top: 0; right: 0; width: 150px; height: 60px }
+	iframe { position: absolute; top: calc(100vh - 70px); left: 0; width: 45%; height: 60px; border: 0 }
+	.THERE { left: 50% }
+</style>
+<p id="out">nothing yet</p>
+<div class="low"><button onclick="out.textContent = 'row pressed'" style="width:100%;height:15px">Row 25</button></div>
+<button class="under" onclick="out.textContent = 'under pressed'">Under</button>
+<div class="over" style="background:#ccc" onclick="out.textContent = 'cover pressed'">Your cookies</div>
+<iframe title="near" src="/near"></iframe>
+<iframe title="far" src="THERE/far" class="THERE" style="left:50%"></iframe>
+<button class="bar" onclick="out.textContent = 'booked'">Book now</button>

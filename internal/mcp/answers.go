@@ -78,7 +78,12 @@ func (s *server) refused(why error, task string) *sdk.CallToolResult {
 // failed is for an act that did not work. The browser's own errors quote whatever they take from a page.
 func (s *server) failed(err error) *sdk.CallToolResult {
 	var blocked *drive.Blocked
+	var sent *drive.Sent
 	switch {
+	// First, as what it wraps would say that nothing was done.
+	case errors.As(err, &sent):
+		return problem("sent", "It was sent to the page and most likely done, but the page could not be read after it. Do not do it again: "+
+			"call read_page to see what came of it.")
 	case errors.Is(err, context.DeadlineExceeded):
 		return problem("too-slow", "That took too long. Call read_page to see where the page is now.")
 	case errors.As(err, &blocked):
