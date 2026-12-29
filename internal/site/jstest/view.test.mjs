@@ -46,6 +46,21 @@ test('nothing is said to be open only while Claude has control', () => {
   assert.equal(view(state({ address: null }), true).screen, 'live')
 })
 
+test('in control of an empty tab an address can be typed, and nowhere else in control', () => {
+  for (const site of ['chrome:', 'about:blank']) {
+    const empty = { address: { before: '', site, after: '', secure: false } }
+    const v = view(state(empty), true)
+    assert.ok(v.entry && v.give && v.control)
+    assert.equal(v.address, 'No page open')
+    // A pop-up has no address at first.
+    assert.ok(!view(state({ ...empty, popup: true }), true).entry)
+    assert.ok(!view(state({ ...empty, mine: false }), true).entry)
+  }
+  assert.ok(!view(state(), true).entry)
+  assert.ok(!view(state({ address: null }), true).entry)
+  assert.ok(!view(state({ address: { before: '', site: '[::1]', after: ':8080', secure: false } }), true).entry)
+})
+
 test('a page whose control another has taken offers to take it, with no strip', () => {
   const v = view(state({ mine: false }), true)
   assert.ok(!v.give && !v.off && !v.entry)

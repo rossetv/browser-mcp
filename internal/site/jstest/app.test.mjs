@@ -447,6 +447,19 @@ test('the locked screen shows only once the gate confirms the lock', async t => 
   assert.ok(!app.el('locked').hidden)
 })
 
+test('an address typed in control is opened, with no Lock beside it', async t => {
+  const app = await open(t)
+  app.state({ address: { before: '', site: 'chrome:', after: '', secure: false } })
+  assert.ok(!app.el('entry').hidden && app.el('lock').hidden)
+  assert.equal(app.el('visit').textContent, 'Open')
+  app.el('site').value = 'harbourstays.example'
+  app.submit()
+  assert.deepEqual(app.sent(), [{ t: 'take', url: 'https://harbourstays.example' }])
+  app.state(claude())
+  assert.ok(!app.el('lock').hidden)
+  assert.equal(app.el('visit').textContent, 'Open and take control')
+})
+
 test('a typed address is sent with https, kept as typed with a scheme, and not without a dot', async t => {
   const app = await open(t)
   app.state(claude())

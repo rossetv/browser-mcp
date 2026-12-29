@@ -24,14 +24,16 @@ export function view(state, connected, pending) {
     : state.holder === 'person' ? 'In use on your other page.'
     : bad || (claude ? 'Live. Claude has control.' : '')
   const second = mine && !!state.popup
-  const shared = { ...bare, off: !!pending, entry: claude }
+  // Chrome's own pages have a scheme where a web page has its site.
+  const empty = mine && !second && /^[a-z-]+:/.test(state.address?.site || '')
+  const shared = { ...bare, off: !!pending, entry: claude || empty }
   // With Claude in control, no address means that no page is open.
   if (claude && !state.address && !taking) return { ...shared, screen: 'nothing', who: bad, bad: !!bad }
   return {
     ...shared,
     control: mine,
     watch: !mine,
-    address: state.address || 'Checking the address',
+    address: empty ? 'No page open' : state.address || 'Checking the address',
     who,
     bad: stuck || (!taking && !!bad),
     give: mine,

@@ -232,8 +232,9 @@ func (s *Site) take(c *client, address string) {
 		s.drop()
 	}
 	take := func() error { return s.Wheel.Take(c.ctx, c.page, address) }
-	// Between pages it is instant, and no touch may come between.
-	between := s.Wheel.Holder() == wire.HolderPerson
+	// Between pages it is instant, and no touch may come between. The page in
+	// control may open an address, which is not.
+	between := s.Wheel.Holder() == wire.HolderPerson && (address == "" || !s.Wheel.Mine(c.page))
 	if !between {
 		s.ctl.Unlock()
 	}

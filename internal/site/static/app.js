@@ -267,6 +267,7 @@ function draw() {
   // A field switched off while it has the focus does not everywhere say that it lost it.
   if (v.off || !v.entry) siteField.blur()
   siteField.disabled = v.off
+  $('visit').textContent = v.control ? 'Open' : 'Open and take control'
   entry()
 
   $('second').hidden = !v.second
@@ -320,11 +321,11 @@ function drawAddress(address) {
 
 const siteField = $('site')
 
-// While the address is typed, its strip holds it and "Open and take control" alone.
+// While the address is typed, its strip holds it and the button to open it alone. Lock is for while Claude has control.
 function entry() {
   const on = document.activeElement === siteField
   $('entry').classList.toggle('on', on)
-  $('lock').hidden = on
+  $('lock').hidden = on || !$('give').hidden
   $('visit').hidden = !on
   $('visit').disabled = siteField.disabled || !siteField.value.includes('.')
 }
