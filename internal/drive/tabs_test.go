@@ -507,6 +507,39 @@ func TestABlankTabIsNobodysWork(t *testing.T) {
 	}
 }
 
+func TestATabThatStillWaitsForItsPageIsNotTakenForBlank(t *testing.T) {
+	r := newRig(t)
+	opened := func() {
+		t.Helper()
+		r.ok(r.Open(r.ctx, r.here+"/opener"))
+		r.when <- struct{}{}
+		for tabs(r.ok(r.Read(r.ctx, 1))) != 2 && r.ctx.Err() == nil {
+		}
+	}
+	opened()
+	// Another gate knows of no press.
+	r.Detach()
+	r.Driver = r.another()
+	r.attach(r.tab(r.here + "/opener"))
+	if got := r.ok(r.Read(r.ctx, 1)); tabs(got) != 2 {
+		t.Errorf("not listed:\n%s", got)
+	}
+	r.ends()
+
+	// Nor does anything say who opened it, once that page is gone.
+	r.Detach()
+	empty(t, r.url)
+	r.Driver = r.another()
+	opened()
+	page := r.ok(r.Read(r.ctx, 1))
+	r.brings(r.here + "/next")
+	shown, _ := strconv.Atoi(numbered(page)[:1])
+	got := r.ok(r.CloseTab(r.ctx, shown))
+	if tabs(got) != 2 {
+		t.Errorf("not listed:\n%s", got)
+	}
+}
+
 func TestATabWithADialogOrWithNoAnswerIsNotClosed(t *testing.T) {
 	r := newRig(t)
 	address := r.here + "/uses"
