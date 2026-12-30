@@ -20,5 +20,6 @@
   "RestoreOnStartup": 1,
   "HttpsUpgradesEnabled": false,
   "HttpsOnlyMode": "disallowed",
-  "GenAILocalFoundationalModelSettings": 1
+  "GenAILocalFoundationalModelSettings": 1,
+  "NetworkServiceSandboxEnabled": true
 }

@@ -145,6 +145,18 @@ def command_lines():
             yield words
 
 
+def filters(kind):
+    """How many system call filters each process of Chrome's of this kind is under; the container's is one."""
+    found = []
+    for path in pathlib.Path("/proc").glob("[0-9]*"):
+        try:
+            if kind in (path / "cmdline").read_bytes():
+                found.append(int(re.search(r"Seccomp_filters:\s+(\d+)", (path / "status").read_text())[1]))
+        except OSError:
+            continue
+    return found
+
+
 def opens(family, kind):
     try:
         socket.socket(family, kind).close()
@@ -553,6 +565,9 @@ def main():
     lines = list(command_lines())
     weak = [w for line in lines for w in line if w in (b"--no-sandbox", b"--enable-automation")]
     check("no process of Chrome's is unsandboxed or marked automated", lines and not weak, weak)
+    for name, kind in ("draws", b"--type=gpu-process"), ("talks to the network", b"utility-sub-type=network."):
+        got = filters(kind)
+        check(f"the process that {name} has a filter of its own", got and min(got) > 1, got)
 
 
 signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(SystemExit("FAIL the test took too long")))
