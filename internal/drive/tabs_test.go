@@ -376,6 +376,16 @@ func (r *rig) ends() string {
 	return r.ok(r.Close(r.ctx))
 }
 
+func TestWhereTheTabLeftIsNotKnownTheOneOnTheScreenIsRead(t *testing.T) {
+	r := newRig(t)
+	r.ok(r.Open(r.ctx, r.here+"/next"))
+	r.visits(r.here+"/opens", r.here+"/form")
+	r.attach("")
+	got := r.ok(r.Read(r.ctx, 1))
+	r.shows(got, "Form")
+	r.has(got, "could not be told")
+}
+
 func TestTheBrowserIsNeverFullForANewTask(t *testing.T) {
 	r := newRig(t)
 	opens := func(after string) {

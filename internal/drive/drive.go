@@ -1126,6 +1126,9 @@ func (d *Driver) pick(ctx context.Context, l *link) (*page, error) {
 	if pick == "" && len(web) > 0 {
 		pick = web[0].TargetID
 	}
+	if len(web) > 1 {
+		pick = cmp.Or(d.front(ctx, l, web), pick)
+	}
 	if pick == "" {
 		if pick, err = d.newTab(ctx, l, "", false); err != nil {
 			return nil, err
@@ -1135,6 +1138,28 @@ func (d *Driver) pick(ctx context.Context, l *link) (*page, error) {
 	d.current = pick
 	d.mu.Unlock()
 	return d.pageOf(ctx, l, pick)
+}
+
+// front is the signed-in tab that is on the screen, "" where none says so.
+func (d *Driver) front(ctx context.Context, l *link, web []cdp.TargetInfo) string {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	for _, t := range web {
+		d.mu.Lock()
+		p, clean := l.pages[t.TargetID], d.isClean(t.BrowserContextID)
+		d.mu.Unlock()
+		if p == nil || clean {
+			continue
+		}
+		var visible bool
+		short, stop := context.WithTimeout(ctx, 500*time.Millisecond)
+		err := d.onDocument(short, p, `function() { return this.visibilityState === 'visible' }`, &visible)
+		stop()
+		if err == nil && visible {
+			return t.TargetID
+		}
+	}
+	return ""
 }
 
 // raise brings a tab to the front of the screen.
