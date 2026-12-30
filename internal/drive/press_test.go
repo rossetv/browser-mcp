@@ -130,6 +130,16 @@ func TestAPressOnOneThingNeverReachesAnotherInsideOrOverIt(t *testing.T) {
 	r.lacks(page, `clickable "14 March"`)
 }
 
+func TestARefusalNamesWhatCoversAFrame(t *testing.T) {
+	r := newRig(t)
+	page := r.ok(r.Open(r.ctx, r.here+"/notice"))
+	for _, element := range []string{`button "Near"`, `button "Far"`} {
+		if got, err := r.Click(r.ctx, r.ref(page, element)); err == nil || !strings.Contains(err.Error(), `"Our cookies" covers`) {
+			t.Errorf("%s: %v\n%.300s", element, err, got)
+		}
+	}
+}
+
 func TestAPageThatScrollsUnderTheMouseIsLookedAtAgain(t *testing.T) {
 	r := newRig(t)
 	page := r.ok(r.Open(r.ctx, r.here+"/scrolls"))

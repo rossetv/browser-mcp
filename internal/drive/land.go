@@ -106,9 +106,9 @@ func (t *trial) lands(ctx context.Context, hit int, frame string) error {
 		if err != nil {
 			return t.lost(err)
 		}
-		for ; frame != t.r.frame; frame = tree.around(frame) {
-			if frame == "" {
-				return t.refuse(ctx, t.r.s, hit, false)
+		for around := ""; frame != t.r.frame; frame = around {
+			if around = tree.around(frame); around == "" {
+				return t.refuse(ctx, t.r.s, hit, false) // which lies outside
 			}
 			err := t.d.call(ctx, t.p, func(ctx context.Context) (err error) {
 				node, err = t.r.s.FrameOwner(ctx, frame)
