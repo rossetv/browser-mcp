@@ -19,5 +19,6 @@
   "SSLErrorOverrideAllowed": false,
   "RestoreOnStartup": 1,
   "HttpsUpgradesEnabled": false,
-  "HttpsOnlyMode": "disallowed"
+  "HttpsOnlyMode": "disallowed",
+  "GenAILocalFoundationalModelSettings": 1
 }
