@@ -66,7 +66,8 @@ except OSError:
 docker network create --internal "$wheel" >/dev/null
 docker network create --internal "$out" >/dev/null
 # shellcheck disable=SC2086
-docker create --name "$hand" --hostname browser --network "$wheel" $confined -v /profile "$released" hand >/dev/null
+docker create --name "$hand" --hostname browser --network "$wheel" $confined \
+    --security-opt seccomp=deploy/seccomp.json -v /profile "$released" hand >/dev/null
 docker network connect "$out" "$hand"
 docker start "$hand" >/dev/null
 sleep 2

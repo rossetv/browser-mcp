@@ -2,10 +2,15 @@ package hand
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -52,51 +57,65 @@ func (h *hand) serveGate(ctx context.Context, server *http.Server, served chan<-
 	}
 }
 
-// findGate looks up the egress and this machine's networks.
+// findGate looks up the egress and gives this machine's address on each other network.
 func findGate(ctx context.Context) ([]net.IP, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	egress, err := net.DefaultResolver.LookupIP(ctx, "ip", egressHost)
+	egress, err := net.DefaultResolver.LookupIP(ctx, "ip4", egressHost)
 	if err != nil {
 		return nil, err
 	}
-	interfaces, err := net.Interfaces()
+	// The routes say which networks this machine is on: the socket that lists its
+	// interfaces is one the container may not open.
+	routes, err := os.ReadFile("/proc/net/route")
 	if err != nil {
 		return nil, err
 	}
-	var networks [][]net.Addr
-	for _, i := range interfaces {
-		addrs, err := i.Addrs()
+	networks, err := gateNetworks(egress, string(routes))
+	if err != nil {
+		return nil, err
+	}
+	var ips []net.IP
+	for _, n := range networks {
+		ip, err := addressOn(n)
 		if err != nil {
 			return nil, err
 		}
-		networks = append(networks, addrs)
+		ips = append(ips, ip)
 	}
-	return gateIPs(egress, networks)
+	return ips, nil
 }
 
-// gateIPs gives, of the addresses of each interface, those of the interfaces that
-// the egress is not on. It fails where the egress is on none, as then any of them
-// could be the way out.
-func gateIPs(egress []net.IP, interfaces [][]net.Addr) ([]net.IP, error) {
-	var gate []net.IP
+// gateNetworks gives, of the networks the routes of /proc/net/route lead to with
+// no router between, those the egress is not on. It fails where the egress is on
+// none, as then any of them could be the way out.
+func gateNetworks(egress []net.IP, routes string) ([]*net.IPNet, error) {
+	// An address stands there as this processor reads its four bytes, in hex.
+	address := func(field string) (net.IP, error) {
+		v, err := strconv.ParseUint(field, 16, 32)
+		return binary.NativeEndian.AppendUint32(nil, uint32(v)), err
+	}
+	var gate []*net.IPNet
 	found := false
-	for _, addrs := range interfaces {
-		var own []net.IP
-		out := false
-		for _, a := range addrs {
-			n, ok := a.(*net.IPNet)
-			// Loopback and link-local addresses are on no network of containers.
-			if !ok || !n.IP.IsGlobalUnicast() {
-				continue
-			}
-			own = append(own, n.IP)
-			out = out || slices.ContainsFunc(egress, n.Contains)
+	for line := range strings.Lines(routes) {
+		// Iface Destination Gateway Flags RefCnt Use Metric Mask
+		f := strings.Fields(line)
+		if len(f) < 8 || f[0] == "Iface" || f[2] != "00000000" || f[7] == "00000000" {
+			continue
 		}
-		if out {
+		ip, err := address(f[1])
+		if err != nil {
+			return nil, err
+		}
+		mask, err := address(f[7])
+		if err != nil {
+			return nil, err
+		}
+		n := &net.IPNet{IP: ip, Mask: net.IPMask(mask)}
+		if slices.ContainsFunc(egress, n.Contains) {
 			found = true
 		} else {
-			gate = append(gate, own...)
+			gate = append(gate, n)
 		}
 	}
 	switch {
@@ -106,4 +125,21 @@ func gateIPs(egress []net.IP, interfaces [][]net.Addr) ([]net.IP, error) {
 		return nil, errors.New("this machine has no network but the egress's")
 	}
 	return gate, nil
+}
+
+// addressOn gives this machine's address on a network it is on. Connecting a UDP
+// socket sends nothing, and picks the address it would send from.
+func addressOn(n *net.IPNet) (net.IP, error) {
+	other := slices.Clone(n.IP)
+	other[len(other)-1]++
+	c, err := net.Dial("udp4", net.JoinHostPort(other.String(), port))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = c.Close() }()
+	ip := c.LocalAddr().(*net.UDPAddr).IP
+	if !n.Contains(ip) {
+		return nil, fmt.Errorf("no address of this machine's on %v", n)
+	}
+	return ip, nil
 }
