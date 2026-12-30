@@ -214,7 +214,8 @@ func (t *trial) hides(ctx context.Context, node int) (bool, error) {
 	err := t.call(ctx, t.r.s, "DOM.describeNode", map[string]any{"backendNodeId": node}, &r)
 	hides := r.Node.FrameID != "" && r.Node.FrameID != t.r.frame
 	for _, root := range r.Node.ShadowRoots {
-		hides = hides || root.Type == "closed"
+		// The asked-for element's own tree is part of it.
+		hides = hides || root.Type == "closed" && node != t.r.node
 	}
 	return hides, err
 }

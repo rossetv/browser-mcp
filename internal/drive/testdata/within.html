@@ -38,17 +38,22 @@
 <button aria-label="Lane room" data-say="lane room"><b class="fill hand styled"></b></button>
 <div><a href="/room/1">Glen room</a><a href="/room/1" class="fill" aria-hidden="true" tabindex="-1" data-say="wrong"></a></div>
 <fieldset style="height:60px"><input type="radio" id="blue" aria-label="Blue"> <label for="blue" style="position:absolute;top:24px"><a href="/room/18" data-say="blue">The blue one</a></label><span class="fill" style="height:24px"></span></fieldset>
+<x-plain role="button" tabindex="0" aria-label="Reef room" data-say="reef room">90 a night</x-plain>
+<x-shut role="button" tabindex="0" aria-label="Rock room"></x-shut>
+<x-hand role="button" tabindex="0" aria-label="Marsh room, two beds" data-say="marsh room">Two beds</x-hand>
+<x-hand role="button" tabindex="0" aria-label="Moor room" data-say="moor room">Leave it</x-hand>
 <a href="/room/13" aria-label="Beach room" data-say="beach room"><div class="fill" tabindex="-1">From 90 a night</div></a>
 </section>
 <script>
 	const button = more => '<button ' + more + ' style="width:100%;height:100%;padding:0"><slot>Pay shut</slot></button>'
 	for (const [name, mode, inside] of [['x-shut', 'closed', button('')], ['x-mute', 'closed', button('aria-hidden="true"')],
-		['x-open', 'open', button('aria-hidden="true"')], ['x-plain', 'closed', '<div><slot></slot></div>']]) {
+		['x-open', 'open', button('aria-hidden="true"')], ['x-plain', 'closed', '<div><slot></slot></div>'],
+		['x-hand', 'open', '<div style="height:100%;cursor:pointer"><slot></slot></div>']]) {
 		customElements.define(name, class extends HTMLElement {
 			connectedCallback() {
 				const root = this.attachShadow({ mode })
 				root.innerHTML = inside
-				if (name !== 'x-plain') root.firstChild.onclick = e => did(e, 'paid in ' + name)
+				if (root.querySelector('button')) root.firstChild.onclick = e => did(e, 'paid in ' + name)
 			}
 		})
 	}

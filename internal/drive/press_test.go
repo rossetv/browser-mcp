@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"browser-mcp/internal/drive"
 )
@@ -103,6 +104,11 @@ func TestAPressOnOneThingNeverReachesAnotherInsideOrOverIt(t *testing.T) {
 		{`button "Lane room"`, ""},
 		{`button "Departure, 14 March"`, "departure"},
 		{`button "More of Dell room"`, "more"},
+		// With a tree of its own, closed or not, that is the button's as far as it holds no other.
+		{`button "Reef room"`, "reef room"},
+		{`button "Rock room"`, ""},
+		{`button "Marsh room, two beds"`, "marsh room"},
+		{`button "Moor room"`, ""},
 		// Filled by what does nothing.
 		{`button "Save"`, "saved"},
 		{`link "Beach room"`, "beach room"},
@@ -191,6 +197,7 @@ func TestAnActWaitsForWhatItBrings(t *testing.T) {
 	got := r.ok(r.Fill(r.ctx, []drive.Field{{Ref: r.ref(page, `textbox "Town"`), Value: "Nowhere"}}, true))
 	r.has(got, `button "Loading"`, unfinished)
 	// Asked to read again, Claude would else go round.
+	r.SetClock(func() time.Time { return time.Now().Add(time.Minute) }, nil)
 	r.has(r.ok(r.Read(r.ctx, 1)), unfinished)
 	// What moved before is not what the act brings.
 	got = r.ok(r.Click(r.ctx, r.ref(got, `button "Turn"`)))

@@ -340,7 +340,8 @@ const sees = `
 	const acts = n => {
 		if (told(n)) return true
 		if (!pointed(n)) return false
-		const over = n.closest(controls)
+		let over = null
+		for (let m = n; m && !over; m = m.getRootNode().host) over = m.closest(controls)
 		if (!over || !fills(n, over)) return true
 		const all = words(label(over))
 		return all.length > 0 && words(label(n) || shown(n)).some(w => !all.includes(w))
