@@ -347,3 +347,26 @@ func TestAPageThatShowsLittleBesideItsNoticeIsWaitedForWhileItsScriptsCome(t *te
 	// Where the page is there under the notice, a script that never comes is no matter.
 	r.lacks(r.ok(r.Open(r.ctx, r.here+"/hollow?/hang|filled")), "still looks unfinished")
 }
+
+func TestAScriptThatWillNotComeDoesNotMakeAShortPageUnfinished(t *testing.T) {
+	r := newRig(t)
+	r.lacks(r.ok(r.Open(r.ctx, r.here+"/thanks")), "still looks unfinished")
+	r.SetClock(func() time.Time { return time.Now().Add(time.Minute) }, nil)
+	r.lacks(r.ok(r.Open(r.ctx, r.here+"/hollow?/hang")), "still looks unfinished")
+}
+
+func TestAPageThatStillLoadsIsWaitedForWhenItIsReadAtOnce(t *testing.T) {
+	r := newRig(t)
+	r.has(r.ok(r.Open(r.ctx, r.here+"/coming")), "Loading your results...", "still looks unfinished")
+	// The results come only after the read has looked at the page once.
+	var looks atomic.Int32
+	r.SetClock(func() time.Time {
+		if looks.Add(1) == 2 {
+			r.when <- struct{}{}
+		}
+		return time.Now()
+	}, nil)
+	got := r.ok(r.Read(r.ctx, 1))
+	r.has(got, "forty rooms found")
+	r.lacks(got, "unfinished")
+}

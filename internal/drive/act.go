@@ -16,6 +16,8 @@ const (
 	longest = 10 * time.Second
 	// fill is how much longer an opened page that looks unfinished is given.
 	fill = 5 * time.Second
+	// loads is how old a page may be and still have its scripts and their answers to come.
+	loads = 30 * time.Second
 )
 
 // Open goes to an address: in the signed-in window for an added site, and in the
@@ -60,7 +62,10 @@ func (d *Driver) Open(ctx context.Context, address string) (string, error) {
 		d.noteLocked("That address gave no page: it may be a download, or its answer was empty. This is what the tab shows now.")
 	}
 	d.mu.Unlock()
-	return d.after(ctx, l, !refused) // nothing more comes of a load that was stopped
+	if refused {
+		return d.after(ctx, l, 0) // nothing more comes of a load that was stopped
+	}
+	return d.after(ctx, l, fill)
 }
 
 // tabFor picks a tab of the window wanted, or makes one.
@@ -173,7 +178,7 @@ func (d *Driver) act(ctx context.Context, do func(context.Context, *link, *page)
 	}
 	// Changes count from before the act, and what moves already is no sign of more to come.
 	d.quietFor(ctx, p)
-	moved, _ := d.unfinished(ctx, p)
+	moved, _, _ := d.unfinished(ctx, p)
 	err = sound(func() error { return do(ctx, l, p) })
 	if errors.Is(err, errFault) {
 		return "", &Sent{err} // it may have been
@@ -190,13 +195,16 @@ func (d *Driver) act(ctx context.Context, do func(context.Context, *link, *page)
 	if err != nil && !errors.Is(err, ErrDialog) && !errors.Is(err, cdp.ErrDetached) {
 		d.note("The page did not say whether that was done: look before doing it again.")
 	}
-	return d.outcome(ctx, l, !moved)
+	if moved {
+		return d.outcome(ctx, l, 0)
+	}
+	return d.outcome(ctx, l, fill)
 }
 
 // outcome reads the page after an act that was sent to it.
-func (d *Driver) outcome(ctx context.Context, l *link, finish bool) (text string, err error) {
+func (d *Driver) outcome(ctx context.Context, l *link, more time.Duration) (text string, err error) {
 	err = sound(func() (err error) {
-		text, err = d.after(ctx, l, finish)
+		text, err = d.after(ctx, l, more)
 		return err
 	})
 	if err != nil {
@@ -205,9 +213,9 @@ func (d *Driver) outcome(ctx context.Context, l *link, finish bool) (text string
 	return text, nil
 }
 
-// after waits for the page to settle, follows a pop-up, and reads. With finish a
-// page is waited for longer while it looks unfinished.
-func (d *Driver) after(ctx context.Context, l *link, finish bool) (string, error) {
+// after waits for the page to settle, follows a pop-up, and reads. While the page
+// looks unfinished it is given that much more.
+func (d *Driver) after(ctx context.Context, l *link, more time.Duration) (string, error) {
 	start := time.Now()
 	calm := start
 	var settled time.Time
@@ -234,17 +242,17 @@ func (d *Driver) after(ctx context.Context, l *link, finish bool) (string, error
 			settledNow = since >= quiet && time.Since(calm) >= quiet
 		}
 		if settledNow || time.Since(start) >= longest {
-			if !finish {
+			if more == 0 {
 				break
 			}
-			if yes, err := d.unfinished(ctx, p); err == nil && !yes {
+			if yes, _, err := d.unfinished(ctx, p); err == nil && !yes {
 				break
 			}
 			if settled.IsZero() {
 				settled = time.Now()
 			}
-			if time.Since(settled) >= fill || time.Since(start) >= longest+fill {
-				d.note("This page still looks unfinished: read it again in a moment.")
+			if time.Since(settled) >= more || time.Since(start) >= longest+fill {
+				d.note("This page still looks unfinished: read it again in some seconds.")
 				d.mu.Lock()
 				d.tabOf(p.id).unfinished = time.Now()
 				d.mu.Unlock()
@@ -269,10 +277,10 @@ func (d *Driver) after(ctx context.Context, l *link, finish bool) (string, error
 // looksUnfinished says that a page is still loading by what a person sees in the
 // window now: next to nothing, a line or a region that says so, or things without
 // words that move without end over a good part of it, as placeholders do. Where
-// little else shows, one thing that turns is enough. So is a script on its way where
-// the whole page, but for what stays in the window as a menu or a notice does, holds
-// next to nothing, whatever lies over it.
-const looksUnfinished = `function() {
+// little else shows, one thing that turns is enough. So is a script on its way to a
+// young page where the whole of it, but for what stays in the window as a menu or a
+// notice does, holds next to nothing, whatever lies over it.
+const looksUnfinished = `function(now, loads) {
 	const { innerWidth: wide, innerHeight: high } = this.defaultView
 	const says = /^(loading|searching|please wait)(.{0,60}(\.\.\.|\u2026)|( (the|your|search|results?|page|content|details|data))*[.!]?)$/i
 	// seen is how much of the window an element takes where nothing lies over it.
@@ -315,23 +323,28 @@ const looksUnfinished = `function() {
 	const empty = [...new Set(moving.map(a => a.effect.target))].filter(el => el && !el.textContent.trim()).map(seen).filter(part => part)
 	const covers = empty.reduce((all, part) => all + part, 0)
 	const got = new Set(performance.getEntriesByType('resource').map(e => e.name))
-	const hollow = beside && held < 100 && [...this.scripts].some(s => s.src && !got.has(s.src))
+	const comes = s => /^https?:/.test(s.src) && !s.noModule && /^$|module|javascript/i.test(s.type) && !got.has(s.src)
+	const young = now - performance.timeOrigin < loads
+	const hollow = young && beside && held < 100 && [...this.scripts].some(comes)
 	const bare = !things && (this.scripts.length ? length < 40 : !length && !pictures)
-	return busy || bare || hollow || length < 200 && (turns || covers > .001) || empty.length > 2 && covers > .05
+	const yes = busy || bare || hollow || length < 200 && (turns || covers > .001) || empty.length > 2 && covers > .05
+	return { yes, young }
 }`
 
-// unfinished says the page still loads, by the look of it. It is false where the
-// page may not be read, and an error where another page is just taking its place.
-func (d *Driver) unfinished(ctx context.Context, p *page) (yes bool, err error) {
+// unfinished says the page still loads, by the look of it, and whether it is young
+// enough to. It is false where the page may not be read, and an error where another
+// page is just taking its place.
+func (d *Driver) unfinished(ctx context.Context, p *page) (yes, young bool, err error) {
 	if _, err := d.check(ctx, p); err != nil {
-		return false, nil
+		return false, false, nil
 	}
-	err = d.onDocument(ctx, p, looksUnfinished, &yes)
-	return yes, err
+	var is struct{ Yes, Young bool }
+	err = d.onDocument(ctx, p, looksUnfinished, &is, d.now().UnixMilli(), loads.Milliseconds())
+	return is.Yes, is.Young, err
 }
 
 // onDocument runs a function of ours on the page's document.
-func (d *Driver) onDocument(ctx context.Context, p *page, function string, result any) error {
+func (d *Driver) onDocument(ctx context.Context, p *page, function string, result any, args ...any) error {
 	return d.call(ctx, p, func(ctx context.Context) error {
 		root, err := p.s.GetDocument(ctx)
 		if err != nil {
@@ -341,7 +354,7 @@ func (d *Driver) onDocument(ctx context.Context, p *page, function string, resul
 		if err != nil {
 			return err
 		}
-		return p.s.CallFunctionOn(ctx, object, function, result)
+		return p.s.CallFunctionOn(ctx, object, function, result, args...)
 	})
 }
 
@@ -767,7 +780,7 @@ func (d *Driver) SwitchTab(ctx context.Context, n int) (string, error) {
 	if err := d.activate(ctx, l, p); err != nil {
 		return "", err
 	}
-	return d.after(ctx, l, false)
+	return d.after(ctx, l, 0)
 }
 
 // CloseTab closes the tab of a number in the list that Read gives, but not the
@@ -811,7 +824,7 @@ func (d *Driver) CloseTab(ctx context.Context, n int) (string, error) {
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
-	return d.after(ctx, l, false)
+	return d.after(ctx, l, 0)
 }
 
 // AnswerDialog accepts or dismisses the page's dialog; text is for a prompt.
@@ -856,7 +869,7 @@ func (d *Driver) AnswerDialog(ctx context.Context, accept bool, text string) (st
 		p.dialog, p.opening = nil, make(chan struct{})
 	}
 	d.mu.Unlock()
-	return d.outcome(ctx, l, true)
+	return d.outcome(ctx, l, fill)
 }
 
 // Picture photographs what the page shows, as a JPEG at one pixel for each CSS px.

@@ -72,9 +72,11 @@ func (d *Driver) Read(ctx context.Context, part int) (string, error) {
 	d.mu.Unlock()
 	if again {
 		if quiet, ok := d.quietFor(ctx, p); !ok || quiet < time.Since(told) {
-			return d.after(ctx, l, true)
+			return d.after(ctx, l, fill)
 		}
-		if yes, _ := d.unfinished(ctx, p); yes {
+		if yes, young, _ := d.unfinished(ctx, p); yes && young {
+			return d.after(ctx, l, longest+fill)
+		} else if yes {
 			d.note("This page still looks unfinished, but nothing on it has changed since you were told so: go by what is here.")
 			d.mu.Lock()
 			t.unfinished = told
