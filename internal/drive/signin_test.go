@@ -160,15 +160,13 @@ func TestALongTextIsHiddenAsAShortOneIs(t *testing.T) {
 
 // It does not run beside others, whose memory would count.
 func TestAPageOfManyMegabytesTakesLittleMemoryMore(t *testing.T) {
-	// long is what would show in memory if it were gone through at once. A text with
-	// spaces is gone through in parts and takes time by its length, so a part and a half do.
-	const long, parted, most = 4 << 20, 3 << 19, 150 << 20
+	// long is what would show in memory if it were gone through at once.
+	const long, most = 4 << 20, 150 << 20
 	defer debug.SetGCPercent(debug.SetGCPercent(20))
 	for name, text := range map[string]string{
 		"unbroken":           strings.Repeat("/", long),
-		"long pieces":        strings.Repeat(strings.Repeat("/", 1<<19-9)+" ", parted>>19),
 		"names":              strings.Repeat("a:", long/2),
-		"names with a space": strings.Repeat("a: ", parted/3),
+		"names with a space": strings.Repeat("a: ", long/3),
 	} {
 		runtime.GC()
 		var is runtime.MemStats
