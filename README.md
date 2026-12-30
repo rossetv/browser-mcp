@@ -31,7 +31,7 @@ logins. One conversation uses the browser at a time.
 - **What a page says can steer Claude.** So can anything else it reads. See [what you accept](SECURITY.md#what-you-accept),
   including what Cloudflare and whoever runs the machine can read.
 - **Not proven yet:** it has not been run behind a real Cloudflare, added to a real Claude account or tried on a real
-  phone; no sign-in at Google, Apple or Airbnb has been tried with it, and amd64 has not been run. A site may refuse the
+  phone; no sign-in at Google, Apple or Airbnb has been tried with it. A site may refuse the
   browser or ask for a CAPTCHA: it has no graphics card, which a site can notice.
 - **It does not** store passkeys (sign in another way), solve CAPTCHAs, fake a fingerprint, upload files to a site or
   hand Claude downloads.

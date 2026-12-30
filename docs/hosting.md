@@ -5,7 +5,7 @@ Do the steps in this order: what closes a door comes before what opens one. The 
 
 ## What you need
 
-- A machine that stays on, amd64 or arm64 (amd64 has not been run yet), with
+- A machine that stays on, amd64 or arm64, with
   [Docker Engine](https://docs.docker.com/engine/install/) 28.0 or later and Compose. The networks use
   [isolated gateway mode](https://docs.docker.com/engine/network/port-publishing/), which
   [28.0.0 added](https://docs.docker.com/engine/release-notes/28/).
@@ -26,7 +26,7 @@ Do the steps in this order: what closes a door comes before what opens one. The 
 expression:
 
 ```text
-(http.host eq "browser.example.com" and starts_with(http.request.uri.path, "/mcp") and not ip.src in {160.79.104.0/21 153.61.208.0/20})
+((http.host eq "browser.example.com" or starts_with(http.host, "browser.example.com:")) and starts_with(http.request.uri.path, "/mcp") and not ip.src in {160.79.104.0/21 153.61.208.0/20})
 ```
 
 The two ranges are Anthropic's [outbound addresses](https://platform.claude.com/docs/en/api/ip-addresses#outbound-ip-addresses)
@@ -102,7 +102,7 @@ echo kernel.apparmor_restrict_unprivileged_userns=0 | sudo tee /etc/sysctl.d/60-
 sudo sysctl --system
 ```
 
-This lifts that protection for the whole machine. Browser-mcp has not been run on such a host yet. Do not work around
+This lifts that protection for the whole machine. Do not work around
 it by turning Chrome's sandbox off.
 
 ## 5. Start it
