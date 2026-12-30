@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm'
 const html = readFileSync(new URL('../static/index.html', import.meta.url), 'utf8')
 const script = html.match(/<script>(.*?)<\/script>/s)?.[1] ?? ''
 
+const own = 'https://browser.example.com/static/'
 const settle = () => new Promise(resolve => setImmediate(resolve))
 
 // The page while it loads. `answers` are what the server says when asked for the page, the last one for good.
@@ -14,7 +15,7 @@ function load({ answers = [200], state = null } = {}) {
   const history = { state, replaceState: next => { history.state = next } }
   runInNewContext(script, {
     history,
-    location: { href: 'https://browser.example.com/?ask=1', reload: () => { page.reloads++ } },
+    location: { origin: 'https://browser.example.com', href: 'https://browser.example.com/?ask=1', reload: () => { page.reloads++ } },
     AbortSignal,
     setTimeout: (run, ms) => { waits.push({ run, ms }) },
     addEventListener: (type, run) => { on[type] = run },
@@ -26,14 +27,16 @@ function load({ answers = [200], state = null } = {}) {
       return { status }
     },
   })
-  const element = (tagName, rel) => ({
-    tagName, rel,
-    cloneNode: () => element(tagName, rel),
+  const element = (tagName, more) => ({
+    tagName, ...more,
+    cloneNode: () => element(tagName, more),
     replaceWith: next => { page.placed.push(next) },
   })
   return Object.assign(page, {
     history,
-    lose: (tagName, rel) => on.error?.({ target: element(tagName, rel) }),
+    lose: (tagName, more) => on.error?.({ target: element(tagName, more) }),
+    loseScript: (src = own + 'app.js') => page.lose('SCRIPT', { src }),
+    loseLooks: (href = own + 'app.css') => page.lose('LINK', { rel: 'stylesheet', href }),
     loaded: () => on.load?.({}),
     // Ends the wait under way and says how long it was.
     async pass() {
@@ -47,7 +50,7 @@ function load({ answers = [200], state = null } = {}) {
 
 test('a page that lost its script loads again once the server can be reached', async () => {
   const page = load({ answers: ['unreachable', 502, 200] })
-  page.lose('SCRIPT')
+  page.loseScript()
   page.loaded()
   await page.pass()
   await page.pass()
@@ -60,7 +63,7 @@ test('a page that lost its script loads again once the server can be reached', a
 test('a sign-in that has run out is led to by a reload', async () => {
   // What a redirect that is not followed looks like.
   const page = load({ answers: [0] })
-  page.lose('SCRIPT')
+  page.loseScript()
   await page.pass()
   assert.equal(page.reloads, 1)
 })
@@ -70,7 +73,7 @@ test('a script that stays refused is asked for ever more slowly, until it comes'
   let state = null
   for (let i = 0; i < 6; i++) {
     const page = load({ state })
-    page.lose('SCRIPT')
+    page.loseScript()
     page.loaded()
     waits.push(await page.pass())
     state = page.history.state
@@ -84,7 +87,7 @@ test('a script that stays refused is asked for ever more slowly, until it comes'
 
 test('lost looks are put back with no reload, as somebody may be in control', async () => {
   const page = load()
-  page.lose('LINK', 'stylesheet')
+  page.loseLooks()
   page.loaded()
   await page.pass()
   page.placed[0].onerror()
@@ -96,10 +99,25 @@ test('lost looks are put back with no reload, as somebody may be in control', as
 test('nothing is done for a file the page does without, nor for one lost after the load', () => {
   const page = load()
   page.lose('IMG')
-  page.lose('LINK', 'icon')
+  page.lose('LINK', { rel: 'icon', href: own + 'icon.png' })
   page.lose(undefined)
   page.loaded()
-  page.lose('SCRIPT')
-  page.lose('LINK', 'stylesheet')
+  page.loseScript()
+  page.loseLooks()
+  assert.equal(page.waits.length, 0)
+})
+
+test('a script or looks that others put into the page are none of its own, wherever they stand', () => {
+  const others = [
+    'https://static.example.net/beacon.min.js', 'https://static.example.net/static/app.js',
+    'https://browser.example.com/cdn/static/app.js', 'https://browser.example.com/static/app.js.map', '',
+  ]
+  const page = load()
+  for (const src of others) {
+    page.loseScript(src)
+    page.loseLooks(src.replaceAll('.js', '.css'))
+  }
+  page.loaded()
+  for (const src of others) page.loseScript(src)
   assert.equal(page.waits.length, 0)
 })

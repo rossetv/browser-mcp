@@ -33,10 +33,12 @@
     }
   }
 
+  // What a proxy on the way puts into the page can fail while the page itself is well and in use.
+  const own = `${location.origin}/static/app`
   let dead = false
   const lost = ({ target }) => {
-    if (target.tagName === 'LINK' && target.rel === 'stylesheet') restyle(target, 0)
-    if (target.tagName !== 'SCRIPT' || dead) return
+    if (target.tagName === 'LINK' && target.rel === 'stylesheet' && target.href === `${own}.css`) restyle(target, 0)
+    if (target.tagName !== 'SCRIPT' || target.src !== `${own}.js` || dead) return
     dead = true
     reload()
   }
