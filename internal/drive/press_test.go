@@ -130,6 +130,14 @@ func TestAPressOnOneThingNeverReachesAnotherInsideOrOverIt(t *testing.T) {
 	r.lacks(page, `clickable "14 March"`)
 }
 
+func TestARefusalNamesTheControlInsideBeforeWhatLiesAroundIt(t *testing.T) {
+	r := newRig(t)
+	page := r.ok(r.Open(r.ctx, r.here+"/within"))
+	if got, err := r.Click(r.ctx, r.ref(page, `radio "Blue"`)); err == nil || !strings.Contains(err.Error(), `"The blue one" inside it`) {
+		t.Errorf("%v\n%.300s", err, got)
+	}
+}
+
 func TestARefusalNamesWhatCoversAFrame(t *testing.T) {
 	r := newRig(t)
 	page := r.ok(r.Open(r.ctx, r.here+"/notice"))

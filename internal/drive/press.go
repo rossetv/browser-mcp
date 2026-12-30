@@ -641,9 +641,7 @@ func (d *Driver) aim(ctx context.Context, p *page, r ref, el held, holders []hel
 		if !errors.As(err, &c) {
 			return nil, err
 		}
-		if refusal.by == "" {
-			refusal = c
-		}
+		refusal = refusal.or(c)
 	}
 	return nil, refusal
 }
@@ -655,10 +653,11 @@ func (d *Driver) press(ctx context.Context, p *page, r ref) error {
 	if err != nil {
 		return err
 	}
-	var c *covered
+	var c, refusal *covered
 	for try := range 3 {
 		at, err := d.aim(ctx, p, r, el, holders, try > 0, false)
 		if errors.As(err, &c) {
+			refusal = c.or(refusal)
 			continue
 		}
 		if err != nil {
@@ -673,6 +672,7 @@ func (d *Driver) press(ctx context.Context, p *page, r ref) error {
 		}
 		// What opens under a mouse, or came meanwhile, may cover it now.
 		if err = d.still(ctx, p, r, el, holders, at); errors.As(err, &c) {
+			refusal = c.or(refusal)
 			continue
 		}
 		if err != nil {
@@ -680,7 +680,7 @@ func (d *Driver) press(ctx context.Context, p *page, r ref) error {
 		}
 		return d.button(ctx, p, at[len(at)-1])
 	}
-	return c
+	return refusal
 }
 
 // still says that a press would still reach the element at a point.

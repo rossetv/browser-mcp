@@ -28,6 +28,25 @@ func (c *covered) Error() string {
 		"or find another way there"
 }
 
+// or is the refusal that tells more of the two, and the first where both do.
+func (c *covered) or(other *covered) *covered {
+	tells := func(c *covered) int {
+		switch {
+		case c == nil:
+			return 0
+		case c.by == "":
+			return 1
+		case c.inside:
+			return 3
+		}
+		return 2
+	}
+	if tells(other) > tells(c) {
+		return other
+	}
+	return c
+}
+
 // trial finds what presses would land on, without one, for the sake of one element.
 type trial struct {
 	d     *Driver
