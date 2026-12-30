@@ -40,7 +40,7 @@ func TestChromeGoesWithTheTestProcessThatIsKilled(t *testing.T) {
 	}
 	line, _ := bufio.NewReader(out).ReadString('\n')
 	fields := strings.Fields(line)
-	links, _ := filepath.Glob(filepath.Join(temp, "*", "SingletonSocket"))
+	links, _ := filepath.Glob(filepath.Join(temp, "test-chrome-*", "SingletonSocket"))
 	if len(links) != 1 {
 		t.Errorf("the profile's links to a socket: %q", links)
 	}
