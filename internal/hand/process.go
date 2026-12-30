@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/coder/websocket/wsjson"
+
 	"browser-mcp/internal/wire"
 )
 
@@ -20,13 +22,15 @@ type process struct {
 	// started and ended are called around each run; both may be nil.
 	started func(context.Context)
 	ended   func()
+	// end asks a run to end. Where it is nil or fails, a SIGTERM does.
+	end func() error
 	// restart, when not nil, asks for a fresh start; the channel sent is closed
 	// once the old run has gone.
 	restart <-chan chan struct{}
 }
 
 // supervise keeps p running until ctx is done, restarting what dies, slower
-// each time. It ends a run with SIGTERM, and kills only after stopWait.
+// each time. It has a run end by itself, and kills only after stopWait.
 func (h *hand) supervise(ctx context.Context, p process) {
 	delay := h.retry
 	for ctx.Err() == nil {
@@ -42,7 +46,12 @@ func (h *hand) supervise(ctx context.Context, p process) {
 			}
 			continue
 		}
-		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+		cmd.Cancel = func() error {
+			if p.end != nil && p.end() == nil {
+				return nil
+			}
+			return cmd.Process.Signal(syscall.SIGTERM)
+		}
 		cmd.WaitDelay = h.stopWait
 		cmd.Env = append(os.Environ(), "DISPLAY="+h.Display)
 		// Their output is left unset, and so discarded: Chrome writes addresses there.
@@ -127,6 +136,7 @@ func (h *hand) chromeProcess() process {
 	return process{
 		name:    "Chrome",
 		restart: h.restart,
+		end:     h.closeChrome,
 		command: func(ctx context.Context) *exec.Cmd {
 			dir, err := filepath.EvalSymlinks(filepath.Join(h.ChromeDir, "current"))
 			if err != nil {
@@ -178,4 +188,22 @@ func (h *hand) chromeProcess() process {
 			h.setChrome(wire.ChromeDown, "")
 		},
 	}
+}
+
+// closeChrome has Chrome close as at a person's hand, and no page can stop it. At a SIGTERM
+// Chrome leaves at once, without the cookies and tabs of the last seconds.
+func (h *hand) closeChrome() error {
+	ctx, cancel := context.WithTimeout(context.Background(), h.cutWait)
+	defer cancel()
+	c, err := h.dialChrome(ctx, &relay{})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = c.CloseNow() }()
+	if err := wsjson.Write(ctx, c, map[string]any{"id": 1, "method": "Browser.close"}); err != nil {
+		return err
+	}
+	// The connection may end before an answer, as Chrome is ending.
+	_, _, _ = c.Read(ctx)
+	return ctx.Err()
 }

@@ -8,8 +8,11 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -66,6 +69,7 @@ func TestRunKeepsChromeAndEndsItCleanly(t *testing.T) {
 	events := filepath.Join(dir, "events")
 	chromeDir := filepath.Join(dir, "chrome")
 	profile := filepath.Join(dir, "profile")
+	pid := filepath.Join(dir, "pid")
 	// Version folders are named as Debian names the package.
 	const v1, v2 = "159.0.8154.112-1", "159.0.8154.113-1"
 
@@ -79,9 +83,11 @@ wait
 `)
 	openbox := script(t, filepath.Join(dir, "openbox"), "echo openbox-$DISPLAY >>"+events+"\n")
 	for _, v := range []string{v1, v2} {
-		// Saving takes a while: a kill would leave no mark of it.
+		// Saving takes a while: a kill would leave no mark of it. At a SIGTERM Chrome saves nothing.
 		script(t, filepath.Join(chromeDir, v, "chrome"), `
-trap 'sleep 0.3; echo saved-`+v+` >>`+events+`; kill $!; exit 0' TERM
+trap 'sleep 0.3; echo saved-`+v+` >>`+events+`; kill $!; exit 0' USR1
+trap 'kill $!; exit 0' TERM
+echo $$ >`+pid+`
 echo https://secret.example/ ; echo https://secret.example/ >&2
 ls `+profile+` | sed 's/^/left-/' >>`+events+`
 sleep 1000 &
@@ -97,12 +103,24 @@ wait
 		t.Fatal(err)
 	}
 
+	chrome := newFakeChrome(t)
+	chrome.close = func() {
+		b, _ := os.ReadFile(pid)
+		id, err := strconv.Atoi(strings.TrimSpace(string(b)))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if err := syscall.Kill(id, syscall.SIGUSR1); err != nil {
+			t.Error(err)
+		}
+	}
 	log := &syncBuffer{}
 	addr := make(chan string, 1)
 	o := Options{
 		Addr: "127.0.0.1:0", Xvnc: xvnc, Openbox: openbox, ChromeBin: "chrome",
 		RFBSocket: filepath.Join(dir, "x", "r"), NativeSocket: filepath.Join(dir, "s", "n"),
-		CDPAddr: newFakeChrome(t).addr, Profile: profile, ChromeDir: chromeDir,
+		CDPAddr: chrome.addr, Profile: profile, ChromeDir: chromeDir,
 		Log:       slog.New(slog.NewTextHandler(log, nil)),
 		retry:     50 * time.Millisecond,
 		listening: func(a net.Addr) { addr <- a.String() },
@@ -195,4 +213,29 @@ wait
 	if strings.Contains(log.String(), "secret.example") {
 		t.Errorf("the log holds an address: %s", log)
 	}
+}
+
+func TestAChromeThatDoesNotAnswerIsEndedAllTheSame(t *testing.T) {
+	chrome := newFakeChrome(t)
+	chrome.silent = true
+	s := chrome.serve(Options{cutWait: 50 * time.Millisecond})
+	events := filepath.Join(shortDir(t), "events")
+	program := script(t, filepath.Join(shortDir(t), "chrome"), `
+trap 'echo ended >>`+events+`; kill $!; exit 0' TERM
+sleep 1000 &
+echo started >>`+events+`
+wait
+`)
+	p := s.chromeProcess()
+	p.command = func(ctx context.Context) *exec.Cmd { return exec.CommandContext(ctx, program) }
+	ctx, end := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.supervise(ctx, p)
+	}()
+	waitFor(t, events, "started")
+	end()
+	<-done
+	waitFor(t, events, "ended")
 }

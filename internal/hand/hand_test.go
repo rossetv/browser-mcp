@@ -70,6 +70,7 @@ type fakeChrome struct {
 
 	mu       sync.Mutex
 	silent   bool              // hand's own get no answer
+	close    func()            // what Browser.close does; nil where none is to come
 	targets  map[string]string // the type of each, by id; one named "gone" cannot be attached
 	attached map[string]bool   // the targets hand is attached to
 	ran      []string          // the targets hand told to run
@@ -115,6 +116,12 @@ func (f *fakeChrome) own(c *websocket.Conn) {
 			answer = nil
 		case "Target.detachFromTarget":
 			delete(f.attached, m.Params.SessionID)
+		case "Browser.close":
+			if f.close != nil {
+				f.close()
+				break
+			}
+			fallthrough
 		default:
 			f.t.Errorf("hand sent %s", m.Method)
 		}
@@ -139,9 +146,12 @@ func newFakeChrome(t *testing.T) *fakeChrome {
 		}
 		defer func() { _ = c.CloseNow() }()
 		c.SetReadLimit(-1)
-		f.hand.mu.Lock()
-		in := f.hand.in
-		f.hand.mu.Unlock()
+		in := false
+		if f.hand != nil {
+			f.hand.mu.Lock()
+			in = f.hand.in
+			f.hand.mu.Unlock()
+		}
 		if !in {
 			f.own(c)
 			return
