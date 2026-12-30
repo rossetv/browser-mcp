@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -120,8 +119,7 @@ type hand struct {
 
 	restart chan chan struct{}
 
-	screenReady atomic.Bool // whether the screen is there and has its keyboard
-
+	screen bool          // whether the screen is there and has its keyboard
 	awake  bool          // whether Chrome is to run; false at every start
 	wished chan struct{} // told of each change of awake
 }

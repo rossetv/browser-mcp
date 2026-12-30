@@ -105,10 +105,9 @@ func (h *hand) supervise(ctx context.Context, p process) {
 }
 
 func (h *hand) xvnc() process {
-	return process{name: "Xvnc", started: h.setKeys, command: func(ctx context.Context) *exec.Cmd {
+	return process{name: "Xvnc", started: h.setKeys, ended: h.screenGone, command: func(ctx context.Context) *exec.Cmd {
 		// A socket left behind would look like a screen that is there.
 		_ = os.Remove(h.RFBSocket)
-		h.screenReady.Store(false)
 		return exec.CommandContext(ctx, h.Xvnc, h.Display,
 			// The picture is for a finger: with a pointer on the screen, a viewer that is not moving it
 			// is sent one drawn in.
@@ -126,7 +125,12 @@ func (h *hand) setKeys(ctx context.Context) {
 		if _, err := os.Stat(h.RFBSocket); err == nil {
 			err = exec.CommandContext(ctx, h.Setxkbmap, "-display", h.Display, "eu").Run()
 			if err == nil {
-				h.screenReady.Store(true)
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				// ctx ends before the screen is marked as gone.
+				if ctx.Err() == nil {
+					h.screen = true
+				}
 				return
 			}
 			h.Log.Warn("the keyboard is not set", "error", err)
@@ -139,9 +143,21 @@ func (h *hand) setKeys(ctx context.Context) {
 	}
 }
 
+func (h *hand) screenGone() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.screen = false
+}
+
+func (h *hand) screenReady() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.screen
+}
+
 func (h *hand) openbox() process {
 	return process{name: "openbox", command: func(ctx context.Context) *exec.Cmd {
-		if !h.screenReady.Load() {
+		if !h.screenReady() {
 			return nil
 		}
 		return exec.CommandContext(ctx, h.Openbox)
@@ -162,7 +178,7 @@ func (h *hand) chromeProcess() process {
 			}
 			version = filepath.Base(dir)
 			h.setChrome(wire.ChromeStarting, version)
-			if !h.screenReady.Load() {
+			if !h.screenReady() {
 				return nil
 			}
 			// Left by a Chrome that was killed, or ran in another container; they stop a start.

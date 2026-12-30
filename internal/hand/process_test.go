@@ -94,18 +94,19 @@ func startRun(t *testing.T) running {
 	events := filepath.Join(dir, "events")
 	chromeDir := filepath.Join(dir, "chrome")
 	profile := filepath.Join(dir, "profile")
-	pid := filepath.Join(dir, "pid")
+	pid, screenPid := filepath.Join(dir, "pid"), filepath.Join(dir, "screen-pid")
 
 	// Each fake says when it is ready, and what it saw.
 	xvnc := script(t, filepath.Join(dir, "xvnc"), `
 sock=$(echo "$*" | sed 's/.*-rfbunixpath \([^ ]*\).*/\1/')
 trap 'kill $!; if kill -0 $(cat `+pid+`); then echo screen-ended-first; else echo screen-ended-after; fi >>`+events+`; exit 0' TERM
 sleep 1000 &
+echo $$ >`+screenPid+`
 touch "$sock"
 wait
 `)
 	openbox := script(t, filepath.Join(dir, "openbox"), "echo openbox-$DISPLAY >>"+events+"\n")
-	setxkbmap := script(t, filepath.Join(dir, "setxkbmap"), "echo keys-$* >>"+events+"\n")
+	setxkbmap := script(t, filepath.Join(dir, "setxkbmap"), "sleep 0.2; echo keys-$* >>"+events+"\n")
 	for _, v := range []string{v1, v2} {
 		// Saving takes a while: a kill would leave no mark of it. At a SIGTERM Chrome saves nothing.
 		script(t, filepath.Join(chromeDir, v, "chrome"), `
@@ -328,6 +329,50 @@ func (r running) startedAgain(t *testing.T) {
 	}
 }
 
+// waitedForKeys says that Chrome's second start came after the second keyboard.
+func (r running) waitedForKeys(t *testing.T) {
+	t.Helper()
+	r.startedAgain(t)
+	b, _ := os.ReadFile(r.events)
+	before := string(b[:strings.LastIndex(string(b), "started-")])
+	if strings.Count(before, "keys-") != 2 {
+		t.Errorf("Chrome started on a screen without its keyboard:\n%s", b)
+	}
+}
+
+func TestAScreenThatCrashedIsWaitedFor(t *testing.T) {
+	h := startRun(t)
+	if err := os.Symlink(v1, filepath.Join(h.o.ChromeDir, "current")); err != nil {
+		t.Fatal(err)
+	}
+	h.orders(t, "/wake")
+	waitFor(t, h.events, "started-")
+	h.awaits(t, wire.ChromeUp)
+
+	ends := func(file string) {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(filepath.Dir(h.events), file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ends("screen-pid")
+	for end := time.Now().Add(patience); !strings.Contains(h.log.String(), "name=Xvnc"); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the crash was not seen")
+		}
+	}
+	ends("pid") // a Chrome that loses its screen ends too
+	h.waitedForKeys(t)
+}
+
 func TestASleepEndsChromeCleanlyAndItsScreenUntilAWake(t *testing.T) {
 	h := startRun(t)
 	if err := os.Symlink(v1, filepath.Join(h.o.ChromeDir, "current")); err != nil {
@@ -354,7 +399,7 @@ func TestASleepEndsChromeCleanlyAndItsScreenUntilAWake(t *testing.T) {
 
 	h.orders(t, "/wake")
 	h.awaits(t, wire.ChromeUp)
-	h.startedAgain(t)
+	h.waitedForKeys(t)
 }
 
 func TestAWakeWhileChromeEndsStartsItOnceItHasSaved(t *testing.T) {
