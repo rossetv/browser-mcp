@@ -795,6 +795,11 @@ func TestAFormsAnswerThatChromeDidNotKeepIsNotSaidToBeOutOfReach(t *testing.T) {
 	got := r.ok(r.Read(r.ctx, 1))
 	r.has(got, "The next page", "a sent form's answer that is gone: \"127.0.0.1\"")
 	r.lacks(got, "did not load")
+	// Claude can go to it, and then reads what it was told.
+	n, _ := strconv.Atoi(regexp.MustCompile(`Tab (\d+), .*answer that is gone`).FindStringSubmatch(got)[1])
+	for _, got := range []string{r.ok(r.SwitchTab(r.ctx, n)), r.ok(r.Read(r.ctx, 1))} {
+		r.has(got, "the form was sent", fmt.Sprintf("Tab %d (shown)", n))
+	}
 	r.Detach()
 	r.attach(lost)
 	got = r.ok(r.Read(r.ctx, 1))

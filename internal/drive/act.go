@@ -769,9 +769,10 @@ func (d *Driver) SwitchTab(ctx context.Context, n int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// One that crashed is shown too, so that its address is opened in its place.
+	// One that crashed or did not load is shown too, so that an address is opened in its place.
 	var crash *crashed
-	if _, err := d.check(ctx, p); err != nil && !errors.As(err, &crash) {
+	var unloaded *notLoaded
+	if _, err := d.check(ctx, p); err != nil && !errors.As(err, &crash) && !errors.As(err, &unloaded) {
 		return "", err
 	}
 	if err := d.activate(ctx, l, p); err != nil {

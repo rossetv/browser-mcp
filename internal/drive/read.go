@@ -338,13 +338,17 @@ func (d *Driver) named(l *link, t cdp.TargetInfo, note string) string {
 	if known.earlier {
 		window += ", left from before"
 	}
+	did := ", "
+	if known.unsure {
+		did = ", perhaps "
+	}
 	switch {
 	case known.theirs:
-		window += ", the person's"
+		window += did + "the person's"
 	case known.filled:
-		window += ", filled in"
+		window += did + "filled in"
 	case known.pressed:
-		window += ", pressed"
+		window += did + "pressed"
 	}
 	switch {
 	case unkept:

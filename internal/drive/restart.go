@@ -70,6 +70,8 @@ func (d *Driver) keep(was *link) {
 		t := *d.tabOf(id)
 		// Of several at one address nothing tells which is which.
 		if other, ok := went[p.url]; ok {
+			t.unsure = t.unsure || other.unsure || t.earlier != other.earlier ||
+				t.theirs != other.theirs || t.filled != other.filled || t.pressed != other.pressed
 			t.earlier = t.earlier && other.earlier
 			t.theirs, t.filled, t.pressed = t.theirs || other.theirs, t.filled || other.filled, t.pressed || other.pressed
 		}

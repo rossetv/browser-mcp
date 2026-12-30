@@ -8,7 +8,9 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -260,8 +262,9 @@ func TestThePageOfACleanWindowIsForgottenWithItAndNoOther(t *testing.T) {
 			}
 		})
 	}
+}
 
-	// Nor is it known where the window could not be ended.
+func TestNothingIsForgottenWithACleanWindowThatCouldNotBeClosed(t *testing.T) {
 	r := newRig(t)
 	d := r.throughDoor()
 	r.allow()
@@ -272,9 +275,15 @@ func TestThePageOfACleanWindowIsForgottenWithItAndNoOther(t *testing.T) {
 	}
 	d.open()
 	r.restart(d)
-	if got, _, err := r.Tab(r.ctx); got != "" || err != nil {
+	if got, _, err := r.Tab(r.ctx); got != r.here+"/next" || err != nil {
 		t.Errorf("Tab = %q, %v", got, err)
 	}
+	// Claude has control still where the person did not get it after all.
+	if err := r.DisposeClean(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, err := r.Read(r.ctx, 1)
+	r.anew(err)
 }
 
 func TestALinkAfterANewStartLeadsToThePageThatDidNotComeBack(t *testing.T) {
@@ -318,6 +327,38 @@ func TestWhatSomebodyDidInATabIsKnownWhenChromeIsStartedAgain(t *testing.T) {
 	r.restart(d, form)
 	_, err = r.Read(r.ctx, 1)
 	r.has(r.anew(err), `signed-in, filled in: "Form"`)
+}
+
+func TestTabsThatCannotBeToldApartAfterANewStartAreNotSaidToBeThePersons(t *testing.T) {
+	r := newRig(t)
+	d := r.throughDoor()
+	next := r.here + "/next"
+	r.theirs(next, next)
+	r.ends()
+	r.ok(r.Open(r.ctx, next))
+	r.restart(d, slices.Repeat([]string{next}, 8)...)
+	_, err := r.Read(r.ctx, 1)
+	list := r.anew(err)
+	if n := strings.Count(list, `, perhaps the person's: "Next"`); n != 8 {
+		t.Errorf("%d of 8 in:\n%s", n, list)
+	}
+
+	clean := strings.Replace(next, "127.0.0.1", "localhost", 1)
+	_, err = r.Open(r.ctx, clean)
+	if err == nil {
+		t.Fatal("a tab was closed that may be the person's")
+	}
+	r.has(err.Error(), "that may be so", "close_tab", "switch_tab")
+
+	// What it says to do makes the room.
+	n := regexp.MustCompile(`Tab (\d+), .*: "Next"`).FindAllStringSubmatch(list, 2)
+	first, _ := strconv.Atoi(n[0][1])
+	second, _ := strconv.Atoi(n[1][1])
+	r.ok(r.SwitchTab(r.ctx, first))
+	_, err = r.Open(r.ctx, clean)
+	r.lacks(err.Error(), "switch_tab")
+	r.ok(r.CloseTab(r.ctx, second))
+	r.has(r.ok(r.Open(r.ctx, clean)), "Window: clean")
 }
 
 func TestTheTabThatIsReadIsInFront(t *testing.T) {

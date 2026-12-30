@@ -174,6 +174,9 @@ type tab struct {
 	// filled says Claude typed or chose something in it, and pressed that it
 	// pressed more than a link there, or that such a press opened it.
 	filled, pressed bool
+	// unsure says these are of one of several at its address before Chrome was
+	// started again, and maybe not of this one.
+	unsure bool
 	// opened says Claude opened an address in it.
 	opened bool
 	// unfinished is when an answer told Claude to read the page again, if the last did.
@@ -988,9 +991,16 @@ func (d *Driver) roomForOne(ctx context.Context, l *link, web []cdp.TargetInfo) 
 	}
 	spare := d.spare(web)
 	if over > len(spare) {
-		return fmt.Errorf("%d tabs are open, and the browser has memory for %d. The person had control of them in this task, or you "+
-			"filled in or pressed something there, so none was closed by itself. Close one with close_tab, where it is the "+
-			"person's or filled in once they agree, and open the address again.\n%s", len(web), maxTabs, d.list(ctx, l, web, ""))
+		first := ""
+		d.mu.Lock()
+		if d.lost != nil {
+			first = "You are in no tab, so go to one with switch_tab first. "
+		}
+		d.mu.Unlock()
+		return fmt.Errorf("%d tabs are open, and the browser has memory for %d. In this task the person had control of them, or you "+
+			"filled in or pressed something there, or that may be so, and none was closed by itself. %sClose one with close_tab, where "+
+			"it is the person's or filled in once they agree, and open the address again.\n%s",
+			len(web), maxTabs, first, d.list(ctx, l, web, ""))
 	}
 	return d.closeSpare(ctx, l, spare[:over])
 }
@@ -1070,6 +1080,7 @@ func (d *Driver) web(ctx context.Context, l *link) ([]cdp.TargetInfo, error) {
 			known.n = d.lastTab
 			if was, ok := d.went[t.URL]; ok && known.earlier {
 				known.earlier, known.theirs, known.filled, known.pressed = was.earlier, was.theirs, was.filled, was.pressed
+				known.unsure = was.unsure
 			}
 		}
 		web = append(web, t)
@@ -1478,7 +1489,7 @@ func (d *Driver) Attach(ctx context.Context, target string) error {
 	for _, t := range web {
 		// Whatever was there while they had control they may have used, and nothing tells.
 		k := d.tabOf(t.TargetID)
-		k.theirs = true
+		k.theirs, k.unsure = true, false
 		if t.TargetID == target || !before[t.TargetID] || !k.earlier {
 			k.earlier = anew && t.TargetID != target
 		}
@@ -1523,30 +1534,33 @@ func (d *Driver) DisposeClean(ctx context.Context) error {
 
 func (d *Driver) disposeClean(ctx context.Context) error {
 	d.mu.Lock()
-	clean := d.clean
-	// First, as what follows can fail: nobody is led to its last page any more.
-	if d.link != nil {
-		if p := d.link.pages[d.current]; p != nil && d.isClean(p.context) {
-			d.current = ""
+	open := d.clean != ""
+	d.mu.Unlock()
+	if open {
+		if err := d.endClean(ctx); err != nil {
+			return err
 		}
 	}
-	if d.lost != nil && d.lost.address != "" {
-		d.lost = nil
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	// Not before, as Claude goes on where the window could not be closed.
+	if d.lost != nil {
+		d.lost.address = ""
 	}
-	d.mu.Unlock()
-	if clean == "" {
-		return nil
-	}
+	return nil
+}
+
+func (d *Driver) endClean(ctx context.Context) error {
 	// Dialling disposes of every context but the task's own.
 	l, err := d.connected(ctx)
 	if err != nil {
 		return err
 	}
 	d.mu.Lock()
-	clean = d.clean
+	clean := d.clean
 	var pages []*page
 	for _, p := range l.pages {
-		if p.context == clean {
+		if d.isClean(p.context) {
 			p.closing = true
 			pages = append(pages, p)
 		}
@@ -1568,6 +1582,9 @@ func (d *Driver) disposeClean(ctx context.Context) error {
 	d.clean = ""
 	for _, p := range pages {
 		delete(d.tabs, p.id)
+		if d.current == p.id {
+			d.current = ""
+		}
 	}
 	return nil
 }
