@@ -201,7 +201,7 @@ func TestWhatIsSentBeforeControlArrivesIsDropped(t *testing.T) {
 	p.until("the first state", first)
 	release := s.hand.hold("/claude")
 	p.send(wire.PageMessage{T: wire.Take})
-	<-s.hand.arrived
+	s.arrives()
 	p.send(wire.PageMessage{T: wire.Text, S: "early"})
 	p.handled()
 	release()
@@ -218,7 +218,7 @@ func TestWhatFollowsAHandBackDoesNotLand(t *testing.T) {
 	p := s.controlling("phone")
 	release := s.hand.hold("/state")
 	p.send(wire.PageMessage{T: wire.Give})
-	<-s.hand.arrived
+	s.arrives()
 	p.send(wire.PageMessage{T: wire.Text, S: "after"})
 	p.handled()
 	release()
@@ -333,7 +333,7 @@ func TestAFailedTakeIsToldAndSoIsTheNextAttempt(t *testing.T) {
 	s.hand.fail("/claude", false)
 	release := s.hand.hold("/claude")
 	p.send(wire.PageMessage{T: wire.Take})
-	<-s.hand.arrived
+	s.arrives()
 	p.until("the attempt", func(m map[string]any) bool { return m["failed"] == false })
 	release()
 	p.until("control", mine)
@@ -439,7 +439,7 @@ func TestWhatArrivesIsAnsweredAtOnceAndByItsNumberAlone(t *testing.T) {
 	// While control changes hands, which takes a while.
 	release := s.hand.hold("/claude")
 	p.send(wire.PageMessage{T: wire.Take, N: 2})
-	<-s.hand.arrived
+	s.arrives()
 	ack(2)
 	p.send(wire.PageMessage{T: wire.Text, S: "early", N: 3})
 	ack(3)
@@ -663,7 +663,7 @@ func TestAPageWakesChromeAndIsToldMeanwhile(t *testing.T) {
 	p := s.open("phone", "")
 
 	p.until("that Chrome is not there yet", func(m map[string]any) bool { return m["chrome"] == string(wire.ChromeAsleep) })
-	<-s.hand.arrived
+	s.arrives()
 	release()
 	s.hand.set(func(w *wire.State) { w.Chrome, w.Page = wire.ChromeUp, &there })
 	p.until("Chrome", func(m map[string]any) bool { return m["chrome"] == string(wire.ChromeUp) })

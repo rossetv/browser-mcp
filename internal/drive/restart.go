@@ -94,12 +94,55 @@ func (d *Driver) Rest(ctx context.Context) {
 		defer done()
 	}
 	d.mu.Lock()
+	for _, t := range d.tabs {
+		t.filled, t.typed = false, "" // the tab comes back without it
+	}
 	if d.link != nil {
 		d.keep(d.link)
 	}
 	d.clean, d.current, d.lost = "", "", nil
 	d.mu.Unlock()
 	d.Detach()
+}
+
+// Holds says that a tab still shows what Claude typed or chose in it. That goes
+// when Chrome ends, unlike the tab.
+func (d *Driver) Holds(ctx context.Context) bool {
+	ctx, done, err := d.begin(ctx)
+	if err == nil {
+		defer done()
+	}
+	d.mu.Lock()
+	l := d.live()
+	var typed []string
+	for id, t := range d.tabs {
+		if t.typed != "" {
+			typed = append(typed, id)
+		}
+	}
+	d.mu.Unlock()
+	if err != nil || l == nil {
+		return len(typed) > 0 // nobody can look
+	}
+	for _, id := range typed {
+		d.mu.Lock()
+		p := l.pages[id]
+		stays := p != nil && !d.isClean(p.context)
+		d.mu.Unlock()
+		if !stays {
+			continue
+		}
+		f, err := d.document(ctx, p)
+		d.mu.Lock()
+		t := d.tabOf(id)
+		if err != nil || f.Loader == t.typed {
+			d.mu.Unlock()
+			return true
+		}
+		t.typed = ""
+		d.mu.Unlock()
+	}
+	return false
 }
 
 // Resume gives a Restarted if Chrome was started again under the task and nothing

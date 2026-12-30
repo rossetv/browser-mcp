@@ -43,6 +43,7 @@ type fake struct {
 	target string // and its tab
 	screen string // the page in front
 	broken bool   // which did not load
+	typed  bool   // whether a tab shows what Claude typed
 }
 
 func (f *fake) do(name, what string) error {
@@ -96,6 +97,11 @@ func (f *fake) Page(context.Context) (string, string, error) {
 func (f *fake) DismissDialog(context.Context) error { return f.do("dismiss", "dismiss") }
 func (f *fake) CloseClean(context.Context) error    { return f.do("closeClean", "closeClean") }
 func (f *fake) Rest(context.Context)                { _ = f.do("rest", "rest") }
+func (f *fake) Holds(context.Context) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.typed
+}
 func (f *fake) Attach(_ context.Context, target string) error {
 	return f.do("attach", "attach "+target)
 }

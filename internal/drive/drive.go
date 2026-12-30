@@ -181,6 +181,8 @@ type tab struct {
 	// filled says Claude typed or chose something in it, and pressed that it
 	// pressed more than a link there, or that such a press opened it.
 	filled, pressed bool
+	// typed is the document Claude last typed or chose something in.
+	typed string
 	// unsure says these are of one of several at its address before Chrome was
 	// started again, and maybe not of this one.
 	unsure bool
@@ -236,6 +238,9 @@ func (d *Driver) use(p *page, fills bool) {
 	defer d.mu.Unlock()
 	t := d.tabOf(p.id)
 	t.pressed, t.filled = true, t.filled || fills
+	if fills {
+		t.typed = t.loader
+	}
 }
 
 // link is one connection to Chrome.

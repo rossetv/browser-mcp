@@ -50,6 +50,8 @@ type Drive interface {
 	Attach(ctx context.Context, target string) error
 	// Rest lets go of Chrome, which is about to sleep.
 	Rest(ctx context.Context)
+	// Holds says that a tab shows what Claude typed in it, which a sleep loses.
+	Holds(ctx context.Context) bool
 }
 
 // Why a call is refused.
@@ -137,7 +139,8 @@ type Wheel struct {
 	marked    time.Time // when a use was last noted for the next start
 	left      time.Time // when a page of the person's last disconnected
 	woken     time.Time
-	asleep    bool // Chrome was put to sleep and not woken since
+	kept      time.Time // when a task ended and left something typed for the person
+	asleep    bool      // Chrome was put to sleep and not woken since
 
 	task   string
 	called time.Time
@@ -479,7 +482,19 @@ func (w *Wheel) Finish(ctx context.Context, task string) error {
 	}
 	ctx, cancel := whole(ctx)
 	defer cancel()
+	w.keepTyped(ctx)
 	return w.closeClean(ctx)
+}
+
+// keepTyped notes whether the task that ended left something typed for the person. act is held.
+func (w *Wheel) keepTyped(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, w.settle)
+	defer cancel()
+	if w.drive.Holds(ctx) {
+		w.mu.Lock()
+		w.kept = w.now()
+		w.mu.Unlock()
+	}
 }
 
 // Sweep ends a task left alone too long, and puts Chrome to sleep once nobody has
@@ -493,12 +508,17 @@ func (w *Wheel) Sweep(ctx context.Context) error {
 		w.endTask()
 		w.signal()
 	}
+	w.mu.Unlock()
+	ctx, cancel := whole(ctx)
+	defer cancel()
+	if ended {
+		w.keepTyped(ctx)
+	}
+	w.mu.Lock()
 	// While locked Claude cannot reach Chrome. Unlock closes the window.
 	ended = ended && w.holder == wire.HolderClaude
 	quiet := !w.asleep && w.quiet()
 	w.mu.Unlock()
-	ctx, cancel := whole(ctx)
-	defer cancel()
 	switch {
 	case quiet:
 		return w.rest(ctx)
@@ -508,16 +528,16 @@ func (w *Wheel) Sweep(ctx context.Context) error {
 	return nil
 }
 
-// quiet says that nobody uses the browser, nor did a while ago. Unlike Free it
-// leaves no time to come back to it: a sleep loses nothing, as an update could.
-// w.mu is held.
+// quiet says that nobody uses the browser, nor did a while ago. A sleep keeps
+// logins and tabs, but not what was typed on a page: what Claude left there for the
+// person has the hour that they have in control. w.mu is held.
 func (w *Wheel) quiet() bool {
 	watched := len(w.connected) > 0 && w.holder != wire.HolderLocked
 	held := w.alive()
 	if w.holder == wire.HolderPerson {
 		held = w.now().Sub(w.touched) < personIdle
 	}
-	if w.moving != "" || watched || held {
+	if w.moving != "" || watched || held || w.now().Sub(w.kept) < personIdle {
 		return false
 	}
 	for _, used := range []time.Time{w.called, w.touched, w.before, w.left, w.woken} {
@@ -998,7 +1018,7 @@ func (w *Wheel) Free() bool {
 	if w.asleep {
 		return true // a restart loses nothing
 	}
-	if w.now().Sub(w.touched) < personIdle || w.now().Sub(w.before) < taskIdle {
+	if w.now().Sub(w.touched) < personIdle || w.now().Sub(w.kept) < personIdle || w.now().Sub(w.before) < taskIdle {
 		return false
 	}
 	// A page left open holds off no longer than the person's last touch does.

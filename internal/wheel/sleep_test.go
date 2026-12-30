@@ -33,6 +33,26 @@ func TestChromeSleepsOnlyFiveMinutesAfterItsLastUse(t *testing.T) {
 			}
 			r.Gone("p1")
 		}},
+		"a task that left something typed for the person": {awake: 55 * time.Minute, use: func(r *rig) {
+			r.begin()
+			r.f.typed = true
+			r.must(r.Finish(ctx, r.task))
+			r.k.pass(30 * time.Minute)
+			r.t.Helper()
+			if r.Free() {
+				r.t.Error("an update may take it")
+			}
+			r.k.pass(-30 * time.Minute)
+		}},
+		"a task left alone with something typed": {awake: 75 * time.Minute, use: func(r *rig) {
+			r.begin()
+			r.f.typed = true
+			r.k.pass(20 * time.Minute)
+			if r.slept() {
+				r.t.Error("with what it typed")
+			}
+			r.k.pass(-20 * time.Minute)
+		}},
 		"a hand-back": {use: func(r *rig) {
 			r.take("")
 			r.must(r.Give(ctx, "p1"))
@@ -164,7 +184,16 @@ func TestAPageThatOpensWhileChromeGoesToSleepWakesItAfterwards(t *testing.T) {
 	woken := make(chan error, 1)
 	r.f.on["sleep"] = func() {
 		r.must(r.Hello(ctx, "p1", ""))
-		go func() { woken <- r.Wake(ctx) }()
+		early := make(chan struct{})
+		go func() {
+			woken <- r.Wake(ctx)
+			close(early)
+		}()
+		select {
+		case <-early:
+			t.Error("woken before the sleep has ended, which then counts as the last word")
+		case <-time.After(20 * time.Millisecond):
+		}
 	}
 	r.must(r.Sweep(ctx))
 	r.must(<-woken)

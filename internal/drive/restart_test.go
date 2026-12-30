@@ -403,7 +403,7 @@ func TestASleepIsNoNewStartThatATaskIsToldOf(t *testing.T) {
 	r.ends() // what the first page of a task begins with
 	got := r.ok(r.Open(r.ctx, r.here+"/home"))
 	r.lacks(got, "started again")
-	r.has(got, `left from before, filled in: "Form"`)
+	r.has(got, `left from before, pressed: "Form"`)
 
 	r.allow()
 	r.has(r.ok(r.Open(r.ctx, next)), "Window: clean")
@@ -419,4 +419,32 @@ func TestASleepIsNoNewStartThatATaskIsToldOf(t *testing.T) {
 	if err := r.DisposeClean(r.ctx); err != nil {
 		t.Errorf("a clean window is looked for in a Chrome that sleeps: %v", err)
 	}
+}
+
+func TestWhatClaudeTypedIsHeldUntilItsPageIsLeft(t *testing.T) {
+	r := newRig(t)
+	form := r.here + "/form"
+	holds := func(want bool, when string) {
+		t.Helper()
+		if got := r.Holds(r.ctx); got != want {
+			t.Errorf("%s: Holds = %v", when, got)
+		}
+	}
+	page := r.ok(r.Open(r.ctx, form))
+	holds(false, "a page only read")
+	r.ok(r.Fill(r.ctx, []drive.Field{{Ref: r.ref(page, `textbox "Name"`), Value: "Sam"}}, false))
+	r.ends()
+	holds(true, "a form left for the person")
+	r.Detach()
+	holds(true, "with Claude cut off")
+
+	r.ok(r.Open(r.ctx, r.here+"/next"))
+	holds(true, "another task beside it")
+	r.ok(r.CloseTab(r.ctx, 1))
+	holds(false, "its tab closed")
+
+	page = r.ok(r.Open(r.ctx, form))
+	r.ok(r.Fill(r.ctx, []drive.Field{{Ref: r.ref(page, `textbox "Name"`), Value: "Sam"}}, false))
+	r.ok(r.Open(r.ctx, r.here+"/next"))
+	holds(false, "its page left for another")
 }

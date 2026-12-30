@@ -14,8 +14,9 @@ Do the steps in this order: what closes a door comes before what opens one. The 
   That holds about 8 heavy tabs. To keep to 8, Claude closes tabs left from earlier tasks, then ones it did nothing
   in, and tells you when one held something filled in or was one you had used. With none to close, it opens no more.
   Tabs you open yourself are not limited.
-  Chrome runs only while it is used, and stops about 5 minutes after: the program then takes under 100 MB in all. Claude's
-  next call or your page starts it again, signed in as before and with its tabs.
+  Chrome runs only while it is used, and stops about 5 minutes after: the program then takes about 100 MB in all. Claude's
+  next call or your page starts it again, signed in as before and with its tabs, but not with what was typed on a page.
+  A form that Claude filled in for you stays for an hour.
 - A domain on Cloudflare, with [Zero Trust](https://developers.cloudflare.com/cloudflare-one/setup/) set up and a way
   to sign in to it. Cloudflare's [one-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/)
   by email needs no other account.
