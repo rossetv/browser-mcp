@@ -1,0 +1,232 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="974" viewBox="0 0 830 974" role="img" aria-label="You ask Claude in the app on your phone. Claude, through Cloudflare, which takes your sign-in and lets only Anthropic’s addresses in, reaches gate on your server. Gate checks again that it is you and gives control to you or to Claude, never both. Browser is a real Google Chrome with your sign-ins on its own disk. Egress is its only way out: to websites on the public web, while your home network and the apps you list are refused there. Updater fetches a new Chrome from Google each night, through egress, and the change waits while the browser is in use. When a site wants a sign-in, Claude sends a link, you sign in on your page while Claude is cut off, and you give it back."><style>:root{--page:#ffffff;--edge:#d1d9e0;--ink:#1f2328;--quiet:#59636e;--line:#6e7781;--shade:#1f23280f;--grey-tint:#f6f8fa;--grey-edge:#d1d9e0;--grey-ink:#59636e;--grey-solid:#6e7781;--blue-tint:#ddf4ff;--blue-edge:#a5d8ff;--blue-ink:#0969da;--blue-solid:#0969da;--orange-tint:#fff1e5;--orange-edge:#ffcfa3;--orange-ink:#bc4c00;--orange-solid:#d4622a;--purple-tint:#fbefff;--purple-edge:#e2c5ff;--purple-ink:#8250df;--purple-solid:#8250df;--green-tint:#e6fbeb;--green-edge:#9fe3b0;--green-ink:#1a7f37;--green-solid:#1f883d;--yellow-tint:#fff8d6;--yellow-edge:#ecd47e;--yellow-ink:#7d4e00;--yellow-solid:#bf8700;--pink-tint:#ffeff7;--pink-edge:#ffadda;--pink-ink:#a8388c;--pink-solid:#bf3989;--teal-tint:#d9f5f1;--teal-edge:#8bd6cc;--teal-ink:#0b6660;--teal-solid:#0d857c;--red-tint:#ffebe9;--red-edge:#ffc1bc;--red-ink:#cf222e;--red-solid:#cf222e}@media (prefers-color-scheme:dark){:root{--page:#0d1117;--edge:#3d444d;--ink:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--shade:#00000000;--grey-tint:#151b23;--grey-edge:#3d444d;--grey-ink:#9198a1;--grey-solid:#656c76;--blue-tint:#121d2f;--blue-edge:#25487a;--blue-ink:#79c0ff;--blue-solid:#1f6feb;--orange-tint:#241810;--orange-edge:#70401d;--orange-ink:#ffa657;--orange-solid:#bd561d;--purple-tint:#1d1530;--purple-edge:#4b3480;--purple-ink:#d2a8ff;--purple-solid:#8957e5;--green-tint:#11231a;--green-edge:#245c35;--green-ink:#56d364;--green-solid:#238636;--yellow-tint:#211b0c;--yellow-edge:#5f4a14;--yellow-ink:#e3b341;--yellow-solid:#9e6a03;--pink-tint:#2a1322;--pink-edge:#6e2d53;--pink-ink:#f778ba;--pink-solid:#bf4b8a;--teal-tint:#0b2321;--teal-edge:#1d5a54;--teal-ink:#5fd6c9;--teal-solid:#127a71;--red-tint:#2a1517;--red-edge:#6e2b2e;--red-ink:#f85149;--red-solid:#da3633}}
+.f-title{font:700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sub{font:500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-head{font:650 15px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-bold{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-text{font:400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-small{font:400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-label{font:600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-code{font:600 13px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.f-file{font:500 12px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
+.c-ink{fill:var(--ink)}.c-quiet{fill:var(--quiet)}.c-white{fill:#fff}.s-ink{stroke:var(--ink)}.s-quiet{stroke:var(--quiet)}.s-white{stroke:#fff}.page,.card{fill:var(--page);stroke:var(--edge)}.shade{fill:var(--shade)}.on-page{fill:var(--page)}
+.tint-grey{fill:var(--grey-tint);stroke:var(--grey-edge)}.c-grey{fill:var(--grey-ink)}.s-grey{stroke:var(--grey-ink)}.solid-grey{fill:var(--grey-solid)}.l-grey{stroke:var(--grey-solid)}.tint-blue{fill:var(--blue-tint);stroke:var(--blue-edge)}.c-blue{fill:var(--blue-ink)}.s-blue{stroke:var(--blue-ink)}.solid-blue{fill:var(--blue-solid)}.l-blue{stroke:var(--blue-solid)}.tint-orange{fill:var(--orange-tint);stroke:var(--orange-edge)}.c-orange{fill:var(--orange-ink)}.s-orange{stroke:var(--orange-ink)}.solid-orange{fill:var(--orange-solid)}.l-orange{stroke:var(--orange-solid)}.tint-purple{fill:var(--purple-tint);stroke:var(--purple-edge)}.c-purple{fill:var(--purple-ink)}.s-purple{stroke:var(--purple-ink)}.solid-purple{fill:var(--purple-solid)}.l-purple{stroke:var(--purple-solid)}.tint-green{fill:var(--green-tint);stroke:var(--green-edge)}.c-green{fill:var(--green-ink)}.s-green{stroke:var(--green-ink)}.solid-green{fill:var(--green-solid)}.l-green{stroke:var(--green-solid)}.tint-yellow{fill:var(--yellow-tint);stroke:var(--yellow-edge)}.c-yellow{fill:var(--yellow-ink)}.s-yellow{stroke:var(--yellow-ink)}.solid-yellow{fill:var(--yellow-solid)}.l-yellow{stroke:var(--yellow-solid)}.tint-pink{fill:var(--pink-tint);stroke:var(--pink-edge)}.c-pink{fill:var(--pink-ink)}.s-pink{stroke:var(--pink-ink)}.solid-pink{fill:var(--pink-solid)}.l-pink{stroke:var(--pink-solid)}.tint-teal{fill:var(--teal-tint);stroke:var(--teal-edge)}.c-teal{fill:var(--teal-ink)}.s-teal{stroke:var(--teal-ink)}.solid-teal{fill:var(--teal-solid)}.l-teal{stroke:var(--teal-solid)}.tint-red{fill:var(--red-tint);stroke:var(--red-edge)}.c-red{fill:var(--red-ink)}.s-red{stroke:var(--red-ink)}.solid-red{fill:var(--red-solid)}.l-red{stroke:var(--red-solid)}
+.marked{stroke:var(--blue-solid);stroke-width:1.5}.icon{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.line{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}.hot{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ring{fill:none;stroke-width:2.2}.halo{opacity:.2}.play{opacity:0;animation:8.4s linear infinite}
+@keyframes k0{0%,5.96%{opacity:0}8.34%,8.94%{opacity:1}11.32%,100%{opacity:0}}@keyframes k1{0%,7.75%{opacity:0;stroke-dashoffset:170}7.99%{opacity:1;stroke-dashoffset:170}9.18%,12.75%{opacity:1;stroke-dashoffset:0}16.33%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k2{0%,7.75%{transform:translate(330px,116px);opacity:0}8.1%{transform:translate(330px,116px);opacity:1}9.18%{transform:translate(500px,116px);opacity:1}11.56%,100%{transform:translate(500px,116px);opacity:0}}@keyframes k3{0%,9.18%{opacity:0}11.56%,12.16%{opacity:1}14.54%,100%{opacity:0}}@keyframes k4{0%,10.97%{opacity:0;stroke-dashoffset:56}11.2%{opacity:1;stroke-dashoffset:56}12.4%,15.97%{opacity:1;stroke-dashoffset:0}19.55%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k5{0%,10.97%{transform:translate(580px,166px);opacity:0}11.32%{transform:translate(580px,166px);opacity:1}12.4%{transform:translate(580px,222px);opacity:1}14.78%,100%{transform:translate(580px,222px);opacity:0}}@keyframes k6{0%,12.4%{opacity:0}14.78%,15.38%{opacity:1}17.76%,100%{opacity:0}}@keyframes k7{0%,14.18%{opacity:0;stroke-dashoffset:84}14.42%{opacity:1;stroke-dashoffset:84}15.61%,19.19%{opacity:1;stroke-dashoffset:0}22.77%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k8{0%,14.18%{transform:translate(580px,288px);opacity:0}14.54%{transform:translate(580px,288px);opacity:1}15.61%{transform:translate(580px,372px);opacity:1}18%,100%{transform:translate(580px,372px);opacity:0}}@keyframes k9{0%,15.61%{opacity:0}18%,18.59%{opacity:1}20.98%,100%{opacity:0}}@keyframes k10{0%,17.4%{opacity:0;stroke-dashoffset:56}17.64%{opacity:1;stroke-dashoffset:56}18.83%,22.41%{opacity:1;stroke-dashoffset:0}25.98%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k11{0%,17.4%{transform:translate(80px,438px);opacity:0}17.76%{transform:translate(80px,438px);opacity:1}18.83%{transform:translate(80px,494px);opacity:1}21.22%,100%{transform:translate(80px,494px);opacity:0}}@keyframes k12{0%,18.83%{opacity:0}21.22%,21.81%{opacity:1}24.2%,100%{opacity:0}}@keyframes k13{0%,20.62%{opacity:0;stroke-dashoffset:56}20.86%{opacity:1;stroke-dashoffset:56}22.05%,25.63%{opacity:1;stroke-dashoffset:0}29.2%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k14{0%,20.62%{transform:translate(80px,594px);opacity:0}20.98%{transform:translate(80px,594px);opacity:1}22.05%{transform:translate(80px,650px);opacity:1}24.43%,100%{transform:translate(80px,650px);opacity:0}}@keyframes k15{0%,22.05%{opacity:0}24.43%,25.03%{opacity:1}27.41%,100%{opacity:0}}@keyframes k16{0%,23.84%{opacity:0;stroke-dashoffset:120}24.08%{opacity:1;stroke-dashoffset:120}25.27%,28.84%{opacity:1;stroke-dashoffset:0}32.42%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k17{0%,23.84%{transform:translate(80px,716px);opacity:0}24.2%{transform:translate(80px,716px);opacity:1}25.27%{transform:translate(80px,836px);opacity:1}27.65%,100%{transform:translate(80px,836px);opacity:0}}@keyframes k18{0%,25.27%{opacity:0}27.65%,28.25%{opacity:1}30.63%,100%{opacity:0}}@keyframes k19{0%,27.06%{opacity:0;stroke-dashoffset:120}27.29%{opacity:1;stroke-dashoffset:120}28.25%,31.82%{opacity:1;stroke-dashoffset:0}35.4%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k20{0%,27.06%{transform:translate(80px,836px);opacity:0}27.41%{transform:translate(80px,836px);opacity:1}28.25%{transform:translate(80px,716px);opacity:1}30.63%,100%{transform:translate(80px,716px);opacity:0}}@keyframes k21{0%,28.25%{opacity:0;stroke-dashoffset:56}28.49%{opacity:1;stroke-dashoffset:56}29.44%,33.02%{opacity:1;stroke-dashoffset:0}36.59%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k22{0%,28.25%{transform:translate(80px,650px);opacity:0}28.61%{transform:translate(80px,650px);opacity:1}29.44%{transform:translate(80px,594px);opacity:1}31.82%,100%{transform:translate(80px,594px);opacity:0}}@keyframes k23{0%,29.44%{opacity:0;stroke-dashoffset:56}29.68%{opacity:1;stroke-dashoffset:56}30.63%,34.21%{opacity:1;stroke-dashoffset:0}37.78%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k24{0%,29.44%{transform:translate(80px,494px);opacity:0}29.8%{transform:translate(80px,494px);opacity:1}30.63%{transform:translate(80px,438px);opacity:1}33.02%,100%{transform:translate(80px,438px);opacity:0}}@keyframes k25{0%,30.63%{opacity:0;stroke-dashoffset:84}30.87%{opacity:1;stroke-dashoffset:84}31.82%,35.4%{opacity:1;stroke-dashoffset:0}38.97%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k26{0%,30.63%{transform:translate(580px,372px);opacity:0}30.99%{transform:translate(580px,372px);opacity:1}31.82%{transform:translate(580px,288px);opacity:1}34.21%,100%{transform:translate(580px,288px);opacity:0}}@keyframes k27{0%,31.82%{opacity:0;stroke-dashoffset:56}32.06%{opacity:1;stroke-dashoffset:56}33.02%,36.59%{opacity:1;stroke-dashoffset:0}40.17%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k28{0%,31.82%{transform:translate(580px,222px);opacity:0}32.18%{transform:translate(580px,222px);opacity:1}33.02%{transform:translate(580px,166px);opacity:1}35.4%,100%{transform:translate(580px,166px);opacity:0}}@keyframes k29{0%,33.02%{opacity:0;stroke-dashoffset:170}33.25%{opacity:1;stroke-dashoffset:170}34.45%,38.02%{opacity:1;stroke-dashoffset:0}41.6%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k30{0%,33.02%{transform:translate(500px,150px);opacity:0}33.37%{transform:translate(500px,150px);opacity:1}34.45%{transform:translate(330px,150px);opacity:1}36.83%,100%{transform:translate(330px,150px);opacity:0}}@keyframes k31{0%,34.45%{opacity:0}36.83%,37.43%{opacity:1}39.81%,100%{opacity:0}}@keyframes k32{0%,41%{opacity:0}43.38%,43.98%{opacity:1}46.36%,100%{opacity:0}}@keyframes k33{0%,42.79%{opacity:0;stroke-dashoffset:170}43.03%{opacity:1;stroke-dashoffset:170}44.22%,47.79%{opacity:1;stroke-dashoffset:0}51.37%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k34{0%,42.79%{transform:translate(500px,150px);opacity:0}43.15%{transform:translate(500px,150px);opacity:1}44.22%{transform:translate(330px,150px);opacity:1}46.6%,100%{transform:translate(330px,150px);opacity:0}}@keyframes k35{0%,44.22%{opacity:0}46.6%,47.2%{opacity:1}49.58%,100%{opacity:0}}@keyframes k36{0%,46.01%{opacity:0;stroke-dashoffset:56}46.25%{opacity:1;stroke-dashoffset:56}47.44%,51.01%{opacity:1;stroke-dashoffset:0}54.59%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k37{0%,46.01%{transform:translate(80px,166px);opacity:0}46.36%{transform:translate(80px,166px);opacity:1}47.44%{transform:translate(80px,222px);opacity:1}49.82%,100%{transform:translate(80px,222px);opacity:0}}@keyframes k38{0%,47.44%{opacity:0}49.82%,50.42%{opacity:1}52.8%,100%{opacity:0}}@keyframes k39{0%,49.23%{opacity:0;stroke-dashoffset:84}49.46%{opacity:1;stroke-dashoffset:84}50.66%,54.23%{opacity:1;stroke-dashoffset:0}57.81%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k40{0%,49.23%{transform:translate(80px,288px);opacity:0}49.58%{transform:translate(80px,288px);opacity:1}50.66%{transform:translate(80px,372px);opacity:1}53.04%,100%{transform:translate(80px,372px);opacity:0}}@keyframes k41{0%,50.66%{opacity:0}53.04%,53.64%{opacity:1}56.02%,100%{opacity:0}}@keyframes k42{0%,52.44%{opacity:0;stroke-dashoffset:56}52.68%{opacity:1;stroke-dashoffset:56}53.87%,57.45%{opacity:1;stroke-dashoffset:0}61.03%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k43{0%,52.44%{transform:translate(80px,438px);opacity:0}52.8%{transform:translate(80px,438px);opacity:1}53.87%{transform:translate(80px,494px);opacity:1}56.26%,100%{transform:translate(80px,494px);opacity:0}}@keyframes k44{0%,53.87%{opacity:0}56.26%,59.83%{opacity:1}62.22%,100%{opacity:0}}@keyframes k45{0%,58.64%{opacity:0;stroke-dashoffset:56}58.88%{opacity:1;stroke-dashoffset:56}60.07%,63.65%{opacity:1;stroke-dashoffset:0}67.22%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k46{0%,58.64%{transform:translate(80px,494px);opacity:0}59%{transform:translate(80px,494px);opacity:1}60.07%{transform:translate(80px,438px);opacity:1}62.46%,100%{transform:translate(80px,438px);opacity:0}}@keyframes k47{0%,60.07%{opacity:0}62.46%,63.05%{opacity:1}65.44%,100%{opacity:0}}@keyframes k48{0%,61.86%{opacity:0;stroke-dashoffset:84}62.1%{opacity:1;stroke-dashoffset:84}63.05%,66.63%{opacity:1;stroke-dashoffset:0}70.2%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k49{0%,61.86%{transform:translate(580px,372px);opacity:0}62.22%{transform:translate(580px,372px);opacity:1}63.05%{transform:translate(580px,288px);opacity:1}65.44%,100%{transform:translate(580px,288px);opacity:0}}@keyframes k50{0%,63.05%{opacity:0;stroke-dashoffset:56}63.29%{opacity:1;stroke-dashoffset:56}64.24%,67.82%{opacity:1;stroke-dashoffset:0}71.39%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k51{0%,63.05%{transform:translate(580px,222px);opacity:0}63.41%{transform:translate(580px,222px);opacity:1}64.24%{transform:translate(580px,166px);opacity:1}66.63%,100%{transform:translate(580px,166px);opacity:0}}@keyframes k52{0%,64.24%{opacity:0}66.63%,67.22%{opacity:1}69.61%,100%{opacity:0}}@keyframes k53{0%,70.8%{opacity:0}73.18%,75.57%{opacity:1}77.95%,100%{opacity:0}}@keyframes k54{0%,74.37%{opacity:0;stroke-dashoffset:56}74.61%{opacity:1;stroke-dashoffset:56}77.35%,80.93%{opacity:1;stroke-dashoffset:0}84.51%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k55{0%,74.37%{transform:translate(80px,594px);opacity:0}74.73%{transform:translate(80px,594px);opacity:1}77.35%{transform:translate(80px,650px);opacity:1}79.74%,100%{transform:translate(80px,650px);opacity:0}}@keyframes k56{0%,77.35%{opacity:0}79.74%,83.31%{opacity:1}85.7%,100%{opacity:0}}@keyframes k57{0%,82.12%{opacity:0;stroke-dashoffset:28}82.36%{opacity:1;stroke-dashoffset:28}86.89%,90.46%{opacity:1;stroke-dashoffset:0}94.04%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k58{0%,82.12%{transform:translate(500px,716px);opacity:0}82.48%{transform:translate(500px,716px);opacity:1}86.89%{transform:translate(500px,744px);opacity:1}89.27%,100%{transform:translate(500px,744px);opacity:0}}@keyframes k59{0%,5.96%{opacity:0}8.34%,37.43%{opacity:1}39.81%,100%{opacity:0}}@keyframes k60{0%,41%{opacity:0}43.38%,67.22%{opacity:1}69.61%,100%{opacity:0}}@keyframes k61{0%,70.8%{opacity:0}73.18%,88.08%{opacity:1}90.46%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.play{animation:none}}</style>
+<rect x=".5" y=".5" width="829" height="973" rx="14" class="page"/>
+<text x="24" y="40" textLength="544.9" class="f-title c-ink">Claude asks, and a real Chrome on your server does it</text>
+<text x="24" y="63" textLength="580.7" class="f-sub c-quiet">Only you get in, you or Claude has control, and the browser reaches the public web only.</text>
+<circle cx="29" cy="85.8" r="4" class="solid-grey"/>
+<g class="play" style="animation-name:k59">
+<circle cx="29" cy="85.8" r="7.5" class="ring l-grey"/>
+</g>
+<text x="43" y="90" textLength="412.8" class="f-label c-grey">The usual case: Claude asks, Chrome does it, the answer comes back.</text>
+<circle cx="29" cy="105.8" r="4" class="solid-blue"/>
+<g class="play" style="animation-name:k60">
+<circle cx="29" cy="105.8" r="7.5" class="ring l-blue"/>
+</g>
+<text x="43" y="110" textLength="403.1" class="f-label c-blue">A site wants a sign-in: Claude is cut off, you sign in, you give it back.</text>
+<circle cx="477.1" cy="105.8" r="4" class="solid-red"/>
+<g class="play" style="animation-name:k61">
+<circle cx="477.1" cy="105.8" r="7.5" class="ring l-red"/>
+</g>
+<text x="491.1" y="110" textLength="269.2" class="f-label c-red">A page points at your home network: refused.</text>
+<g transform="translate(0 48)">
+<rect x="24" y="97.5" width="306" height="70" rx="10" class="shade"/>
+<rect x="24" y="96" width="306" height="70" rx="10" class="card"/>
+<rect x="36" y="116" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(41.4 121.4) scale(0.8)" class="icon s-white"><rect x="6.8" y="2.8" width="10.4" height="18.4" rx="2.4"/><path d="M10.8 18h2.4"/></g>
+<text x="76" y="119" textLength="23.5" class="f-bold c-ink">You</text>
+<text x="76" y="135.5" textLength="211.5" class="f-small c-quiet">in the Claude app on your phone, and</text>
+<text x="76" y="152" textLength="100.4" class="f-small c-quiet">on your own page</text>
+<rect x="500" y="97.5" width="306" height="70" rx="10" class="shade"/>
+<rect x="500" y="96" width="306" height="70" rx="10" class="card"/>
+<rect x="512" y="116" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(517.4 121.4) scale(0.8)" class="icon s-white"><path d="M12 3.2v5M12 15.8v5M3.2 12h5M15.8 12h5M5.8 5.8l3.5 3.5M14.7 14.7l3.5 3.5M18.2 5.8l-3.5 3.5M9.3 14.7l-3.5 3.5"/></g>
+<text x="552" y="119" textLength="44.2" class="f-bold c-ink">Claude</text>
+<text x="552" y="135.5" textLength="212.4" class="f-small c-quiet">decides what to open, read and press</text>
+<text x="552" y="152" textLength="39.5" class="f-small c-quiet">for you</text>
+<path d="M330 116L500 116" class="line"/>
+<path d="M495.2 112.4L500 116L495.2 119.6" class="line"/>
+<text x="415" y="107" text-anchor="middle" textLength="73.9" class="f-small c-quiet">what you ask</text>
+<path d="M500 150L330 150" class="line"/>
+<path d="M334.8 146.4L330 150L334.8 153.6" class="line"/>
+<text x="415" y="141" text-anchor="middle" textLength="107.9" class="f-small c-quiet">an answer, or a link</text>
+<rect x="24" y="223.5" width="782" height="66" rx="10" class="shade"/>
+<rect x="24" y="222" width="782" height="66" rx="10" class="card"/>
+<rect x="36" y="240" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(41.4 245.4) scale(0.8)" class="icon s-white"><rect x="5" y="10.8" width="14" height="9.6" rx="2.2"/><path d="M8.2 10.8V7.7a3.8 3.8 0 0 1 7.6 0v3.1M12 14.6v2.2"/></g>
+<text x="76" y="251.3" textLength="65.8" class="f-bold c-ink">Cloudflare</text>
+<text x="76" y="267.8" textLength="592.3" class="f-small c-quiet">opens your page only after your sign-in; Claude’s door takes your sign-in and only Anthropic’s addresses</text>
+<path d="M80 166L80 222" class="line"/>
+<path d="M76.4 217.2L80 222L83.6 217.2" class="line"/>
+<path d="M76.4 170.8L80 166L83.6 170.8" class="line"/>
+<text x="92" y="198" textLength="277.5" class="f-small c-quiet">your touches and keys; the live page comes back</text>
+<path d="M580 166L580 222" class="line"/>
+<path d="M576.4 217.2L580 222L583.6 217.2" class="line"/>
+<path d="M576.4 170.8L580 166L583.6 170.8" class="line"/>
+<text x="592" y="198" textLength="172" class="f-small c-quiet">open, read, press; what it says</text>
+<rect x="24" y="344" width="782" height="440" rx="14" class="tint-grey"/>
+<rect x="44" y="373.5" width="742" height="66" rx="10" class="shade"/>
+<rect x="44" y="372" width="742" height="66" rx="10" class="tint-blue marked"/>
+<rect x="56" y="390" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(61.4 395.4) scale(0.8)" class="icon s-white"><path d="M12 3l7.6 2.8v5.6c0 4.5-3.1 7.8-7.6 9.6-4.5-1.8-7.6-5.1-7.6-9.6V5.8zM8.6 12l2.5 2.5 4.4-4.7"/></g>
+<text x="96" y="393" textLength="28.2" class="f-bold c-ink">gate</text>
+<text x="96" y="409.5" textLength="583.1" class="f-small c-quiet">checks again that it is you, holds who has control, you or Claude, never both, and serves your page and</text>
+<text x="96" y="426" textLength="79.7" class="f-small c-quiet">Claude’s tools</text>
+<path d="M80 288L80 372" class="line"/>
+<path d="M76.4 367.2L80 372L83.6 367.2" class="line"/>
+<path d="M76.4 292.8L80 288L83.6 292.8" class="line"/>
+<text x="92" y="320" textLength="78.4" class="f-small c-quiet">you, signed in</text>
+<path d="M580 288L580 372" class="line"/>
+<path d="M576.4 367.2L580 372L583.6 367.2" class="line"/>
+<path d="M576.4 292.8L580 288L583.6 292.8" class="line"/>
+<text x="592" y="320" textLength="141" class="f-small c-quiet">Claude, with your sign-in</text>
+<rect x="44" y="495.5" width="400" height="100" rx="10" class="shade"/>
+<rect x="44" y="494" width="400" height="100" rx="10" class="tint-blue marked"/>
+<rect x="56" y="529" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(61.4 534.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.8"/><path d="M3.2 12h17.6M12 3.2c5 5 5 12.6 0 17.6M12 3.2c-5 5-5 12.6 0 17.6"/></g>
+<text x="96" y="523.8" textLength="51.5" class="f-bold c-ink">browser</text>
+<text x="96" y="540.3" textLength="292.2" class="f-small c-quiet">runs a real Google Chrome, your sign-ins on its own</text>
+<text x="96" y="556.8" textLength="269.1" class="f-small c-quiet">disk; a site you never took control on opens in a</text>
+<text x="96" y="573.3" textLength="154" class="f-small c-quiet">clean window without them</text>
+<rect x="560" y="495.5" width="226" height="100" rx="10" class="shade"/>
+<rect x="560" y="494" width="226" height="100" rx="10" class="tint-blue marked"/>
+<rect x="572" y="529" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(577.4 534.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.6"/><path d="M12 7v5.2l3.4 2"/></g>
+<text x="612" y="515.5" textLength="49.7" class="f-bold c-ink">updater</text>
+<text x="612" y="532" textLength="120.6" class="f-small c-quiet">fetches Chrome each</text>
+<text x="612" y="548.5" textLength="117.4" class="f-small c-quiet">night and tries it; the</text>
+<text x="612" y="565" textLength="128.4" class="f-small c-quiet">change waits while the</text>
+<text x="612" y="581.5" textLength="94.9" class="f-small c-quiet">browser is in use</text>
+<path d="M80 438L80 494" class="line"/>
+<path d="M76.4 489.2L80 494L83.6 489.2" class="line"/>
+<path d="M76.4 442.8L80 438L83.6 442.8" class="line"/>
+<text x="92" y="470" textLength="308.3" class="f-small c-quiet">the presses and keys of whoever has control; the page</text>
+<path d="M560 544L444 544" class="line"/>
+<path d="M448.8 540.4L444 544L448.8 547.6" class="line"/>
+<text x="502" y="535" text-anchor="middle" textLength="81" class="f-small c-quiet">a new Chrome</text>
+<rect x="44" y="651.5" width="742" height="66" rx="10" class="shade"/>
+<rect x="44" y="650" width="742" height="66" rx="10" class="tint-blue marked"/>
+<rect x="56" y="668" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(61.4 673.4) scale(0.8)" class="icon s-white"><path d="M3.6 8h16.8M3.6 16h16.8M7 5.4v5.2M15.4 13.4v5.2"/></g>
+<text x="96" y="679.3" textLength="42.6" class="f-bold c-ink">egress</text>
+<text x="96" y="695.8" textLength="544.5" class="f-small c-quiet">is the browser’s only way out: to the public web, never to your home network or the apps you list</text>
+<path d="M80 594L80 650" class="line"/>
+<path d="M76.4 645.2L80 650L83.6 645.2" class="line"/>
+<path d="M76.4 598.8L80 594L83.6 598.8" class="line"/>
+<text x="92" y="626" textLength="280.7" class="f-small c-quiet">every page and request; what the site sends back</text>
+<path d="M673 650L673 594" class="line"/>
+<path d="M669.4 598.8L673 594L676.6 598.8" class="line"/>
+<text x="661" y="626" text-anchor="end" textLength="121.4" class="f-small c-quiet">Chrome, from Google</text>
+<rect x="44" y="837.5" width="400" height="66" rx="10" class="shade"/>
+<rect x="44" y="836" width="400" height="66" rx="10" class="card"/>
+<rect x="56" y="854" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(61.4 859.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.8"/><path d="M3.2 12h17.6M12 3.2c5 5 5 12.6 0 17.6M12 3.2c-5 5-5 12.6 0 17.6"/></g>
+<text x="96" y="865.3" textLength="58.3" class="f-bold c-ink">Websites</text>
+<text x="96" y="881.8" textLength="273.3" class="f-small c-quiet">see an ordinary Chrome, at your home’s address</text>
+<path d="M80 716L80 836" class="line"/>
+<path d="M76.4 831.2L80 836L83.6 831.2" class="line"/>
+<path d="M76.4 720.8L80 716L83.6 720.8" class="line"/>
+<text x="92" y="754" textLength="82.7" class="f-small c-quiet">the public web</text>
+<path d="M500 716V744" class="line dash"/>
+<rect x="489" y="744" width="22" height="22" rx="6.2" class="solid-red"/>
+<g transform="translate(493 748) scale(0.587)" class="icon s-white"><path d="M6.8 6.8l10.4 10.4M17.2 6.8L6.8 17.2"/></g>
+<text x="522" y="759" textLength="211.6" class="f-label c-red">Refused: home network, listed apps</text>
+<g class="play" style="animation-name:k0">
+<rect x="23" y="95" width="308" height="72" rx="11" class="ring l-grey"/>
+</g>
+<path d="M330 116L500 116" stroke-dasharray="170" class="play hot l-grey" style="animation-name:k1"/>
+<g class="play" style="animation-name:k2"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k3">
+<rect x="499" y="95" width="308" height="72" rx="11" class="ring l-grey"/>
+</g>
+<path d="M580 166L580 222" stroke-dasharray="56" class="play hot l-grey" style="animation-name:k4"/>
+<g class="play" style="animation-name:k5"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k6">
+<rect x="23" y="221" width="784" height="68" rx="11" class="ring l-grey"/>
+</g>
+<path d="M580 288L580 372" stroke-dasharray="84" class="play hot l-grey" style="animation-name:k7"/>
+<g class="play" style="animation-name:k8"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k9">
+<rect x="43" y="371" width="744" height="68" rx="11" class="ring l-blue"/>
+</g>
+<path d="M80 438L80 494" stroke-dasharray="56" class="play hot l-blue" style="animation-name:k10"/>
+<g class="play" style="animation-name:k11"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k12">
+<rect x="43" y="493" width="402" height="102" rx="11" class="ring l-blue"/>
+</g>
+<path d="M80 594L80 650" stroke-dasharray="56" class="play hot l-blue" style="animation-name:k13"/>
+<g class="play" style="animation-name:k14"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k15">
+<rect x="43" y="649" width="744" height="68" rx="11" class="ring l-blue"/>
+</g>
+<path d="M80 716L80 836" stroke-dasharray="120" class="play hot l-grey" style="animation-name:k16"/>
+<g class="play" style="animation-name:k17"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k18">
+<rect x="43" y="835" width="402" height="68" rx="11" class="ring l-grey"/>
+</g>
+<path d="M80 836L80 716" stroke-dasharray="120" class="play hot l-grey" style="animation-name:k19"/>
+<g class="play" style="animation-name:k20"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<path d="M80 650L80 594" stroke-dasharray="56" class="play hot l-blue" style="animation-name:k21"/>
+<g class="play" style="animation-name:k22"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<path d="M80 494L80 438" stroke-dasharray="56" class="play hot l-blue" style="animation-name:k23"/>
+<g class="play" style="animation-name:k24"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<path d="M580 372L580 288" stroke-dasharray="84" class="play hot l-grey" style="animation-name:k25"/>
+<g class="play" style="animation-name:k26"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<path d="M580 222L580 166" stroke-dasharray="56" class="play hot l-grey" style="animation-name:k27"/>
+<g class="play" style="animation-name:k28"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<path d="M500 150L330 150" stroke-dasharray="170" class="play hot l-grey" style="animation-name:k29"/>
+<g class="play" style="animation-name:k30"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k31">
+<rect x="23" y="95" width="308" height="72" rx="11" class="ring l-grey"/>
+</g>
+<g class="play" style="animation-name:k32">
+<rect x="499" y="95" width="308" height="72" rx="11" class="ring l-grey"/>
+</g>
+<path d="M500 150L330 150" stroke-dasharray="170" class="play hot l-grey" style="animation-name:k33"/>
+<g class="play" style="animation-name:k34"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k35">
+<rect x="23" y="95" width="308" height="72" rx="11" class="ring l-grey"/>
+</g>
+<path d="M80 166L80 222" stroke-dasharray="56" class="play hot l-grey" style="animation-name:k36"/>
+<g class="play" style="animation-name:k37"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k38">
+<rect x="23" y="221" width="784" height="68" rx="11" class="ring l-grey"/>
+</g>
+<path d="M80 288L80 372" stroke-dasharray="84" class="play hot l-grey" style="animation-name:k39"/>
+<g class="play" style="animation-name:k40"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k41">
+<rect x="43" y="371" width="744" height="68" rx="11" class="ring l-blue"/>
+</g>
+<path d="M80 438L80 494" stroke-dasharray="56" class="play hot l-blue" style="animation-name:k42"/>
+<g class="play" style="animation-name:k43"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k44">
+<rect x="43" y="493" width="402" height="102" rx="11" class="ring l-blue"/>
+</g>
+<path d="M80 494L80 438" stroke-dasharray="56" class="play hot l-blue" style="animation-name:k45"/>
+<g class="play" style="animation-name:k46"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k47">
+<rect x="43" y="371" width="744" height="68" rx="11" class="ring l-blue"/>
+</g>
+<path d="M580 372L580 288" stroke-dasharray="84" class="play hot l-grey" style="animation-name:k48"/>
+<g class="play" style="animation-name:k49"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<path d="M580 222L580 166" stroke-dasharray="56" class="play hot l-grey" style="animation-name:k50"/>
+<g class="play" style="animation-name:k51"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k52">
+<rect x="499" y="95" width="308" height="72" rx="11" class="ring l-grey"/>
+</g>
+<g class="play" style="animation-name:k53">
+<rect x="43" y="493" width="402" height="102" rx="11" class="ring l-blue"/>
+</g>
+<path d="M80 594L80 650" stroke-dasharray="56" class="play hot l-red" style="animation-name:k54"/>
+<g class="play" style="animation-name:k55"><circle r="9" class="solid-red halo"/><circle r="4.5" class="solid-red"/></g>
+<g class="play" style="animation-name:k56">
+<rect x="43" y="649" width="744" height="68" rx="11" class="ring l-red"/>
+</g>
+<path d="M500 716L500 744" stroke-dasharray="28" class="play hot l-red" style="animation-name:k57"/>
+<g class="play" style="animation-name:k58"><circle r="9" class="solid-red halo"/><circle r="4.5" class="solid-red"/></g>
+<rect x="40" y="333" width="95.7" height="22" rx="11" class="on-page"/>
+<text x="50" y="348.2" textLength="67.5" class="f-label c-blue">Your server</text>
+<rect x="724.9" y="361" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="734.9" y="376.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="382.9" y="483" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="392.9" y="498.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="724.9" y="483" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="734.9" y="498.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="724.9" y="639" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="734.9" y="654.2" textLength="24.2" class="f-label c-blue">new</text>
+</g>
+</svg>
