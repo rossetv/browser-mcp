@@ -166,6 +166,12 @@ func (s *screen) Write(b []byte) (int, error) {
 	}
 	return len(b), nil
 }
+
+func (s *screen) sent() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.got)
+}
 func (*screen) Read([]byte) (int, error) { return 0, io.EOF }
 func (*screen) Close() error             { return nil }
 
@@ -201,7 +207,7 @@ func TestAKeyIsDownAsLongAsThePersonsAndHoldsUpNoOther(t *testing.T) {
 		time.Sleep(120 * time.Millisecond)
 		do(lift(2, 100), wire.PageMessage{T: wire.Key, K: wire.KeyEnter, Press: 3}, lift(3, 60))
 		time.Sleep(time.Second)
-		check(t, s.got, down('a'), down('b'), up('a'), up('b'), press(0xff0d))
+		check(t, s.sent(), down('a'), down('b'), up('a'), up('b'), press(0xff0d))
 		for sym, want := range map[uint32]time.Duration{'a': 80, 'b': 120, 0xff0d: 60} {
 			if got := s.between(t, down(sym), up(sym)); got != want*time.Millisecond {
 				t.Errorf("key %x was down for %v, want %v ms", sym, got, int(want))
@@ -225,7 +231,7 @@ func TestAKeyWhoseEndIsMissingOrBadComesUp(t *testing.T) {
 				do(letter("a", 1))
 				do(end.lift...)
 				time.Sleep(time.Minute)
-				check(t, s.got, press('a'))
+				check(t, s.sent(), press('a'))
 				if got := s.between(t, down('a'), up('a')); got != end.want {
 					t.Errorf("down for %v, want %v", got, end.want)
 				}
@@ -238,14 +244,14 @@ func TestShiftIsDownWithTheKeysThatNeedItAlone(t *testing.T) {
 	typed(t, func(_ *Input, s *screen, do func(...wire.PageMessage)) {
 		do(letter("A", 1), letter("B", 2), letter("c", 3), lift(1, 0), lift(2, 0), lift(3, 0), letter("D", 4), lift(4, 0))
 		synctest.Wait()
-		check(t, s.got, down(0xffe1), down('A'), down('B'), up(0xffe1), down('c'), up('A'), up('B'), up('c'), shift('D'))
+		check(t, s.sent(), down(0xffe1), down('A'), down('B'), up(0xffe1), down('c'), up('A'), up('B'), up('c'), shift('D'))
 	})
 }
 
 func TestAKeyPressedAnewOrForAnotherOfItsSignsComesUpFirst(t *testing.T) {
 	typed(t, func(_ *Input, s *screen, do func(...wire.PageMessage)) {
 		do(letter("1", 1), letter("1", 2), letter("!", 3), letter("é", 4), letter("g", 5))
-		check(t, s.got, press('1'), press('1'), shift('!'), press('é'), down('g'))
+		check(t, s.sent(), press('1'), press('1'), shift('!'), press('é'), down('g'))
 	})
 }
 
@@ -253,7 +259,7 @@ func TestClosingLetsGoOfTheKeysThatAreDown(t *testing.T) {
 	typed(t, func(in *Input, s *screen, do func(...wire.PageMessage)) {
 		do(letter("A", 1), wire.PageMessage{T: wire.Key, K: wire.KeyTab, Press: 2})
 		_ = in.Close()
-		check(t, s.got, down(0xffe1), down('A'), up(0xffe1), down(0xff09), up('A'), up(0xff09))
+		check(t, s.sent(), down(0xffe1), down('A'), up(0xffe1), down(0xff09), up('A'), up(0xff09))
 	})
 }
 
@@ -296,7 +302,7 @@ func TestALongPressEndsNoSoonerThanTheFingersAndWhereItEnded(t *testing.T) {
 		if err := errors.Join(in.pointer(20, 20, buttonLeft), in.release(t.Context(), 60, 20, 505)); err != nil {
 			t.Fatal(err)
 		}
-		check(t, s.got, pointer(1, 20, 20), pointer(1, 60, 20), pointer(0, 60, 20))
+		check(t, s.sent(), pointer(1, 20, 20), pointer(1, 60, 20), pointer(0, 60, 20))
 		if got := s.between(t, pointer(1, 20, 20), pointer(0, 60, 20)); got != 500*time.Millisecond {
 			t.Errorf("down for %v", got)
 		}
