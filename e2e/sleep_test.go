@@ -35,6 +35,8 @@ func TestChromeSleepsWhileNobodyUsesItAndLosesNothing(t *testing.T) {
 	if left := mustCompose(t, "exec", "-T", "browser", "sh", "-c", `cat /proc/[0-9]*/comm`); strings.Contains(left, "Xvnc") || strings.Contains(left, "openbox") {
 		t.Errorf("still running: %s", strings.Fields(left))
 	}
+	// Ended in any other way, Chrome may lose the last seconds' sign-ins.
+	mustCompose(t, "exec", "-T", "browser", "grep", "-q", `"exit_type":"Normal"`, "/profile/p/Default/Preferences")
 	mustCompose(t, "exec", "-T", "browser", "/usr/local/bin/browser-mcp", "health", "hand")
 	mustCompose(t, "exec", "-T", "gate", "/usr/local/bin/browser-mcp", "idle")
 	c = newClaude(t)

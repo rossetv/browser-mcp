@@ -26,7 +26,9 @@ func newVersion(t *testing.T, old string) string {
 	newer := old + "-next"
 	mustCompose(t, "exec", "-T", "updater", "sh", "-c", "cp -al /chrome/"+old+" /chrome/"+newer+" && ln -sfn "+newer+" /chrome/current")
 	t.Cleanup(func() {
-		_, _ = compose("exec", "-T", "updater", "sh", "-c", "ln -sfn "+old+" /chrome/current && rm -rf /chrome/"+newer)
+		mustCompose(t, "exec", "-T", "updater", "ln", "-sfn", old, "/chrome/current")
+		mustCompose(t, "restart", "browser") // Chrome may still run from the folder
+		mustCompose(t, "exec", "-T", "updater", "rm", "-rf", "/chrome/"+newer)
 	})
 	return newer
 }
