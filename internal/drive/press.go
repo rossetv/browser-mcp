@@ -388,7 +388,7 @@ const findPoints = `async function(middle) {` + sees + moves + `
 			const left = Math.max(b.left, 0), right = Math.min(b.right, innerWidth)
 			const top = Math.max(b.top, 0), bottom = Math.min(b.bottom, innerHeight)
 			if (left >= right || top >= bottom) continue
-			for (const [fx, fy] of [[.5, .5], [.2, .5], [.8, .5], [.5, .2], [.5, .8], [.05, .05], [.95, .05], [.05, .95], [.95, .95]]) {
+			for (const [fx, fy] of [[.5, .5], [.5, .2], [.2, .5], [.8, .5], [.5, .8], [.05, .05], [.95, .05], [.05, .95], [.95, .95]]) {
 				const x = left + fx * (right - left), y = top + fy * (bottom - top)
 				const hit = this.getRootNode().elementFromPoint(x, y)
 				times.set(hit, (times.get(hit) ?? 0) + 1)

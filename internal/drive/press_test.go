@@ -21,6 +21,8 @@ func TestAPressReachesWhatWasAskedForInTheShapesOfRealSites(t *testing.T) {
 		{`link "Deep"`, "deep"},
 		{`button "Closed pay"`, "closed"},
 		{`option "Lisbon"`, "lisbon"},
+		// Whose scroll bar lies over its middle.
+		{`button "Low"`, "low"},
 		// What is only an ordinary element with a listener.
 		{`clickable "First class"`, "first class"},
 		{`clickable "Plain div"`, "plain div"},
