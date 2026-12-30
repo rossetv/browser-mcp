@@ -145,6 +145,14 @@ def command_lines():
             yield words
 
 
+def opens(family, kind):
+    try:
+        socket.socket(family, kind).close()
+        return True
+    except PermissionError:
+        return False
+
+
 def main():
     pathlib.Path("/run/x").mkdir()
     pathlib.Path("/run/browser-mcp").mkdir()

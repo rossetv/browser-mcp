@@ -89,20 +89,25 @@ gate: BROWSER_MCP_PORT does not move the port on loopback"
 gate: BROWSER_MCP_PORT=0.0.0.0:80 opens it beyond loopback"
 
 # The default profile of Docker Engine 29.9.2 (github.com/moby/profiles, seccomp v0.2.4), as the
-# checksum of `jq -S -c . default.json`: no copy to keep, and no network to fetch one.
-default=e57021c16b3957ebd18a87e9cc18b401a0dd0e9cb8f35d077ee04f2fb601b559
-# The three calls Chrome's sandbox needs, the first two only to make new namespaces.
+# checksum of `jq -S -c . default.json` once its seven rules for socket alone and the name socketcall,
+# which opens any socket for a 32-bit program, are out: no copy to keep, and no network to fetch one.
+default=a80f16932335b44558907de243cb42a252cefe20a1cdf9521ca5d36aa881946f
+# The three calls Chrome's sandbox needs, the first two only to make new namespaces. Then the only
+# sockets there are: unix ones, and stream and datagram ones of IPv4 and IPv6.
 added='[{"names":["clone"],"action":"SCMP_ACT_ALLOW","args":[{"index":0,"value":235012096,"valueTwo":0,"op":"SCMP_CMP_MASKED_EQ"}]},
   {"names":["unshare"],"action":"SCMP_ACT_ALLOW","args":[{"index":0,"value":4026531839,"valueTwo":0,"op":"SCMP_CMP_MASKED_EQ"}]},
   {"names":["chroot"],"action":"SCMP_ACT_ALLOW"}]'
+added=$(jq -n --argjson calls "$added" '$calls + [[1, 1], [1, 2], [1, 5], [2, 1], [2, 2], [10, 1], [10, 2] |
+  {names: ["socket"], action: "SCMP_ACT_ALLOW", args: [{index: 0, value: .[0], op: "SCMP_CMP_EQ"},
+    {index: 1, value: 15, valueTwo: .[1], op: "SCMP_CMP_MASKED_EQ"}]}]')
 
-jq -e --argjson added "$added" '.syscalls[-3:] == $added' seccomp.json >/dev/null ||
+jq -e --argjson added "$added" '.syscalls[-10:] == $added' seccomp.json >/dev/null ||
     failed="$failed
-seccomp.json: the last three entries are not the ones Chrome's sandbox needs"
-rest=$(jq -S -c 'del(.syscalls[-3:])' seccomp.json | shasum -a 256)
+seccomp.json: the last ten entries are not the ones Chrome's sandbox needs and the sockets it may open"
+rest=$(jq -S -c 'del(.syscalls[-10:])' seccomp.json | shasum -a 256)
 [ "${rest%% *}" = "$default" ] ||
     failed="$failed
-seccomp.json: differs from Docker's default by more than the three added entries"
+seccomp.json: differs from Docker's default by more than those entries"
 
 if [ -n "$failed" ]; then
     printf '%s\n' "$failed" | sed '/^$/d; s/^/FAIL: /' >&2
