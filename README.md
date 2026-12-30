@@ -22,7 +22,8 @@ Giving back is what lets Claude use a site signed in from then on, and your page
 press: the one Claude says it needs you on (if you take control unasked, the one it was on), or instead the one whose
 address you typed last, and the one you leave it on. A sign-in provider such as Google or Apple that a site only leads
 you to is not added, unless Claude names it or you type it. Every other site opens in a clean window with none of your
-logins. One conversation uses the browser at a time.
+logins. What a page of an added site shows of another site inside it, such as a payment box, Claude can read and press
+too, and you may be signed in there. One conversation uses the browser at a time.
 
 ## Before you install
 
