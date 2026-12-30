@@ -211,7 +211,8 @@ func (h *hand) server(base context.Context) *http.Server {
 				http.Error(w, "refused", http.StatusForbidden)
 				return
 			}
-			// A web page always sends an Origin or names another Host.
+			// What a web page writes or connects to has an Origin, and a host name of its own another
+			// Host. Its plain GET may have neither, but goes to the proxy, which refuses it.
 			if _, ok := r.Header["Origin"]; ok || r.Host != wire.HandHost {
 				http.Error(w, "refused", http.StatusForbidden)
 				return
