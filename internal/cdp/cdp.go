@@ -81,6 +81,10 @@ type Session struct {
 	// already running may answer only what Chrome itself can, as with a dialog
 	// open, so Setup must not count on more.
 	Waiting bool
+	// Empty says the page had no process when it was attached to: Chrome has brought
+	// it back and not loaded it, or it had crashed. It answers only what Chrome
+	// itself can, until it loads.
+	Empty bool
 
 	c      *Conn
 	id     string
@@ -90,6 +94,8 @@ type Session struct {
 	// crashed is closed while the target has no process, and replaced once a load
 	// gave it another. c.mu guards the field.
 	crashed chan struct{}
+	// asked is while Chrome is asked for Empty. c.mu guards it.
+	asked bool
 }
 
 // Gone is closed when the target is detached, as when a page has closed.
@@ -467,7 +473,9 @@ func (c *Conn) read() {
 		case "Target.detachedFromTarget":
 			c.detached(m.Params)
 		case "Inspector.targetCrashed":
-			s.setCrashed(true)
+			if !s.answers() {
+				s.setCrashed(true)
+			}
 		case "Page.frameNavigated":
 			s.setCrashed(false)
 		}
@@ -602,6 +610,9 @@ func (c *Conn) setUp(s *Session, newPage bool) {
 	if !s.Waiting {
 		wait = answerWait
 	}
+	if !s.Waiting && s.Target.Type == "page" {
+		s.askEmpty(ctx)
+	}
 	// Frames and pop-ups of this target must be held too, so this comes first.
 	short, stop := context.WithTimeout(ctx, wait)
 	err := s.autoAttach(short)
@@ -633,6 +644,7 @@ func (c *Conn) setUp(s *Session, newPage bool) {
 		return s.Call(ctx, "Runtime.runIfWaitingForDebugger", nil, nil)
 	}
 	switch {
+	case err == nil && s.Empty: // it holds nothing, and would not answer
 	case err == nil:
 		c.awaitRelease(s)
 		ctx, cancel = context.WithTimeout(c.ctx, wait)
@@ -663,6 +675,30 @@ func (c *Conn) setUp(s *Session, newPage bool) {
 	close(s.ready)
 	c.notify()
 	c.mu.Unlock()
+}
+
+// askEmpty finds out whether the target has a process: of one without, Chrome says
+// that it crashed before it answers this.
+func (s *Session) askEmpty(ctx context.Context) {
+	s.c.mu.Lock()
+	s.asked = true
+	s.c.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, answerWait)
+	defer cancel()
+	_ = s.Call(ctx, "Inspector.enable", nil, nil)
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	s.asked = false
+}
+
+// answers takes a word of a crash for the answer to askEmpty, if that is waited for.
+func (s *Session) answers() bool {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	if s.asked {
+		s.Empty = true
+	}
+	return s.asked
 }
 
 func (s *Session) autoAttach(ctx context.Context) error {

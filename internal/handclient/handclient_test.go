@@ -49,14 +49,14 @@ func TestOrdersAreHandsOwnCalls(t *testing.T) {
 	c, calls := server(t, done)
 	ctx := context.Background()
 	for _, err := range []error{
-		c.Claude(ctx, false), c.Claude(ctx, true), c.Restart(ctx), c.ClosePage(ctx), c.Back(ctx), c.Open(ctx, wire.OpenRequest{URL: "https://example.com/", Target: "T1", Site: "example.com"}),
+		c.Claude(ctx, false), c.Claude(ctx, true), c.Restart(ctx), c.Wake(ctx), c.Sleep(ctx), c.ClosePage(ctx), c.Back(ctx), c.Open(ctx, wire.OpenRequest{URL: "https://example.com/", Target: "T1", Site: "example.com"}),
 	} {
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	want := []string{
-		`POST /claude {"in":false}`, `POST /claude {"in":true}`, "POST /restart", "POST /close", "POST /back",
+		`POST /claude {"in":false}`, `POST /claude {"in":true}`, "POST /restart", "POST /wake", "POST /sleep", "POST /close", "POST /back",
 		`POST /open {"url":"https://example.com/","target":"T1","site":"example.com"}`,
 	}
 	if got := calls(); !slices.Equal(got, want) {
@@ -120,6 +120,24 @@ func TestEventsGivesEachStateAndSaysWhenItIsLost(t *testing.T) {
 	err := c.Events(context.Background(), func(s wire.State) { got = append(got, s.Chrome) })
 	if err == nil || !slices.Equal(got, []wire.Chrome{wire.ChromeStarting, wire.ChromeUp}) {
 		t.Errorf("got %v, %v", got, err)
+	}
+}
+
+func TestUpDoesNotWaitForAChromeThatIsStillDownloaded(t *testing.T) {
+	c, _ := server(t, func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		for _, s := range []string{`{"chrome":"starting"}`, `{"chrome":"getting"}`} {
+			_ = ws.Write(r.Context(), websocket.MessageText, []byte(s))
+		}
+		<-ws.CloseRead(r.Context()).Done()
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := c.Up(ctx); err == nil || ctx.Err() != nil {
+		t.Errorf("Up = %v, after its limit: %v", err, ctx.Err())
 	}
 }
 

@@ -20,6 +20,17 @@ func running(t *testing.T) string {
 	return parts[2]
 }
 
+// newVersion does what the updater does with one: a folder of its own, and the link moved to it.
+func newVersion(t *testing.T, old string) string {
+	t.Helper()
+	newer := old + "-next"
+	mustCompose(t, "exec", "-T", "updater", "sh", "-c", "cp -al /chrome/"+old+" /chrome/"+newer+" && ln -sfn "+newer+" /chrome/current")
+	t.Cleanup(func() {
+		_, _ = compose("exec", "-T", "updater", "sh", "-c", "ln -sfn "+old+" /chrome/current && rm -rf /chrome/"+newer)
+	})
+	return newer
+}
+
 // The gate looks once a minute, so this waits for two looks.
 func TestAnUpdateWaitsForTheBrowserToBeFreeAndKeepsTheLogin(t *testing.T) {
 	signedIn(t)
@@ -33,12 +44,7 @@ func TestAnUpdateWaitsForTheBrowserToBeFreeAndKeepsTheLogin(t *testing.T) {
 		t.Fatal("no Chrome runs")
 	}
 
-	// What the updater does with a new version: a folder of its own, and the link moved to it.
-	newer := old + "-next"
-	mustCompose(t, "exec", "-T", "updater", "sh", "-c", "cp -al /chrome/"+old+" /chrome/"+newer+" && ln -sfn "+newer+" /chrome/current")
-	t.Cleanup(func() {
-		_, _ = compose("exec", "-T", "updater", "sh", "-c", "ln -sfn "+old+" /chrome/current && rm -rf /chrome/"+newer)
-	})
+	newer := newVersion(t, old)
 	// A time, not a state: nothing shows that the gate looked and held back.
 	time.Sleep(62 * time.Second)
 	if got := running(t); got != old {

@@ -402,6 +402,32 @@ func TestACrashedTargetAnswersAtOnceUntilItLoadsAgain(t *testing.T) {
 	}
 }
 
+func TestAPageThatIsNotLoadedIsKnownAndHoldsUpNothing(t *testing.T) {
+	f := newFake(t)
+	f.on = func(m sent) {
+		if m.Method == "Inspector.enable" && m.SessionID == "S1" {
+			f.send(map[string]any{"method": "Inspector.targetCrashed", "sessionId": "S1", "params": map[string]any{}})
+		}
+	}
+	c, ctx := dial(t, f.url, cdp.Options{})
+	for _, x := range []struct {
+		session, target string
+		empty           bool
+	}{{"S1", "T1", true}, {"S2", "T2", false}} {
+		f.attach(x.session, x.target, "page", false)
+		s, err := c.Session(ctx, x.target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Empty != x.empty {
+			t.Errorf("%s: Empty = %v", x.target, s.Empty)
+		}
+		if s.Crashed() {
+			t.Errorf("%s: it counts as crashed", x.target)
+		}
+	}
+}
+
 func TestAFailedTargetIsForgottenOnceItIsGone(t *testing.T) {
 	broken := errors.New("broken")
 	f := newFake(t)

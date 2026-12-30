@@ -9,7 +9,7 @@ Run `docker compose` commands in `deploy/`. `docker compose ps` shows which serv
 |---|---|
 | A log names a setting | Fix it in `.env`, then `docker compose up -d` |
 | "Chrome is starting" stays, the first time | Chrome is being downloaded; `docker compose logs updater` shows a failure, tried again in an hour |
-| `browser` stays unhealthy and Chrome keeps ending | On Ubuntu and the like, [allow user namespaces](hosting.md#4-on-ubuntu-and-others-that-restrict-user-namespaces) |
+| `browser` is unhealthy once your page is open or Claude uses it, and Chrome keeps ending | On Ubuntu and the like, [allow user namespaces](hosting.md#4-on-ubuntu-and-others-that-restrict-user-namespaces) |
 | `docker compose up` reports a failed dependency, and `egress` says blocked homes could not be looked up, or gave only a private address | `gate` and `updater` do not start until every name in `BROWSER_MCP_BLOCKED_HOMES` gives a public address. Correct the name. A private answer often comes from a DNS server at home: give the address itself, or set `BROWSER_MCP_RESOLVER` to one that gives the public one. Then `docker compose up -d` |
 
 ## Your page
@@ -23,6 +23,7 @@ Run `docker compose` commands in `deploy/`. `docker compose ps` shows which serv
 | "Chrome has not been updated for a week." | `docker compose logs updater`. If the new Chrome failed its trial, [update the program](hosting.md#update), then `docker compose exec updater rm /chrome/failed && docker compose restart updater` to try it again |
 | "Connection lost" | It reconnects by itself; if not, press **Reload**, to sign in to Cloudflare again. Still lost: `docker compose ps` |
 | A white page that stays, then Chrome starts again by itself | Chrome had lost every page, as with too many heavy tabs: close those you do not need. Claude is told, and what was filled in may be gone |
+| "Chrome is starting" for a second or two, each time you come back | Nothing: Chrome stops while nobody uses it, and your logins and tabs come back with it |
 | "Hold the field and choose Paste" | Your phone did not let the page read the clipboard: paste in the field |
 
 ## Claude

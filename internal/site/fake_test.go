@@ -299,6 +299,7 @@ type fakeDrive struct{}
 func (fakeDrive) Page(context.Context) (string, string, error) { return "", "", nil }
 func (fakeDrive) DismissDialog(context.Context) error          { return nil }
 func (fakeDrive) CloseClean(context.Context) error             { return nil }
+func (fakeDrive) Rest(context.Context)                         {}
 func (fakeDrive) Attach(context.Context, string) error         { return nil }
 
 type stack struct {

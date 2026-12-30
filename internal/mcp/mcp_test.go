@@ -142,6 +142,7 @@ func (b *browser) goTo(address string) {
 	b.at = address
 }
 func (b *browser) Attach(context.Context, string) error { return nil }
+func (b *browser) Rest(context.Context)                 {}
 func (b *browser) DismissDialog(context.Context) error  { return nil }
 func (b *browser) DisposeClean(context.Context) error   { return nil }
 
@@ -149,6 +150,8 @@ type hand struct{}
 
 func (hand) Claude(context.Context, bool) error           { return nil }
 func (hand) Restart(context.Context) error                { return nil }
+func (hand) Wake(context.Context) error                   { return nil }
+func (hand) Sleep(context.Context) error                  { return nil }
 func (hand) Up(context.Context) error                     { return nil }
 func (hand) Open(context.Context, wire.OpenRequest) error { return nil }
 func (hand) State(context.Context) (wire.State, error) {

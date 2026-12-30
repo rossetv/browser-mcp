@@ -80,6 +80,26 @@ func (d *Driver) keep(was *link) {
 	d.went = went
 }
 
+// Rest lets go of Chrome before it is put to sleep: the clean window goes, and the
+// tabs that Close would close. For the next task it is no new start to be told of.
+func (d *Driver) Rest(ctx context.Context) {
+	d.mu.Lock()
+	open := d.live() != nil
+	d.mu.Unlock()
+	if open {
+		_, _ = d.Close(ctx) // what stays goes to sleep with Chrome
+	}
+	_, done := d.begin(ctx)
+	defer done()
+	d.mu.Lock()
+	if d.link != nil {
+		d.keep(d.link)
+	}
+	d.clean, d.current, d.lost = "", "", nil
+	d.mu.Unlock()
+	d.Detach()
+}
+
 // Resume gives a Restarted if Chrome was started again under the task and nothing
 // has said so yet.
 func (d *Driver) Resume(ctx context.Context) error {

@@ -131,12 +131,15 @@ func (s *Site) allowed(c *client) bool { return s.live(c) && s.Wheel.Mine(c.page
 
 // hello takes control if the page came by a live link, and sets the screen.
 func (s *Site) hello(c *client, m message, ready chan<- struct{}) {
-	defer close(ready)
 	// Gone follows whatever happens here.
 	if err := s.Wheel.Hello(c.ctx, c.page, m.Ask); err != nil {
 		s.Log.Warn("a link did not give control")
 	}
 	s.reshape(c)
+	close(ready) // the page shows that Chrome starts
+	if err := s.Wheel.Wake(c.ctx); err != nil {
+		s.Log.Warn("Chrome could not be started for the page")
+	}
 }
 
 // reshape fits the screen to the page's box, unless the browser is locked or
@@ -168,6 +171,13 @@ func (s *Site) size(ctx context.Context) {
 	// A page that only watches does not make Claude's screen low.
 	if s.Wheel.Holder() == wire.HolderClaude && low(s.box[0], s.box[1]) {
 		s.unsized = false
+		return
+	}
+	s.mu.Lock()
+	asleep := s.browser.Chrome == wire.ChromeAsleep
+	s.mu.Unlock()
+	if asleep {
+		s.unsized = true
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, writeLimit)

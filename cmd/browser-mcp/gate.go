@@ -98,7 +98,7 @@ func (g *gate) run(ctx context.Context) {
 			return
 		case <-tick.C:
 			if err := g.wheel.Sweep(ctx); err != nil {
-				slog.Warn("the ended task could not be tidied", "error", err)
+				slog.Warn("an ended task could not be tidied, or Chrome not put to sleep", "error", err)
 			}
 		}
 	}

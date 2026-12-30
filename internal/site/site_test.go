@@ -652,3 +652,20 @@ func TestWhileClaudeHasControlTheAddressIsThatOfThePageShown(t *testing.T) {
 	shows(nil)
 	p.until("Claude's page, with no page known to be in front", at("bayrooms.example", false))
 }
+
+func TestAPageWakesChromeAndIsToldMeanwhile(t *testing.T) {
+	s := newStack(t)
+	there := *s.hand.state.Page
+	s.hand.set(func(w *wire.State) { *w = wire.State{Chrome: wire.ChromeAsleep} })
+	release := s.hand.hold("/wake")
+	defer release()
+
+	p := s.open("phone", "")
+
+	p.until("that Chrome is not there yet", func(m map[string]any) bool { return m["chrome"] == string(wire.ChromeAsleep) })
+	<-s.hand.arrived
+	release()
+	s.hand.set(func(w *wire.State) { w.Chrome, w.Page = wire.ChromeUp, &there })
+	p.until("Chrome", func(m map[string]any) bool { return m["chrome"] == string(wire.ChromeUp) })
+	s.eventually("the screen in the page's shape", func() bool { return len(s.hand.seen(&s.hand.input)) > 0 })
+}

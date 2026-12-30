@@ -332,7 +332,10 @@ chrome.tabs.onRemoved.addListener(tabId => {
   going.delete(tabId)
 })
 
-// Without a listener the worker is not started with the browser.
-chrome.runtime.onStartup.addListener(() => {})
+// Without a listener the worker is not started with the browser. Of the tabs that Chrome brings back only those in
+// front load: the others wait until they are shown.
+chrome.runtime.onStartup.addListener(async () => {
+  for (const { id } of await chrome.tabs.query({ active: false })) chrome.tabs.discard(id).catch(() => {})
+})
 
 connect()

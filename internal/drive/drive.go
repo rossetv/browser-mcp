@@ -258,6 +258,8 @@ type page struct {
 	opening     chan struct{} // closed while a dialog is open
 	closing     bool          // shown to nobody, until Chrome says it is gone
 	dead        bool          // it had crashed before this connection
+	empty       bool          // it has no process, as one that Chrome brought back and did not load
+	enabled     chan error    // what turning on its events came to
 	refused     bool          // the first lock stopped a load since Open began
 	calls       int
 	idle        chan struct{} // closed when calls is 0 again
@@ -406,7 +408,8 @@ func (d *Driver) setup(ctx context.Context, l *link, s *cdp.Session) error {
 	if t.Type != "page" || ownPage(t.URL) {
 		return nil
 	}
-	p := &page{id: t.TargetID, context: t.BrowserContextID, opener: t.OpenerID, s: s, opening: make(chan struct{})}
+	p := &page{id: t.TargetID, context: t.BrowserContextID, opener: t.OpenerID, s: s, opening: make(chan struct{}),
+		empty: s.Empty, enabled: make(chan error, 1)}
 	if t.URL != "about:blank" {
 		p.url = t.URL
 	}
@@ -427,12 +430,41 @@ func (d *Driver) setup(ctx context.Context, l *link, s *cdp.Session) error {
 	if err := s.FetchEnable(ctx, cdp.FetchPattern{URLPattern: "*", ResourceType: "Document"}); err != nil {
 		return err
 	}
-	enabled := make(chan error, 1)
-	go func() { enabled <- s.PageEnable(context.Background()) }()
+	go func() {
+		err := s.PageEnable(context.Background())
+		d.mu.Lock()
+		p.empty = false
+		d.mu.Unlock()
+		p.enabled <- err
+	}()
+	if s.Empty {
+		return nil // until Claude goes to it, as that would load it
+	}
+	return d.enable(ctx, p)
+}
+
+// load has Chrome load a page that it brought back, which showing it does.
+func (d *Driver) load(ctx context.Context, l *link, p *page) error {
+	d.mu.Lock()
+	empty := p.empty
+	p.empty = false
+	d.mu.Unlock()
+	if !empty {
+		return nil
+	}
+	if err := d.raise(ctx, l, p.id); err != nil {
+		return err
+	}
+	return d.enable(ctx, p)
+}
+
+// enable waits until a page's events are on, and clears a dialog that is in the way.
+func (d *Driver) enable(ctx context.Context, p *page) error {
+	s := p.s
 	// answered gives what enabling said, if it does in time.
 	answered := func(wait time.Duration) (bool, error) {
 		select {
-		case err := <-enabled:
+		case err := <-p.enabled:
 			if errors.Is(err, cdp.ErrCrashed) {
 				// It is there to be told of, but none of its events would be heard.
 				d.mu.Lock()
@@ -464,13 +496,13 @@ func (d *Driver) setup(ctx context.Context, l *link, s *cdp.Session) error {
 		d.reviveEmpty(ctx, p)
 		return err
 	}
-	d.unanswered(ctx, p, enabled)
+	d.unanswered(ctx, p)
 	return nil
 }
 
 // unanswered keeps a page that does not answer, and shows it as one with a
 // dialog until it does.
-func (d *Driver) unanswered(ctx context.Context, p *page, enabled <-chan error) {
+func (d *Driver) unanswered(ctx context.Context, p *page) {
 	// Chrome itself knows where the page is, so this is answered.
 	current, entries, err := p.s.GetNavigationHistory(ctx)
 	stuck := &dialog{unseen: true}
@@ -484,7 +516,7 @@ func (d *Driver) unanswered(ctx context.Context, p *page, enabled <-chan error) 
 	}
 	d.mu.Unlock()
 	go func() {
-		if <-enabled != nil {
+		if <-p.enabled != nil {
 			return
 		}
 		d.mu.Lock()
@@ -1133,6 +1165,9 @@ func (d *Driver) shown(ctx context.Context, l *link) (p *page, err error) {
 			break
 		}
 	}
+	if err == nil {
+		err = d.load(ctx, l, p)
+	}
 	return p, err
 }
 
@@ -1180,8 +1215,9 @@ func (d *Driver) front(ctx context.Context, l *link, web []cdp.TargetInfo) strin
 	for _, t := range web {
 		d.mu.Lock()
 		p, clean := l.pages[t.TargetID], d.isClean(t.BrowserContextID)
+		skip := p == nil || clean || p.empty
 		d.mu.Unlock()
-		if p == nil || clean {
+		if skip {
 			continue
 		}
 		var visible bool
@@ -1316,10 +1352,10 @@ func (d *Driver) check(ctx context.Context, p *page) (frame, error) {
 	d.mu.Lock()
 	clean := d.isClean(p.context)
 	open := p.dialog != nil
-	known := p.url
+	known, empty := p.url, p.empty
 	d.mu.Unlock()
 	var f frame
-	if !open {
+	if !open && !empty {
 		var err error
 		if f, err = d.document(ctx, p); err != nil && !errors.Is(err, cdp.ErrCrashed) {
 			return f, err
@@ -1329,7 +1365,7 @@ func (d *Driver) check(ctx context.Context, p *page) (frame, error) {
 		}
 	}
 	crash := p.s.Crashed()
-	if open || crash {
+	if open || empty || crash {
 		// The page answers nothing then.
 		f = frame{URL: known}
 		if known == "" {
@@ -1626,10 +1662,6 @@ func (d *Driver) Close(ctx context.Context) (kept string, err error) {
 	if err != nil {
 		return "", err
 	}
-	shown, err := d.shown(ctx, l)
-	if err != nil {
-		return "", err
-	}
 	web, err := d.web(ctx, l)
 	if err != nil {
 		return "", err
@@ -1643,12 +1675,19 @@ func (d *Driver) Close(ctx context.Context) (kept string, err error) {
 			stay = append(stay, t)
 		}
 	}
-	d.current = ""
+	d.mu.Unlock()
+	last := ""
 	if len(stay) == 0 {
 		// Chrome ends with its last tab.
-		d.current = shown.id
-		free = slices.DeleteFunc(free, func(t cdp.TargetInfo) bool { return t.TargetID == shown.id })
+		shown, err := d.shown(ctx, l)
+		if err != nil {
+			return "", err
+		}
+		last = shown.id
+		free = slices.DeleteFunc(free, func(t cdp.TargetInfo) bool { return t.TargetID == last })
 	}
+	d.mu.Lock()
+	d.current = last
 	d.mu.Unlock()
 	kept = d.list(ctx, l, stay, "")
 	if err := d.closeTabs(ctx, l, free); err != nil {

@@ -14,6 +14,8 @@ Do the steps in this order: what closes a door comes before what opens one. The 
   That holds about 8 heavy tabs. To keep to 8, Claude closes tabs left from earlier tasks, then ones it did nothing
   in, and tells you when one held something filled in or was one you had used. With none to close, it opens no more.
   Tabs you open yourself are not limited.
+  Chrome runs only while it is used, and stops about 5 minutes after: the program then takes under 100 MB in all. Claude's
+  next call or your page starts it again, signed in as before and with its tabs.
 - A domain on Cloudflare, with [Zero Trust](https://developers.cloudflare.com/cloudflare-one/setup/) set up and a way
   to sign in to it. Cloudflare's [one-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/)
   by email needs no other account.
@@ -115,7 +117,7 @@ docker compose ps
 ```
 
 The first start downloads Chrome from Google, over 100 MB. The services are healthy before that ends: Chrome is there
-once `docker compose logs updater` says `Chrome updated`. The only published
+once `docker compose logs updater` says `Chrome updated`, and runs once your page or Claude needs it. The only published
 port is `127.0.0.1:8080`, on the machine itself. If 8080 is taken, set `BROWSER_MCP_PORT` in `.env`.
 
 ## 6. Open the way in

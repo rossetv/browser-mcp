@@ -15,6 +15,8 @@ const (
 	ChromeStarting Chrome = "starting"
 	ChromeUp       Chrome = "up"
 	ChromeDown     Chrome = "down"
+	// ChromeAsleep is while nobody needs Chrome, so that neither it nor its screen runs.
+	ChromeAsleep Chrome = "asleep"
 )
 
 // State is what hand answers to GET /state and sends on GET /events.

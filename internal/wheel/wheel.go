@@ -26,6 +26,9 @@ type Hand interface {
 	// Claude's can still land.
 	Claude(ctx context.Context, in bool) error
 	Restart(ctx context.Context) error
+	// Wake has Chrome started if it sleeps, and Sleep ends it until then.
+	Wake(ctx context.Context) error
+	Sleep(ctx context.Context) error
 	// Up returns when Chrome is up.
 	Up(ctx context.Context) error
 	// Open opens an address in the signed-in window, or shows the tab named.
@@ -45,6 +48,8 @@ type Drive interface {
 	// Attach picks up the tab the person left, after a hand-back. target is
 	// DevTools' name for it, "" when not known.
 	Attach(ctx context.Context, target string) error
+	// Rest lets go of Chrome, which is about to sleep.
+	Rest(ctx context.Context)
 }
 
 // Why a call is refused.
@@ -71,9 +76,13 @@ const (
 )
 
 const (
-	taskIdle    = 20 * time.Minute
-	linkLife    = time.Hour
-	personIdle  = time.Hour
+	taskIdle   = 20 * time.Minute
+	linkLife   = time.Hour
+	personIdle = time.Hour
+	// restAfter is how long after its last use Chrome is put to sleep.
+	restAfter = 5 * time.Minute
+	// upLimit is how long a new task waits for Chrome, within what its first call may take.
+	upLimit     = 30 * time.Second
 	changeLimit = 40 * time.Second
 	// settleLimit bounds the wait for Claude's calls to end and for what is
 	// tidied before a cut, which goes ahead without them.
@@ -126,6 +135,9 @@ type Wheel struct {
 	touched   time.Time // the person's last touch
 	before    time.Time // the last use of the browser before this start
 	marked    time.Time // when a use was last noted for the next start
+	left      time.Time // when a page of the person's last disconnected
+	woken     time.Time
+	asleep    bool // Chrome was put to sleep and not woken since
 
 	task   string
 	called time.Time
@@ -159,10 +171,47 @@ func (w *Wheel) Start(ctx context.Context) error {
 	if err := w.hand.Claude(ctx, false); err != nil {
 		return err
 	}
-	if w.Holder() != wire.HolderClaude {
+	if w.Holder() == wire.HolderClaude {
+		if err := w.hand.Claude(ctx, true); err != nil {
+			return err
+		}
+	}
+	w.mu.Lock()
+	w.asleep = false // for all that is known
+	needed := w.holder != wire.HolderLocked && len(w.connected) > 0 || w.holder == wire.HolderClaude && w.alive()
+	w.mu.Unlock()
+	if !needed {
 		return nil
 	}
-	return w.hand.Claude(ctx, true)
+	return w.wake(ctx) // a hand that has restarted sleeps
+}
+
+// Wake has Chrome started for a page of the person's, unless the browser is locked.
+func (w *Wheel) Wake(ctx context.Context) error {
+	w.act.Lock()
+	defer w.act.Unlock()
+	if w.Holder() == wire.HolderLocked {
+		return nil
+	}
+	ctx, cancel := whole(ctx)
+	defer cancel()
+	return w.wake(ctx)
+}
+
+// wake starts Chrome if it sleeps, and does not wait until it is up. act is held.
+func (w *Wheel) wake(ctx context.Context) error {
+	w.mu.Lock()
+	w.asleep, w.woken = false, w.now()
+	w.mu.Unlock()
+	return w.hand.Wake(ctx)
+}
+
+// up is wake, and waits. act is held.
+func (w *Wheel) up(ctx context.Context) error {
+	if err := w.wake(ctx); err != nil {
+		return err
+	}
+	return w.hand.Up(ctx)
 }
 
 // Holder is who has control.
@@ -320,6 +369,11 @@ func (w *Wheel) Begin(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	up, stop := context.WithTimeout(ctx, upLimit)
+	defer stop()
+	if err := w.up(up); err != nil {
+		return "", err
+	}
 	if err := w.closeClean(ctx); err != nil {
 		return "", err
 	}
@@ -428,7 +482,8 @@ func (w *Wheel) Finish(ctx context.Context, task string) error {
 	return w.closeClean(ctx)
 }
 
-// Sweep ends a task left alone too long. The gate calls it every minute.
+// Sweep ends a task left alone too long, and puts Chrome to sleep once nobody has
+// used it for a while. The gate calls it every minute.
 func (w *Wheel) Sweep(ctx context.Context) error {
 	w.act.Lock()
 	defer w.act.Unlock()
@@ -440,13 +495,51 @@ func (w *Wheel) Sweep(ctx context.Context) error {
 	}
 	// While locked Claude cannot reach Chrome. Unlock closes the window.
 	ended = ended && w.holder == wire.HolderClaude
+	quiet := !w.asleep && w.quiet()
 	w.mu.Unlock()
-	if !ended {
-		return nil
-	}
 	ctx, cancel := whole(ctx)
 	defer cancel()
-	return w.closeClean(ctx)
+	switch {
+	case quiet:
+		return w.rest(ctx)
+	case ended:
+		return w.closeClean(ctx)
+	}
+	return nil
+}
+
+// quiet says that nobody uses the browser, nor did a while ago. Unlike Free it
+// leaves no time to come back to it: a sleep loses nothing, as an update could.
+// w.mu is held.
+func (w *Wheel) quiet() bool {
+	watched := len(w.connected) > 0 && w.holder != wire.HolderLocked
+	held := w.alive()
+	if w.holder == wire.HolderPerson {
+		held = w.now().Sub(w.touched) < personIdle
+	}
+	if w.moving != "" || watched || held {
+		return false
+	}
+	for _, used := range []time.Time{w.called, w.touched, w.before, w.left, w.woken} {
+		if w.now().Sub(used) < restAfter {
+			return false
+		}
+	}
+	return true
+}
+
+// rest puts Chrome to sleep. Whoever wants it meanwhile waits for act. act is held.
+func (w *Wheel) rest(ctx context.Context) error {
+	tidy, cancel := context.WithTimeout(ctx, w.settle)
+	defer cancel()
+	w.drive.Rest(tidy)
+	if err := w.hand.Sleep(ctx); err != nil {
+		return err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.asleep = true
+	return nil
 }
 
 // Ask makes the id of a link for the person, whom the task needs on a site, given
@@ -564,6 +657,7 @@ func (w *Wheel) Gone(page string) {
 	defer w.mu.Unlock()
 	if w.connected[page]--; w.connected[page] <= 0 {
 		delete(w.connected, page)
+		w.left = w.now()
 	}
 }
 
@@ -658,7 +752,7 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 }
 
 func (w *Wheel) open(ctx context.Context, o wire.OpenRequest) error {
-	if err := w.hand.Up(ctx); err != nil {
+	if err := w.up(ctx); err != nil {
 		return err
 	}
 	return w.hand.Open(ctx, o)
@@ -802,10 +896,10 @@ func (w *Wheel) Unlock(ctx context.Context) error {
 		return w.fail(err)
 	}
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	w.holder, w.moving, w.failed, w.touched = wire.HolderClaude, "", false, w.now()
 	w.signal()
-	return nil
+	w.mu.Unlock()
+	return w.wake(ctx) // the page that unlocked it is open
 }
 
 // Give hands control back to Claude, adding the sites View would name now.
@@ -898,7 +992,13 @@ func (w *Wheel) Free() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	// A task or a touch from before a restart of the gate is known by its time alone.
-	if w.moving != "" || w.now().Sub(w.touched) < personIdle || w.now().Sub(w.before) < taskIdle {
+	if w.moving != "" {
+		return false
+	}
+	if w.asleep {
+		return true // a restart loses nothing
+	}
+	if w.now().Sub(w.touched) < personIdle || w.now().Sub(w.before) < taskIdle {
 		return false
 	}
 	// A page left open holds off no longer than the person's last touch does.

@@ -778,6 +778,9 @@ func (d *Driver) SwitchTab(ctx context.Context, n int) (string, error) {
 	if err := d.activate(ctx, l, p); err != nil {
 		return "", err
 	}
+	if err := d.load(ctx, l, p); err != nil {
+		return "", err
+	}
 	return d.after(ctx, l, fill) // it may load only now
 }
 
@@ -791,7 +794,7 @@ func (d *Driver) CloseTab(ctx context.Context, n int) (string, error) {
 		return "", err
 	}
 	d.mu.Lock()
-	clean, open, opening := d.isClean(p.context), p.dialog, p.opening
+	clean, open, opening, empty := d.isClean(p.context), p.dialog, p.opening, p.empty
 	d.mu.Unlock()
 	switch {
 	case !clean && !d.others(l, p.id):
@@ -800,6 +803,9 @@ func (d *Driver) CloseTab(ctx context.Context, n int) (string, error) {
 		return "", errors.New("that tab does not answer: ask the person to close it")
 	case open != nil:
 		return "", errors.New("that tab shows a dialog: go to it with switch_tab and answer it first")
+	case empty:
+		d.closePage(ctx, l, p) // it has nothing to ask
+		return d.after(ctx, l, 0)
 	}
 	err = d.send(ctx, p, p.s.ClosePage)
 	if err != nil && !errors.Is(err, ErrDialog) && !errors.Is(err, cdp.ErrDetached) {
