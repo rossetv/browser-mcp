@@ -24,7 +24,7 @@ import (
 const Port = "3128"
 
 const (
-	homesEvery = 5 * time.Minute
+	homesEvery = time.Minute
 	homesRetry = 5 * time.Second // while a home has never been looked up
 	countEvery = time.Minute
 )
