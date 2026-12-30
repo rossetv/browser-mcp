@@ -98,7 +98,8 @@ async function open(t, search = '') {
   globalThis.viewers = []
   const root = { clientHeight: 655 }
   Object.assign(globalThis, {
-    document: { getElementById: el, createElement: tag => new El(tag), activeElement: null, documentElement: root, hidden: false, addEventListener: (type, run) => { seen.push(run) } },
+    document: { getElementById: el, createElement: tag => new El(tag), activeElement: null, documentElement: root, hidden: false, addEventListener: (type, run) => { seen.push(run) },
+      removeEventListener: (type, run) => { seen.splice(seen.indexOf(run), 1) } },
     window: {},
     location: { protocol: 'https:', host: 'harbourstays.example', pathname: '/', search },
     history: { replaceState: (_, __, url) => { location.search = url.slice(1) } },
@@ -748,3 +749,23 @@ test('a page that loses control while it is hidden has five minutes from when it
   pass(0)
   assert.equal(sockets[0].readyState, 3)
 })
+
+for (const [when, hidden] of [['hidden after it', false], ['hidden before it, with "Claude has control" just ahead of the answer', true]]) {
+  test(`"Handed back" stays on the screen of a page ${when}`, async t => {
+    const { sockets, socket, connect, state, hide, pass, el } = await open(t)
+    connect()
+    state()
+    el('give').fire('click')
+    if (hidden) {
+      hide(true)
+      state({ holder: 'claude', mine: false })
+    }
+    socket().onmessage({ data: JSON.stringify({ t: 'given' }) })
+    if (!hidden) hide(true)
+    for (let i = 0; i < 61; i++) pass(60_000)
+    hide(false)
+    assert.equal(el('back').hidden, false)
+    assert.equal(el('live').hidden, true)
+    assert.equal(sockets.length, 1)
+  })
+}

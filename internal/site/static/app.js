@@ -432,6 +432,8 @@ $('paste').addEventListener('click', async () => {
 $('ask').addEventListener('click', wake)
 
 function handedBack(address) {
+  document.removeEventListener('visibilitychange', away)
+  clearTimeout(leaving)
   link.end()
   unwatch()
   touch.cancel()
