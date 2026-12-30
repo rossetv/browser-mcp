@@ -161,6 +161,7 @@ type Driver struct {
 	lastRef   int         // never goes back, so that no number comes to mean another thing
 	tabs      map[string]*tab
 	lastTab   int      // nor does this
+	closes    int      // how many times Close has run
 	notes     []string // for the next Read
 
 	// Variables for the tests alone.
@@ -181,8 +182,10 @@ type tab struct {
 	// filled says Claude typed or chose something in it, and pressed that it
 	// pressed more than a link there, or that such a press opened it.
 	filled, pressed bool
-	// typed is the document Claude last typed or chose something in.
-	typed string
+	// typed is the document Claude last typed or chose something in, typedAt its
+	// address then, and typedIn how many times Close had run.
+	typed, typedAt string
+	typedIn        int
 	// unsure says these are of one of several at its address before Chrome was
 	// started again, and maybe not of this one.
 	unsure bool
@@ -239,7 +242,7 @@ func (d *Driver) use(p *page, fills bool) {
 	t := d.tabOf(p.id)
 	t.pressed, t.filled = true, t.filled || fills
 	if fills {
-		t.typed = t.loader
+		t.typed, t.typedAt, t.typedIn = t.loader, p.url, d.closes
 	}
 }
 
@@ -1665,6 +1668,7 @@ func (d *Driver) Close(ctx context.Context) (kept string, err error) {
 		// Also where something above failed, or they would fill the browser for good.
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		d.closes++
 		for _, t := range d.tabs {
 			t.earlier = true
 		}

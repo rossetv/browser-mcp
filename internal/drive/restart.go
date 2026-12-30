@@ -106,7 +106,9 @@ func (d *Driver) Rest(ctx context.Context) {
 }
 
 // Holds says that a tab still shows what Claude typed or chose in it. That goes
-// when Chrome ends, unlike the tab.
+// when Chrome ends, unlike the tab. A page that changed its address has moved on, as
+// from a search to what it found. A task begins and ends with a Close, so what was
+// typed before the last two is an earlier task's, and had its time then.
 func (d *Driver) Holds(ctx context.Context) bool {
 	ctx, done, err := d.begin(ctx)
 	if err == nil {
@@ -116,7 +118,7 @@ func (d *Driver) Holds(ctx context.Context) bool {
 	l := d.live()
 	var typed []string
 	for id, t := range d.tabs {
-		if t.typed != "" {
+		if t.typed != "" && t.typedIn >= d.closes-1 {
 			typed = append(typed, id)
 		}
 	}
@@ -135,7 +137,7 @@ func (d *Driver) Holds(ctx context.Context) bool {
 		f, err := d.document(ctx, p)
 		d.mu.Lock()
 		t := d.tabOf(id)
-		if err != nil || f.Loader == t.typed {
+		if err != nil || f.Loader == t.typed && f.URL == t.typedAt {
 			d.mu.Unlock()
 			return true
 		}

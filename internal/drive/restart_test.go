@@ -439,12 +439,28 @@ func TestWhatClaudeTypedIsHeldUntilItsPageIsLeft(t *testing.T) {
 	holds(true, "with Claude cut off")
 
 	r.ok(r.Open(r.ctx, r.here+"/next"))
-	holds(true, "another task beside it")
+	holds(true, "another page beside it")
 	r.ok(r.CloseTab(r.ctx, 1))
 	holds(false, "its tab closed")
 
-	page = r.ok(r.Open(r.ctx, form))
-	r.ok(r.Fill(r.ctx, []drive.Field{{Ref: r.ref(page, `textbox "Name"`), Value: "Sam"}}, false))
+	fill := func() {
+		t.Helper()
+		page := r.ok(r.Open(r.ctx, form))
+		r.ok(r.Fill(r.ctx, []drive.Field{{Ref: r.ref(page, `textbox "Name"`), Value: "Sam"}}, false))
+		holds(true, "a form filled in")
+	}
+	fill()
 	r.ok(r.Open(r.ctx, r.here+"/next"))
 	holds(false, "its page left for another")
+	fill()
+	r.onPage(r.tab(form), `function() { history.pushState(null, '', '/found?q=Sam') }`, nil)
+	holds(false, "what was searched for shown in the same page")
+
+	fill()
+	r.ends()
+	holds(true, "as its task ends")
+	r.ends() // the next begins
+	r.ok(r.Open(r.ctx, r.here+"/next"))
+	r.ends()
+	holds(false, "as a later task ends that typed nothing")
 }
