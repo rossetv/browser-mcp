@@ -569,11 +569,24 @@ def main():
     check("and Back is off there from the start", not any(s["page"] and s["page"]["url"] == sent and s["page"]["back"]
                                                           for s in extension.states), extension.states)
 
-    clean = devtools.call("Target.createBrowserContext")["browserContextId"]
-    devtools.call("Target.createTarget", url=SITE, browserContextId=clean, newWindow=True)
-    extension.wait("no page while a clean window is in front", lambda s: s["page"] is None and s["focused"] is None)
-    devtools.call("Target.disposeBrowserContext", browserContextId=clean)
-    extension.wait("the page again once it is gone", lambda s: s["page"] is not None)
+    def beside_clean_window(what):
+        clean = devtools.call("Target.createBrowserContext")["browserContextId"]
+        devtools.call("Target.createTarget", url=SITE, browserContextId=clean, newWindow=True)
+        extension.wait(what, lambda s: s["page"] is None and s["focused"] is None)
+        devtools.call("Target.disposeBrowserContext", browserContextId=clean)
+        extension.wait("the page again once it is gone", lambda s: s["page"] is not None)
+
+    beside_clean_window("no page while a clean window is in front")
+    worker = next(t for t in devtools.call("Target.getTargets")["targetInfos"] if t["type"] == "service_worker")["targetId"]
+    devtools.evaluate(worker, """(ask => {
+        let late = false
+        chrome.windows.onFocusChanged.addListener(() => { late = true; setTimeout(() => { late = false }, 100) })
+        chrome.windows.getLastFocused = async wanted => {
+            const window = await ask(wanted)
+            return { ...window, focused: window.focused || late }
+        }
+    })(chrome.windows.getLastFocused)""")
+    beside_clean_window("nor when Chrome calls the window behind focused for a moment longer")
 
     text = devtools.read("http://127.0.0.1:9222/json/version", ["refused", "Browser"])
     check("loopback goes to the proxy too", "refused by the stand-in" in text, text)
