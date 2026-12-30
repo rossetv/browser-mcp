@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +40,16 @@ func TestChromeGoesWithTheTestProcessThatIsKilled(t *testing.T) {
 	}
 	line, _ := bufio.NewReader(out).ReadString('\n')
 	fields := strings.Fields(line)
+	links, _ := filepath.Glob(filepath.Join(temp, "*", "SingletonSocket"))
+	if len(links) != 1 {
+		t.Errorf("the profile's links to a socket: %q", links)
+	}
+	var socket string
+	for _, link := range links {
+		if socket, err = os.Readlink(link); err != nil {
+			t.Error(err)
+		}
+	}
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
@@ -58,6 +69,9 @@ func TestChromeGoesWithTheTestProcessThatIsKilled(t *testing.T) {
 		}
 		left, _ := os.ReadDir(temp)
 		if err != nil && len(left) == 0 {
+			if _, err := os.Stat(filepath.Dir(socket)); err == nil {
+				t.Errorf("Chrome's folder for its socket is left: %s", filepath.Dir(socket))
+			}
 			return
 		}
 		if time.Now().After(end) {

@@ -23,11 +23,15 @@ const guard = `
 	"$@" &
 	chrome=$!
 	cat >/dev/null
+	# Chrome keeps its socket outside the profile, and leaves the folder of it.
+	socket=$(readlink "$dir/SingletonSocket")
 	kill "$chrome" 2>/dev/null
 	( sleep 10; kill -9 "$chrome" ) >/dev/null 2>&1 &
 	last=$!
 	wait "$chrome"
 	kill "$last" 2>/dev/null
+	held=${socket%/*}
+	case $held in */com.google.Chrome.*) rm -f "$held/SingletonSocket" "$held/SingletonCookie"; rmdir "$held" ;; esac 2>/dev/null
 	for i in 1 2 3 4 5 6 7 8 9 10; do rm -rf "$dir" 2>/dev/null && break; sleep 0.5; done
 `
 
