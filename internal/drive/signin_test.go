@@ -112,8 +112,10 @@ func TestNoWordsOfAPageHoldWhatSignsIn(t *testing.T) {
 	r.lacks(asked, "0Ab")
 }
 
+// The texts are long enough that work which grows with the square of the length
+// misses the limit, and short enough that the race detector leaves much of it spare.
 func TestALongTextIsGoneThroughOnce(t *testing.T) {
-	const long = 1 << 20
+	const long = 1 << 16
 	known := make([]string, 100_000)
 	for i := range known {
 		known[i] = strings.Repeat("a", 8+i%100) + strconv.Itoa(i)
@@ -126,6 +128,9 @@ func TestALongTextIsGoneThroughOnce(t *testing.T) {
 		`"a":`, `"code":"`, `\\`, "token ", "=\n", "login?a1b2c3d4=", "%", "aaaaaaaa ", "token:", "token: ", `"token":"`, "<token>a", `"token":"\\`, `\u0025`} {
 		texts[shape] = strings.Repeat(shape, long/len(shape))
 	}
+	// This one has the most to look ahead over: a name every other letter, and
+	// nothing that ends a value. It is longer, so that the square of it shows.
+	texts["a="] = strings.Repeat("a=", 4*long/2)
 	done := make(chan struct{})
 	go func() {
 		for shape, text := range texts {
@@ -155,13 +160,15 @@ func TestALongTextIsHiddenAsAShortOneIs(t *testing.T) {
 
 // It does not run beside others, whose memory would count.
 func TestAPageOfManyMegabytesTakesLittleMemoryMore(t *testing.T) {
-	const long, most = 10 << 20, 200 << 20
+	// long is what would show in memory if it were gone through at once. A text with
+	// spaces is gone through in parts and takes time by its length, so a part and a half do.
+	const long, parted, most = 4 << 20, 3 << 19, 150 << 20
 	defer debug.SetGCPercent(debug.SetGCPercent(20))
 	for name, text := range map[string]string{
 		"unbroken":           strings.Repeat("/", long),
-		"long pieces":        strings.Repeat(strings.Repeat("/", 1<<20-9)+" ", 10),
+		"long pieces":        strings.Repeat(strings.Repeat("/", 1<<19-9)+" ", parted>>19),
 		"names":              strings.Repeat("a:", long/2),
-		"names with a space": strings.Repeat("a: ", long/3),
+		"names with a space": strings.Repeat("a: ", parted/3),
 	} {
 		runtime.GC()
 		var is runtime.MemStats
