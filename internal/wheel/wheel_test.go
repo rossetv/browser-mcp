@@ -366,6 +366,24 @@ func TestThePageTaken(t *testing.T) {
 	}
 }
 
+func TestNobodyIsLedToThePageOfATaskThatEnded(t *testing.T) {
+	r := newRig(t)
+	r.begin()
+	r.f.url = "https://asked.example/"
+	r.k.pass(taskIdle)
+	r.f.fails["closeClean"], r.f.fails["restart"] = errNot, errNot
+	if err := r.Sweep(ctx); err == nil {
+		t.Fatal("the clean window was closed")
+	}
+	clear(r.f.fails)
+	r.f.took()
+	r.take("")
+	r.is(p)
+	if got := r.f.took(); slices.ContainsFunc(got, func(step string) bool { return step == "open "+r.f.url }) {
+		t.Errorf("steps = %q, want nothing opened", got)
+	}
+}
+
 func TestTypedAddressThatIsNotAWebPageTakesNothing(t *testing.T) {
 	for _, typed := range []string{"file:///etc/passwd", "javascript:alert(1)", "chrome://settings", "https://"} {
 		r := newRig(t)

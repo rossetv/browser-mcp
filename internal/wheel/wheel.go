@@ -606,7 +606,7 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 		w.mu.Unlock()
 		return nil
 	}
-	address, target, asked := w.link.url, w.link.target, w.link.asked
+	address, target, asked, ended := w.link.url, w.link.target, w.link.asked, w.task == ""
 	w.mu.Unlock()
 
 	if typed != "" {
@@ -618,7 +618,9 @@ func (w *Wheel) take(ctx context.Context, page, typed, ask string) error {
 	}
 	w.tidy(ctx, w.leave(wire.HolderPerson))
 	if typed == "" && !byLink {
-		address, target = w.claudes(ctx)
+		if !ended {
+			address, target = w.claudes(ctx)
+		}
 		w.mu.Lock()
 		if !w.linkLive() { // so no request of Claude's says what it needs
 			asked = asking(onScreen(address, nil), w.passed)
