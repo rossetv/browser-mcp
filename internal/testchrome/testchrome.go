@@ -56,9 +56,8 @@ func Start(flags ...string) (url string, stop func(), err error) {
 	if err != nil {
 		return "", nil, err
 	}
-	if err := nodump.Set(); err != nil {
-		return "", nil, err
-	}
+	// Where that is not allowed, a page that crashes may only take longer to end.
+	_ = nodump.Set()
 	dir, err := os.MkdirTemp("", "test-chrome-")
 	if err != nil {
 		return "", nil, err

@@ -125,7 +125,11 @@ wait
 		retry:     50 * time.Millisecond,
 		listening: func(a net.Addr) { addr <- a.String() },
 	}
-	limit := syscall.Rlimit{Max: 1}
+	var limit syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_CORE, &limit); err != nil {
+		t.Fatal(err)
+	}
+	limit.Cur = 0
 	if err := syscall.Setrlimit(syscall.RLIMIT_CORE, &limit); err != nil {
 		t.Fatal(err)
 	}
@@ -170,10 +174,15 @@ wait
 	if args != want {
 		t.Errorf("Chrome started with %q, want %q", args, want)
 	}
-	// What Chrome inherits: with any other, a crash may copy the person's pages to the machine's disk.
-	if err := syscall.Getrlimit(syscall.RLIMIT_CORE, &limit); err != nil || limit.Cur != 1 {
-		t.Errorf("Chrome started with a limit of %d on core dumps, want 1: %v", limit.Cur, err)
-	}
+	t.Run("with a limit that stops core dumps", func(t *testing.T) {
+		if limit.Max == 0 {
+			t.Skip("the hard limit on core dumps is 0 here, and only root may raise it to the 1 that is needed")
+		}
+		// What Chrome inherits: with any other, a crash may copy the person's pages to the machine's disk.
+		if err := syscall.Getrlimit(syscall.RLIMIT_CORE, &limit); err != nil || limit.Cur != 1 {
+			t.Errorf("the limit is %d, want 1: %v", limit.Cur, err)
+		}
+	})
 
 	if err := os.Remove(current); err != nil {
 		t.Fatal(err)
