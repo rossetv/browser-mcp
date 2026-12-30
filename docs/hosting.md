@@ -26,8 +26,10 @@ Do the steps in this order: what closes a door comes before what opens one. The 
 expression:
 
 ```text
-((http.host eq "browser.example.com" or starts_with(http.host, "browser.example.com:")) and starts_with(http.request.uri.path, "/mcp") and not ip.src in {160.79.104.0/21 153.61.208.0/20})
+starts_with(lower(http.host), "browser.example.com") and http.request.uri.path contains "mcp" and not (ip.src in {160.79.104.0/21 153.61.208.0/20})
 ```
+
+It looks for `mcp` anywhere in the path, as a web server behind Cloudflare may read `/%2Fmcp` as `/mcp` too.
 
 The two ranges are Anthropic's [outbound addresses](https://platform.claude.com/docs/en/api/ip-addresses#outbound-ip-addresses)
 on 2026-12-29: compare them with that page. Every Claude user shares them, so this rule comes on top of your sign-in and
