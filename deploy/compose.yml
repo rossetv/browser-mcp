@@ -22,7 +22,8 @@ x-health: &health
   start_period: 60s
   start_interval: 2s
 
-# Chrome's sandbox needs three system calls that Docker's own profile withholds.
+# Chrome's sandbox needs three system calls that Docker's own profile withholds. The same list lets a
+# container open unix, IPv4 and IPv6 sockets alone.
 x-sandbox: &sandbox [no-new-privileges:true, seccomp=./seccomp.json]
 
 x-proxy: &proxy http://egress:3128
