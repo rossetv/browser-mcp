@@ -3,10 +3,12 @@ const ANSWER = 4000   // ms the gate has to answer what is sent, or longer on a 
 const SLOWEST = 8     // characters a ms, the slowest a long text is expected to go
 
 // The connection for messages. It comes back by itself, and `hello` is always first on it.
+// `pause` lets it go until `resume`.
 // Each message has a running number, which the gate answers. What is sent while the connection is
 // down, or gets no answer, is never sent again: `lost` is told the kinds of what had none.
 export function createLink({ url, hello, receive, lost, Socket = WebSocket, later = setTimeout, stop = clearTimeout, now = () => performance.now() }) {
   let socket = null, silence = null, wait = FIRST, done = false
+  let paused = false, again = null
   let open = false, count = 0, drop = null
   let unanswered = [], overdue = null   // never what a message held, only its number, kind and time
   let trip = null                       // ms the slowest answer on this connection took
@@ -44,7 +46,7 @@ export function createLink({ url, hello, receive, lost, Socket = WebSocket, late
       mine.close()
       if (done) return
       lost(unanswered.map(message => message.t))
-      later(connect, wait)
+      again = later(connect, wait)
       wait = Math.min(wait * 2, LONGEST)
     }
     // The other end speaks at least every 10 s, so a long silence means nobody is there.
@@ -66,6 +68,14 @@ export function createLink({ url, hello, receive, lost, Socket = WebSocket, late
     mine.onclose = drop
     listen()
   }
+  function hush() {
+    open = false
+    stop(silence)
+    stop(overdue)
+    stop(again)
+    socket.onopen = socket.onmessage = socket.onclose = null
+    socket.close()
+  }
   connect()
 
   return {
@@ -74,10 +84,17 @@ export function createLink({ url, hello, receive, lost, Socket = WebSocket, late
     },
     end() {
       done = true
-      open = false
-      stop(silence)
-      stop(overdue)
-      socket.close()
+      hush()
+    },
+    pause() {
+      paused = true
+      hush()
+    },
+    resume() {
+      if (!paused || done) return
+      paused = false
+      wait = FIRST
+      connect()
     },
   }
 }

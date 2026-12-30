@@ -90,7 +90,7 @@ let clock = 0, instance = 0
 async function open(t, search = '') {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   clock = 10_000
-  const ids = {}, sockets = [], resized = []
+  const ids = {}, sockets = [], resized = [], seen = []
   const el = id => ids[id] ??= new El('div')
   Object.assign(el('stream'), { clientWidth: 390, clientHeight: 655 })
   el('app').clientHeight = 713
@@ -98,7 +98,7 @@ async function open(t, search = '') {
   globalThis.viewers = []
   const root = { clientHeight: 655 }
   Object.assign(globalThis, {
-    document: { getElementById: el, createElement: tag => new El(tag), activeElement: null, documentElement: root },
+    document: { getElementById: el, createElement: tag => new El(tag), activeElement: null, documentElement: root, hidden: false, addEventListener: (type, run) => { seen.push(run) } },
     window: {},
     location: { protocol: 'https:', host: 'harbourstays.example', pathname: '/', search },
     history: { replaceState: (_, __, url) => { location.search = url.slice(1) } },
@@ -133,6 +133,7 @@ async function open(t, search = '') {
   const add = value => type(input().value + value)
   const key = (k, more) => input().fire('keydown', { key: k, ...more })
   const sent = () => sockets.flatMap(s => s.sent).filter(m => m.t !== 'hello').map(({ n, ...m }) => m)
+  const hide = hidden => { document.hidden = hidden; seen.forEach(run => run()) }
   const resize = height => { el('stream').clientHeight = height; resized.forEach(run => run()) }
   // The window turned or reshaped: `above` is what stands over the picture.
   const turn = (width, height, above = 0) => {
@@ -157,7 +158,7 @@ async function open(t, search = '') {
   }
   connect()
   const submit = () => el('entry').fire('submit')
-  return { el, sockets, socket, connect, submit, state, input, type, add, key, sent, resize, turn, press, scroll, pass }
+  return { el, sockets, socket, connect, submit, state, input, type, add, key, sent, resize, turn, press, scroll, pass, hide }
 }
 
 const field = (more = {}) => ({ kind: 'text', code: false, id: 1, x: 40, y: 200, w: 200, h: 40, ...more })
@@ -704,4 +705,46 @@ test('the strips that give way to a keyboard do not reshape the screen', async t
   app.resize(124)
   app.pass(500)
   assert.equal(app.sent().length, before)
+})
+
+for (const [who, mine, minutes] of [['watching', { holder: 'claude', mine: false }, 5], ['in control', {}, 60]]) {
+  test(`a page hidden for ${minutes} minutes while ${who} lets go, and comes back when it is seen`, async t => {
+    const { sockets, connect, state, hide, pass, el } = await open(t)
+    connect()
+    state(mine)
+    const minute = () => {
+      for (let i = 0; i < 3; i++) {
+        if (sockets[0].readyState === 1) state(mine) // or the link would take the silence for a lost line
+        pass(20_000)
+      }
+    }
+    hide(true)
+    for (let i = 1; i < minutes; i++) minute()
+    hide(false)
+    hide(true)
+    for (let i = 1; i < minutes; i++) minute()
+    assert.equal(sockets[0].readyState, 1)
+    minute()
+    assert.equal(sockets[0].readyState, 3)
+    assert.ok(globalThis.viewers[0].disconnected)
+    minute()
+    assert.equal(sockets.length, 1)
+
+    hide(false)
+    assert.equal(sockets.length, 2)
+    connect()
+    state({ holder: 'locked', mine: false })
+    assert.equal(el('locked').hidden, false)
+  })
+}
+
+test('a page that loses control while it is hidden has five minutes from when it was hidden', async t => {
+  const { sockets, connect, state, hide, pass } = await open(t)
+  connect()
+  state()
+  hide(true)
+  for (let i = 0; i < 30; i++) { pass(20_000); state() }
+  state({ holder: 'claude', mine: false })
+  pass(0)
+  assert.equal(sockets[0].readyState, 3)
 })
