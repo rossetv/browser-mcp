@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"regexp"
 	"strconv"
 	"sync"
 	"testing"
@@ -106,80 +107,68 @@ func TestNoPageIsNamedOnceChromeIsGone(t *testing.T) {
 	r.has(r.ok(r.Read(r.ctx, 1)), "Window: clean", "The next page")
 }
 
-func TestACleanWindowThatWentWithChromeIsSaidOnce(t *testing.T) {
-	r := newRig(t)
-	d := r.throughDoor()
-	for _, act := range []struct {
-		name string
-		run  func(ref int) (string, error)
-	}{
-		{"read", func(int) (string, error) { return r.Read(r.ctx, 1) }},
-		{"click", func(ref int) (string, error) { return r.Click(r.ctx, ref) }},
-		{"picture", func(int) (string, error) { _, err := r.Picture(r.ctx); return "", err }},
-	} {
-		t.Run(act.name, func(t *testing.T) {
-			r.t = t
-			r.allow()
-			page := r.ok(r.Open(r.ctx, r.here+"/form?password=hunter3"))
-			r.restart(d, r.here+"/opens", r.here+"/next")
-			r.allow("127.0.0.1")
-			got, err := act.run(r.ref(page, `button "Send"`))
-			if err == nil {
-				t.Fatalf("not a word of it:\n%s", got)
-			}
-			// An address without its secret would lead elsewhere.
-			r.has(err.Error(), "started again", "clean window is gone", "Open its address again with open_page")
-			r.lacks(err.Error(), "hunter3", "[hidden]", "Opens")
-			if address, _ := r.Where(); address != "" {
-				t.Errorf("Where = %q", address)
-			}
-			// What is read after it is what the person sees.
-			got = r.ok(r.Read(r.ctx, 1))
-			r.lacks(got, "started again")
-			r.shows(got, "Next")
-		})
+// anew checks that an act did nothing but tell of a new start of Chrome, and gives the tabs it lists.
+func (r *rig) anew(err error) string {
+	r.t.Helper()
+	var restarted *drive.Restarted
+	if !errors.As(err, &restarted) {
+		r.t.Fatalf("not a word of it: %v", err)
 	}
-	r.t = t
-
-	r.allow()
-	r.ok(r.Open(r.ctx, r.here+"/form"))
-	r.restart(d)
-	got := r.ok(r.Open(r.ctx, r.here+"/next"))
-	r.has(got, "started again", "clean window is gone", "The next page")
-	r.lacks(got, "Nothing was done")
+	r.has(err.Error(), "started again", "look what came of it", "Nothing was done now", "open_page", "switch_tab")
+	if address, _ := r.Where(); address != "" {
+		r.t.Errorf("in a tab: %q", address)
+	}
+	return restarted.Tabs
 }
 
-func TestATabThatCameBackIsGoneOnIn(t *testing.T) {
+func TestAfterANewStartClaudeIsToldAndInNoTabUntilItPicksOne(t *testing.T) {
 	r := newRig(t)
 	d := r.throughDoor()
-	form := r.here + "/form"
-	page := r.ok(r.Open(r.ctx, form))
-	fields := []drive.Field{{Ref: r.ref(page, `textbox "Name"`), Value: "Sam"}}
-	r.ok(r.Fill(r.ctx, fields, false))
-	r.restart(d, r.here+"/opens", form, r.here+"/next")
-	got := r.ok(r.Read(r.ctx, 1))
-	r.has(got, "started again", "came back", "may be gone", "look what came of that", "Address: "+strconv.Quote(form), "(shown), signed-in, filled in")
-	r.lacks(got, "clean window")
-	var seen string
-	r.onPage(r.tab(form), `function() { return this.visibilityState }`, &seen)
-	if address, _ := r.Where(); address != form || seen != "visible" {
-		t.Errorf("Where = %q, and the tab is %s", address, seen)
-	}
-	r.lacks(r.ok(r.Read(r.ctx, 1)), "started again")
+	form := r.here + "/form?password=hunter3"
+	for name, act := range map[string]func(ref int) (string, error){
+		"read":    func(int) (string, error) { return r.Read(r.ctx, 1) },
+		"open":    func(int) (string, error) { return r.Open(r.ctx, r.here+"/opens") },
+		"click":   func(ref int) (string, error) { return r.Click(r.ctx, ref) },
+		"press":   func(int) (string, error) { return r.Press(r.ctx, "Enter") },
+		"switch":  func(int) (string, error) { return r.SwitchTab(r.ctx, 1) },
+		"close":   func(int) (string, error) { return r.CloseTab(r.ctx, 1) },
+		"picture": func(int) (string, error) { _, err := r.Picture(r.ctx); return "", err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func(was *testing.T) { r.t = was }(r.t)
+			r.t = t
+			page := r.ok(r.Open(r.ctx, form))
+			// The one it was in is there again, and tells nothing of itself.
+			r.restart(d, form, r.here+"/next")
+			_, err := act(r.ref(page, `button "Send"`))
+			list := r.anew(err)
+			r.has(list, `: "Next"`)
+			r.lacks(list+err.Error(), "(shown)", "hunter3", "came back", "/form", `"Opens"`)
 
-	// An act waits until the page was read again.
-	r.restart(d, form)
-	_, err := r.Fill(r.ctx, fields, false)
-	if err == nil {
-		t.Fatal("a field of the page that is gone was filled")
+			for name, act := range map[string]func() (string, error){
+				"read":   func() (string, error) { return r.Read(r.ctx, 1) },
+				"press":  func() (string, error) { return r.Press(r.ctx, "Enter") },
+				"close":  func() (string, error) { return r.CloseTab(r.ctx, 1) },
+				"scroll": func() (string, error) { return r.Scroll(r.ctx, 0, "down") },
+			} {
+				if _, err := act(); r.anew(err) != list {
+					t.Errorf("%s in no tab", name)
+				}
+			}
+			n, _ := strconv.Atoi(regexp.MustCompile(`Tab (\d+), .*: "Next"`).FindStringSubmatch(list)[1])
+			r.shows(r.ok(r.SwitchTab(r.ctx, n)), "Next")
+			r.lacks(r.ok(r.Read(r.ctx, 1)), "started again")
+		})
 	}
-	r.has(err.Error(), "started again", "came back", "look what came of that", "read_page")
 
-	r.restart(d, r.here+"/next")
-	if _, err = r.Read(r.ctx, 1); err == nil {
-		t.Fatal("another tab was given as the page")
-	}
-	r.has(err.Error(), "started again", "did not come back", "look what came of that", form)
+	r.allow()
+	r.ok(r.Open(r.ctx, form))
+	r.restart(d)
+	_, err := r.Open(r.ctx, r.here+"/next")
+	r.lacks(r.anew(err), "Tab")
+	got := r.ok(r.Open(r.ctx, r.here+"/next"))
+	r.has(got, "Window: clean", "The next page")
+	r.lacks(got, "started again")
 }
 
 func TestANewTaskLostNothing(t *testing.T) {
@@ -249,7 +238,7 @@ func TestThePageOfACleanWindowIsForgottenWithItAndNoOther(t *testing.T) {
 		"clean, then a new start":       {restart: func(r *rig, d *door) { r.restart(d) }},
 		"clean, a new start, then seen": {restart: func(r *rig, d *door) { r.restart(d); _ = r.Resume(r.ctx) }},
 		"signed in":                     {added: []string{"127.0.0.1"}, kept: true},
-		"signed in, then a new start":   {added: []string{"127.0.0.1"}, restart: func(r *rig, d *door) { r.restart(d) }, kept: true},
+		"signed in, then a new start":   {added: []string{"127.0.0.1"}, restart: func(r *rig, d *door) { r.restart(d) }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
@@ -288,98 +277,47 @@ func TestThePageOfACleanWindowIsForgottenWithItAndNoOther(t *testing.T) {
 	}
 }
 
-func TestALinkAfterANewStartLeadsToThePageClaudeWasOn(t *testing.T) {
+func TestALinkAfterANewStartLeadsToThePageThatDidNotComeBack(t *testing.T) {
 	r := newRig(t)
 	d := r.throughDoor()
-	r.allow()
-	form := r.here + "/form?password=hunter3"
-	r.ok(r.Open(r.ctx, form))
-	r.restart(d, r.here+"/next")
-	leads := func(address, target string) {
+	form := r.here + "/form"
+	leads := func(address string) {
 		t.Helper()
-		if got, id, err := r.Tab(r.ctx); got != address || id != target || err != nil {
-			t.Errorf("Tab = %q, %q, %v, want %q, %q", got, id, err, address, target)
+		if got, id, err := r.Tab(r.ctx); got != address || id != "" || err != nil {
+			t.Errorf("Tab = %q, %q, %v, want %q", got, id, err, address)
 		}
 	}
-	leads(form, "") // the person may take control before anything is told
-	var restarted *drive.Restarted
-	if err := r.Resume(r.ctx); !errors.As(err, &restarted) {
-		t.Fatalf("Resume: %v", err)
-	}
-	r.has(restarted.ForLink(), "clean window is gone", "look what came of that", "The link opens the page you were on")
-	r.lacks(restarted.ForLink(), "Nothing was done", "hunter3")
-	if err := r.Resume(r.ctx); err != nil {
-		t.Errorf("said again: %v", err)
-	}
-	leads(form, "")
-	r.allow("127.0.0.1")
-	r.has(r.ok(r.Read(r.ctx, 1)), "The next page")
-	leads(r.here+"/next", r.tab(r.here+"/next"))
-
-	r.restart(d, r.here+"/opens", r.here+"/next")
-	if err := r.Resume(r.ctx); !errors.As(err, &restarted) {
-		t.Fatalf("Resume: %v", err)
-	}
-	r.has(restarted.ForLink(), "came back", "look what came of that")
-	leads(r.here+"/next", r.tab(r.here+"/next"))
-}
-
-func TestATabLikeTheOneOfTheCleanWindowIsNotIt(t *testing.T) {
-	r := newRig(t)
-	d := r.throughDoor()
-	r.allow()
-	r.ok(r.Open(r.ctx, r.here+"/next"))
-	r.restart(d, r.here+"/next")
-	r.allow("127.0.0.1")
-	_, err := r.Read(r.ctx, 1)
-	if err == nil {
-		t.Fatal("not a word of it")
-	}
-	r.has(err.Error(), "clean window is gone")
-	r.lacks(err.Error(), "came back", "come back")
-}
-
-func TestATabThatComesBackLateIsWaitedFor(t *testing.T) {
-	r := newRig(t)
-	d := r.throughDoor()
-	r.ok(r.Open(r.ctx, r.here+"/form"))
-	r.restart(d)
-	var late sync.Once
-	r.SetClock(time.Now, func(time.Duration) { late.Do(func() { r.brings(r.here + "/form") }) })
-	r.has(r.ok(r.Read(r.ctx, 1)), "came back", "Address: "+strconv.Quote(r.here+"/form"))
-}
-
-func TestOfTabsAtOneAddressTheOneInFrontIsGoneOnIn(t *testing.T) {
-	r := newRig(t)
-	d := r.throughDoor()
-	next := r.here + "/next"
-	for i := range 2 {
-		r.ok(r.Open(r.ctx, next))
-		d.close()
-		empty(t, r.url)
-		ids := r.brings(next, next)
-		p := r.person()
-		if err := p.Browser().ActivateTarget(r.ctx, ids[i]); err != nil {
-			t.Fatal(err)
+	for _, x := range []struct {
+		added []string
+		to    string
+	}{{nil, form}, {[]string{"127.0.0.1"}, ""}} { // Chrome itself brings back the other
+		r.allow(x.added...)
+		r.ok(r.Open(r.ctx, form))
+		r.restart(d, form, r.here+"/next")
+		leads(x.to) // the person may take control before anything is told
+		r.anew(r.Resume(r.ctx))
+		if err := r.Resume(r.ctx); err != nil {
+			t.Errorf("said again: %v", err)
 		}
-		p.Close()
-		d.open()
-		r.has(r.ok(r.Read(r.ctx, 1)), "came back")
-		if _, target, err := r.Tab(r.ctx); target != ids[i] || err != nil {
-			t.Errorf("gone on in %q, %v, want %q", target, err, ids[i])
-		}
+		leads(x.to)
 	}
 }
 
-func TestATabOfThePersonStaysTheirsWhenChromeIsStartedAgain(t *testing.T) {
+func TestWhatSomebodyDidInATabIsKnownWhenChromeIsStartedAgain(t *testing.T) {
 	r := newRig(t)
 	d := r.throughDoor()
-	next, opens := r.here+"/next", r.here+"/opens"
-	r.ok(r.Open(r.ctx, r.here+"/form"))
+	next, opens, form := r.here+"/next", r.here+"/opens", r.here+"/form"
+	r.ok(r.Open(r.ctx, form))
 	r.theirs(next, opens, next)
 	r.restart(d, opens, r.here+"/home", next)
-	got := r.ok(r.Read(r.ctx, 1))
-	r.has(got, `the person's: "Opens"`, `the person's: "Next"`, `left from before: "Home"`)
+	_, err := r.Read(r.ctx, 1)
+	r.has(r.anew(err), `the person's: "Opens"`, `the person's: "Next"`, `left from before: "Home"`)
+
+	page := r.ok(r.Open(r.ctx, form))
+	r.ok(r.Fill(r.ctx, []drive.Field{{Ref: r.ref(page, `textbox "Name"`), Value: "Sam"}}, false))
+	r.restart(d, form)
+	_, err = r.Read(r.ctx, 1)
+	r.has(r.anew(err), `signed-in, filled in: "Form"`)
 }
 
 func TestTheTabThatIsReadIsInFront(t *testing.T) {

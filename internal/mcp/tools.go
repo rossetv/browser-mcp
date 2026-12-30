@@ -267,7 +267,7 @@ func (s *server) ask(ctx context.Context, in askIn) *sdk.CallToolResult {
 	if err != nil {
 		res := s.refused(err, in.Task)
 		if restarted != nil {
-			res.Content = append(res.Content, &sdk.TextContent{Text: restarted.Gone})
+			res.Content = append(res.Content, &sdk.TextContent{Text: drive.Again})
 		}
 		return res
 	}
@@ -277,7 +277,7 @@ func (s *server) ask(ctx context.Context, in askIn) *sdk.CallToolResult {
 	address := s.link + "?ask=" + url.QueryEscape(id)
 	said := ""
 	if restarted != nil {
-		said = restarted.ForLink() + "\n"
+		said = drive.Again + "\n"
 	}
 	return say(said + "Write this link in the chat, exactly:\n" + address + "\n" +
 		"With it, tell the person what the page needs from them, for example: \"Open this link on your phone, " +

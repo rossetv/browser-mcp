@@ -556,13 +556,13 @@ func TestALinkIsGivenWithWhatWentWhenChromeWasStartedAgain(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	args := map[string]any{"task": r.open(), "site": "harbourstays.example"}
-	r.browser.lost = &drive.Restarted{Gone: "The clean window is gone."}
-	if a := r.call("ask_person", map[string]any{"task": args["task"], "site": "nowhere"}); !a.failed || !strings.Contains(a.text, "The clean window is gone.") {
+	r.browser.lost = &drive.Restarted{}
+	if a := r.call("ask_person", map[string]any{"task": args["task"], "site": "nowhere"}); !a.failed || !strings.Contains(a.text, "clean window is gone") {
 		t.Errorf("lost with a link that was refused: %+v", a)
 	}
-	r.browser.lost = &drive.Restarted{Gone: "The clean window is gone."}
+	r.browser.lost = &drive.Restarted{}
 	a := r.call("ask_person", args)
-	if link(t, a); a.failed || !strings.Contains(a.text, "The clean window is gone.") {
+	if link(t, a); a.failed || !strings.Contains(a.text, "clean window is gone") {
 		t.Errorf("%+v", a)
 	}
 	if a := r.call("ask_person", args); strings.Contains(a.text, "clean window") {
@@ -571,6 +571,17 @@ func TestALinkIsGivenWithWhatWentWhenChromeWasStartedAgain(t *testing.T) {
 	r.browser.lost = drive.ErrStarting
 	if a := r.call("ask_person", args); !a.failed || strings.Contains(a.text, "?ask=") {
 		t.Errorf("a link to no page: %+v", a)
+	}
+}
+
+func TestTheTabsToPickFromAreGivenWhenChromeWasStartedAgain(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	task := r.open()
+	r.browser.fail = &drive.Restarted{Tabs: `Tab 3, signed-in: "Till"`}
+	a := r.call("read_page", map[string]any{"task": task})
+	if !a.failed || !strings.Contains(a.text, "started again") || !strings.Contains(a.text, `Tab 3, signed-in: "Till"`) {
+		t.Errorf("%+v", a)
 	}
 }
 

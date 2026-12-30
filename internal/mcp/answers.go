@@ -125,7 +125,11 @@ func (s *server) failed(err error) *sdk.CallToolResult {
 		return problem("sent", "It was sent to the page and most likely done, but the page could not be read after it. Do not do it again: "+
 			"call read_page to see what came of it.")
 	case errors.As(err, &restarted):
-		return problem("restarted", restarted.Error())
+		res := problem("restarted", restarted.Error())
+		if restarted.Tabs != "" {
+			res.Content = append(res.Content, &sdk.TextContent{Text: restarted.Tabs})
+		}
+		return res
 	case errors.Is(err, context.DeadlineExceeded):
 		return problem("too-slow", "That took too long. Call read_page to see where the page is now.")
 	case errors.Is(err, drive.ErrStarting), errors.Is(err, cdp.ErrClosed):

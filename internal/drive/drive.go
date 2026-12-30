@@ -975,7 +975,7 @@ func (d *Driver) roomForOne(ctx context.Context, l *link, web []cdp.TargetInfo) 
 	if over > len(spare) {
 		return fmt.Errorf("%d tabs are open, and the browser has memory for %d. The person had control of them in this task, or you "+
 			"filled in or pressed something there, so none was closed by itself. Close one with close_tab, where it is the "+
-			"person's or filled in once they agree, and open the address again.\n%s", len(web), maxTabs, d.list(l, web, ""))
+			"person's or filled in once they agree, and open the address again.\n%s", len(web), maxTabs, d.list(ctx, l, web, ""))
 	}
 	return d.closeSpare(ctx, l, spare[:over])
 }
@@ -1126,16 +1126,13 @@ func (d *Driver) pick(ctx context.Context, l *link) (*page, error) {
 	if pick == "" && len(web) > 0 {
 		pick = web[0].TargetID
 	}
-	if len(web) > 1 {
-		pick = cmp.Or(d.front(ctx, l, web), pick)
-	}
 	if pick == "" {
 		if pick, err = d.newTab(ctx, l, "", false); err != nil {
 			return nil, err
 		}
 	}
 	d.mu.Lock()
-	d.current, d.lost = pick, nil
+	d.current = pick
 	d.mu.Unlock()
 	return d.pageOf(ctx, l, pick)
 }
@@ -1370,8 +1367,9 @@ func (d *Driver) Opened(target string) bool {
 
 // Tab is the address of the page Claude is on, and the target id of its tab,
 // which is "" in the clean window: that is no tab for the person. After a new
-// start of Chrome it is the address of the page that went. It waits only
-// where the connection was cut since, and must be made again to know.
+// start of Chrome it is the address of the page that went with the clean window,
+// or none: any other came back by itself. It waits only where the connection was
+// cut since, and must be made again to know.
 func (d *Driver) Tab(ctx context.Context) (address, target string, err error) {
 	d.mu.Lock()
 	cut := (d.current != "" || d.lost != nil) && d.live() == nil
@@ -1489,7 +1487,7 @@ func (d *Driver) disposeClean(ctx context.Context) error {
 			d.current = ""
 		}
 	}
-	if d.lost != nil && d.lost.inClean {
+	if d.lost != nil && d.lost.address != "" {
 		d.lost = nil
 	}
 	d.mu.Unlock()
@@ -1585,7 +1583,7 @@ func (d *Driver) Close(ctx context.Context) (kept string, err error) {
 		free = slices.DeleteFunc(free, func(t cdp.TargetInfo) bool { return t.TargetID == shown.id })
 	}
 	d.mu.Unlock()
-	kept = d.list(l, stay, "")
+	kept = d.list(ctx, l, stay, "")
 	if err := d.closeTabs(ctx, l, free); err != nil {
 		return "", err
 	}

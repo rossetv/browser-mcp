@@ -1,11 +1,9 @@
 package drive
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"slices"
-	"time"
 
 	"browser-mcp/internal/cdp"
 )
@@ -13,42 +11,25 @@ import (
 // ErrStarting is for a Chrome that is not there yet.
 var ErrStarting = errors.New("the browser is starting")
 
-// Restarted is told once, to the first act of a task after Chrome was started
-// again under it. That act did nothing.
+// Restarted is told in place of an act after Chrome was started again under the task,
+// until Claude has picked a tab or opened a page.
 type Restarted struct {
-	// back says that the tab Claude was in came back.
-	back bool
-	// Gone says what is lost with the Chrome of before.
-	Gone string
-	// linked says that a link for the person leads to that page all the same.
-	linked bool
-	// again is how to go on where it did not.
-	again string
+	Tabs string // those there are now, one on a line
 }
 
-// ForLink says it beside a link for the person, which goes to the page Claude was on.
-func (r *Restarted) ForLink() string {
-	if !r.linked {
-		return r.Gone
-	}
-	return r.Gone + " The link opens the page you were on."
-}
+// Again is what a new start of Chrome means, whatever came back.
+const Again = "The browser was started again: any clean window is gone, and what was typed or chosen may be. " +
+	"If you sent anything, look what came of it before you send it again, as in the site's own list of orders, bookings or messages."
 
 func (r *Restarted) Error() string {
-	if r.back {
-		return r.Gone + " Nothing was done now: call read_page to see the page before you go on."
-	}
-	return r.Gone + " Nothing was done now. " + r.again
+	return Again + " Nothing was done now, and you are in no tab: " +
+		"open a page with open_page, or go on in one that is open with switch_tab."
 }
 
-// lost is the page Claude was on in a Chrome that is gone. It is kept until Claude
-// is on another.
+// lost is that Chrome was started again and Claude is in no tab since.
 type lost struct {
-	address string // "" for one that cannot be opened
-	told    string // address, "" too for one with a secret in it
-	inClean bool   // it was in the clean window
-	clean   bool   // there was a clean window
-	said    bool   // Claude was told
+	address string // of a page of the clean window, which alone does not come back
+	told    bool
 }
 
 // losing notes what the task lost, if Chrome was started again since the last
@@ -61,7 +42,6 @@ func (d *Driver) losing(ctx context.Context, was, l *link) error {
 	if err != nil {
 		return err
 	}
-	veil := d.veil() // now, as what is known of a tab goes with it
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if slices.ContainsFunc(targets, func(t cdp.TargetInfo) bool { return was.pages[t.TargetID] != nil }) {
@@ -72,13 +52,9 @@ func (d *Driver) losing(ctx context.Context, was, l *link) error {
 	if p == nil {
 		return nil
 	}
-	gone := &lost{inClean: d.isClean(p.context), clean: d.clean != ""}
-	if isWeb(p.url) {
-		gone.address, gone.told = p.url, veil.whole(p.url)
-	}
-	d.current, d.lost = "", nil
-	if gone.address != "" || gone.clean {
-		d.lost = gone
+	d.current, d.lost = "", &lost{}
+	if d.isClean(p.context) && isWeb(p.url) {
+		d.lost.address = p.url
 	}
 	return nil
 }
@@ -107,90 +83,30 @@ func (d *Driver) keep(was *link) {
 func (d *Driver) Resume(ctx context.Context) error {
 	ctx, done := d.begin(ctx)
 	defer done()
-	_, err := d.resume(ctx)
+	_, err := d.resume(ctx, true)
 	return err
 }
 
-// resume is connected for an act of the task at hand. After a new start of
-// Chrome it goes to the tab Claude was in, if that came back, and gives a
-// Restarted beside the link.
-func (d *Driver) resume(ctx context.Context) (*link, error) {
+// resume is connected for an act of the task at hand, or gives a Restarted. Which of
+// the tabs is Claude's then nothing tells, so once told it may only pick one.
+func (d *Driver) resume(ctx context.Context, picks bool) (*link, error) {
 	l, err := d.connected(ctx)
 	if err != nil {
 		return nil, err
 	}
 	d.mu.Lock()
-	gone := d.lost
+	goOn := d.lost == nil || d.lost.told && picks
 	d.mu.Unlock()
-	if gone == nil || gone.said {
+	if goOn {
 		return l, nil
 	}
-	said, back := "The browser was started again.", ""
-	if gone.clean {
-		said += " The clean window is gone, and what was filled in there."
+	web, err := d.web(ctx, l)
+	if err != nil {
+		return nil, err
 	}
-	if !gone.inClean && gone.address != "" {
-		if back, err = d.cameBack(ctx, l, gone.address); err != nil {
-			return nil, err
-		}
-		if back != "" {
-			said += " The tab you were in came back, but what was typed or chosen there may be gone."
-		} else {
-			said += " The tab you were in did not come back."
-		}
-	}
-	// Always, as the tab may have come back to a form that was sent already.
-	said += " If something was sent from the page you were on, look what came of that before you send it again."
+	tabs := d.list(ctx, l, web, "")
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	gone.said, d.current = true, back
-	return l, &Restarted{back: back != "", Gone: said, linked: gone.address != "", again: openAgain(gone.told) + " with open_page."}
-}
-
-// cameBack finds the tab that Chrome brought back for the one at an address, of
-// several the one in front. "" is for none.
-func (d *Driver) cameBack(ctx context.Context, l *link, address string) (string, error) {
-	const looks = 20
-	for look := 1; ; look++ {
-		web, err := d.web(ctx, l)
-		if err != nil {
-			return "", err
-		}
-		there := slices.DeleteFunc(web, func(t cdp.TargetInfo) bool { return t.URL != address })
-		if len(there) > 1 {
-			return cmp.Or(d.front(ctx, l, there), there[0].TargetID), nil
-		}
-		if len(there) == 1 {
-			return there[0].TargetID, nil
-		}
-		// Chrome answers before it has brought back every tab.
-		if look == looks {
-			return "", nil
-		}
-		if err := d.wait(ctx, 100*time.Millisecond); err != nil {
-			return "", err
-		}
-	}
-}
-
-// front is the signed-in tab that is on the screen, "" where none says so.
-func (d *Driver) front(ctx context.Context, l *link, web []cdp.TargetInfo) string {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	for _, t := range web {
-		d.mu.Lock()
-		p, clean := l.pages[t.TargetID], d.isClean(t.BrowserContextID)
-		d.mu.Unlock()
-		if p == nil || clean {
-			continue
-		}
-		var visible bool
-		short, stop := context.WithTimeout(ctx, 500*time.Millisecond)
-		err := d.onDocument(short, p, `function() { return this.visibilityState === 'visible' }`, &visible)
-		stop()
-		if err == nil && visible {
-			return t.TargetID
-		}
-	}
-	return ""
+	d.lost.told = true
+	return nil, &Restarted{tabs}
 }
