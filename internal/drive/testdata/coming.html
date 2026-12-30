@@ -1,0 +1,5 @@
+<!doctype html><title>Coming</title>
+<p id="out">Loading your results...</p>
+<script>
+	addEventListener('load', () => fetch('/when').then(() => { out.textContent = 'forty rooms found, from the first of March to the last' }))
+</script>

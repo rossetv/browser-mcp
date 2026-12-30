@@ -1,0 +1,33 @@
+<!doctype html><title>Ordinary</title>
+<style>
+	section > * { margin: 6px }
+	.clipped { position: absolute; width: 1px; height: 1px; margin: -1px; clip: rect(0 0 0 0); overflow: hidden }
+	.styled { position: relative; display: inline-block; width: 200px; height: 30px }
+	.styled > .face { position: absolute; inset: 0; background: #ddd }
+	.styled > .unseen { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0 }
+	.card { position: relative; width: 300px; height: 90px; border: 1px solid; display: block }
+	.stretched::after { content: ''; position: absolute; inset: 0 }
+	#mover { position: relative; left: 0 }
+	#mover.moved { left: 240px; transition: left 1.5s linear }
+</style>
+<p id="out">nothing yet</p>
+<section>
+<label class="styled"><input type="checkbox" onclick="say('breakfast')"><span class="face">Breakfast</span></label>
+<div><input type="checkbox" class="clipped" id="parking" onclick="say('parking')"><label for="parking">Parking</label></div>
+<div class="styled"><span class="face">Sauna</span><input type="checkbox" class="unseen" aria-label="Sauna" onclick="say('sauna')"></div>
+<button onclick="say('heart')" aria-label="Save"><svg width="40" height="40"><circle cx="20" cy="20" r="20"/></svg></button>
+<x-button onclick="say('component')">Component</x-button>
+<div class="card"><h4>Harbour room</h4><a class="stretched" href="#" onclick="say('stretched'); return false">See the room</a></div>
+<div><input type="checkbox" class="clipped" id="terms" onclick="say('terms')"><label for="terms">I agree to all <a href="/next">of the long terms of this house</a> today</label></div>
+<div class="card" tabindex="0" role="button" aria-label="Whole card" onclick="say('card')"><button style="position:absolute;left:100px;top:25px;width:100px;height:40px" onclick="say('nested'); event.stopPropagation()">Pay in card</button></div>
+<div class="styled" onclick="document.getElementById('town').focus()"><input id="town" aria-label="Town" oninput="say('town ' + this.value)" style="width:180px"><span class="face">Where to?</span></div>
+<p><a href="#" onclick="say('wrapped'); return false">A link of so many words that it cannot do anything but go on over the end of the line that it starts on, and so it has two boxes</a></p>
+</section>
+<div style="height:50px"><button id="mover" onclick="say('mover')">Mover</button></div>
+<button onclick="mover.className = 'moved'">Slide</button>
+<script>
+	function say(what) { out.textContent = 'pressed ' + what }
+	customElements.define('x-button', class extends HTMLElement {
+		connectedCallback() { this.attachShadow({ mode: 'open' }).innerHTML = '<button><slot></slot></button>' }
+	})
+</script>

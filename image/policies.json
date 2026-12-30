@@ -1,0 +1,23 @@
+{
+  "ProxySettings": {
+    "ProxyMode": "fixed_servers",
+    "ProxyServer": "http://egress:3128",
+    "ProxyBypassList": "<-loopback>"
+  },
+  "QuicAllowed": false,
+  "WebRtcIPHandling": "disable_non_proxied_udp",
+  "DnsOverHttpsMode": "off",
+  "URLBlocklist": ["file://*", "chrome://*", "view-source:*", "devtools://*"],
+  "URLAllowlist": ["chrome://newtab", "chrome://new-tab-page"],
+  "DownloadRestrictions": 3,
+  "AllowFileSelectionDialogs": false,
+  "PasswordManagerEnabled": false,
+  "SyncDisabled": true,
+  "BrowserSignin": 0,
+  "ExtensionInstallBlocklist": ["*"],
+  "ExtensionInstallAllowlist": ["@ID@"],
+  "SSLErrorOverrideAllowed": false,
+  "RestoreOnStartup": 1,
+  "HttpsUpgradesEnabled": false,
+  "HttpsOnlyMode": "disallowed"
+}

@@ -1,0 +1,5 @@
+<!doctype html><title>Worker</title>
+<script>
+	navigator.serviceWorker.register('/sw.js')
+	navigator.serviceWorker.ready.then(() => { fetch('/said?ready') })
+</script>

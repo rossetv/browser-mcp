@@ -1,0 +1,10 @@
+<!doctype html><title>Kept</title>
+<input aria-label="Name"><p id="out"></p>
+<script>
+	// Asked only once nobody is driving, then off to another site.
+	fetch('/when').then(() => {
+		const yes = confirm('Send it?')
+		document.getElementById('out').textContent = 'answered ' + yes
+		location.href = 'THERE/other'
+	})
+</script>

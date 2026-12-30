@@ -1,0 +1,16 @@
+<!doctype html><title>Loading</title><script></script>
+<style>
+	@keyframes shimmer { to { opacity: .3 } }
+	body { overflow-x: hidden }
+	.beside i { position: absolute; left: 110vw; top: 0; width: 300px; height: 200px; animation: shimmer 1s infinite }
+	.under { position: relative } .under b { position: absolute; inset: 0; background: #fff }
+</style>
+<p id="words"></p><h2><a href="/next">Loading and unloading at the quay</a></h2><p id="now"></p>
+<script>
+	// What of a page says that it is still loading, and what only looks like that.
+	const [length, now] = decodeURIComponent(location.search.slice(1)).split('|')
+	words.textContent = 'Words that stand there from the start. '.repeat(length === 'bare' ? 1 : 20)
+	document.getElementById('now').innerHTML = now
+	if (length === 'bare') words.parentNode.replaceChildren('Harbour Rail 100%')
+	if (length !== 'still') fetch('/later').then(r => r.text()).then(t => { document.body.textContent = t })
+</script>

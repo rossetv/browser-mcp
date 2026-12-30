@@ -1,0 +1,6 @@
+<!doctype html><title>Stays</title>
+<style>@keyframes shimmer { to { opacity: .3 } } .box { height: 40px; background: #ddd; animation: shimmer 1s infinite }</style>
+<header>Harbour Stays</header><div class="box"></div><div class="box"></div>
+<script>
+	fetch('/later').then(r => r.text()).then(t => { document.body.textContent = t })
+</script>

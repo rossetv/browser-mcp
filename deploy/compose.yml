@@ -1,0 +1,129 @@
+# Settings come from .env beside this file: copy .env.example.
+name: browser-mcp
+
+x-confined: &confined
+  image: ${BROWSER_MCP_IMAGE:?set BROWSER_MCP_IMAGE in .env}
+  user: "10001:10001"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  init: true
+  restart: unless-stopped
+  stop_grace_period: 20s
+  # Docker's own log file has no bound.
+  logging:
+    driver: local
+    options: {max-size: 10m, max-file: "3"}
+  tmpfs: [/tmp]
+
+x-health: &health
+  interval: 30s
+  timeout: 10s
+  start_period: 60s
+  start_interval: 2s
+
+# Chrome's sandbox needs three system calls that Docker's own profile withholds.
+x-sandbox: &sandbox [no-new-privileges:true, seccomp=./seccomp.json]
+
+x-proxy: &proxy http://egress:3128
+
+services:
+  gate:
+    <<: *confined
+    command: [gate]
+    environment:
+      BROWSER_MCP_SITE_URL: ${BROWSER_MCP_SITE_URL:-}
+      BROWSER_MCP_ACCESS_TEAM: ${BROWSER_MCP_ACCESS_TEAM:-}
+      BROWSER_MCP_ACCESS_AUD_SITE: ${BROWSER_MCP_ACCESS_AUD_SITE:-}
+      BROWSER_MCP_ACCESS_AUD_MCP: ${BROWSER_MCP_ACCESS_AUD_MCP:-}
+      BROWSER_MCP_OWNER: ${BROWSER_MCP_OWNER:-}
+      TZ: ${TZ:-UTC}
+      HTTPS_PROXY: *proxy
+      NO_PROXY: browser
+    # On this machine alone: put the tunnel or web server in front.
+    ports: ["127.0.0.1:${BROWSER_MCP_PORT:-8080}:8080"]
+    volumes: [data:/data]
+    # Reading the largest page it takes needs about 160 MB: maxMessage in internal/cdp.
+    mem_limit: 384m
+    pids_limit: 128
+    healthcheck:
+      <<: *health
+      test: [CMD, /usr/local/bin/browser-mcp, health, gate]
+    depends_on:
+      egress: {condition: service_healthy}
+    networks: [door, wheel, out]
+
+  browser:
+    <<: *confined
+    command: [hand]
+    hostname: browser
+    security_opt: *sandbox
+    environment:
+      TZ: ${TZ:-UTC}
+    shm_size: 512m
+    mem_limit: 2g
+    pids_limit: 4096
+    # No core dump of Chrome, with the person's pages in it, for this machine to keep: 0 would not stop every one.
+    ulimits: {core: 1}
+    cpus: 2
+    tmpfs: [/tmp, "/run:mode=1777"]
+    volumes:
+      - profile:/profile
+      - chrome:/chrome:ro
+    healthcheck:
+      <<: *health
+      test: [CMD, /usr/local/bin/browser-mcp, health, hand]
+    networks: [wheel, out]
+
+  egress:
+    <<: *confined
+    command: [egress]
+    environment:
+      BROWSER_MCP_SITE_URL: ${BROWSER_MCP_SITE_URL:-}
+      BROWSER_MCP_BLOCKED_SITES: ${BROWSER_MCP_BLOCKED_SITES:-}
+      BROWSER_MCP_BLOCKED_HOMES: ${BROWSER_MCP_BLOCKED_HOMES:-}
+      BROWSER_MCP_RESOLVER: ${BROWSER_MCP_RESOLVER:-}
+      TZ: ${TZ:-UTC}
+    mem_limit: 256m
+    pids_limit: 128
+    healthcheck:
+      <<: *health
+      test: [CMD, /usr/local/bin/browser-mcp, health, egress]
+    networks: [out, internet]
+
+  updater:
+    <<: *confined
+    command: [update]
+    security_opt: *sandbox
+    environment:
+      BROWSER_MCP_UPDATE_HOUR: ${BROWSER_MCP_UPDATE_HOUR:-4}
+      TZ: ${TZ:-UTC}
+      HTTPS_PROXY: *proxy
+    # An empty folder over the browser's policies, under which the trial of a new Chrome hangs.
+    tmpfs: [/tmp, /etc/opt/chrome/policies]
+    volumes: [chrome:/chrome]
+    mem_limit: 1g
+    pids_limit: 512
+    healthcheck:
+      <<: *health
+      test: [CMD, /usr/local/bin/browser-mcp, health, update]
+    depends_on:
+      egress: {condition: service_healthy}
+    networks: [out]
+
+volumes:
+  data:
+  profile:
+  chrome:
+
+# wheel and out lead nowhere: no internet, no home network, not even this machine.
+x-sealed: &sealed
+  internal: true
+  driver_opts:
+    com.docker.network.bridge.gateway_mode_ipv4: isolated
+
+networks:
+  door:
+  internet:
+  wheel: *sealed
+  out: *sealed

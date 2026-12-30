@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Your browser</title>
+<script>
+// A browser does not ask again for a file it lost, as when a phone changes network while the page
+// loads. This stands in the page itself, as a file of its own could be lost too.
+{
+  const wait = tries => new Promise(done => setTimeout(done, Math.min(1000 * 2 ** tries, 8000)))
+
+  // The page works without its looks, so somebody may be in control by then: no reload.
+  const restyle = async (link, tries) => {
+    await wait(tries)
+    const next = link.cloneNode()
+    next.onerror = () => restyle(next, tries + 1)
+    link.replaceWith(next)
+  }
+
+  // Without its script nothing of the page runs, so nobody is in control through it.
+  const reload = async () => {
+    for (let tries = history.state?.tries ?? 0; ; tries++) {
+      await wait(tries)
+      try {
+        // A sign-in that has run out answers with a redirect, which only a reload can follow.
+        const { status } = await fetch(location.href, { redirect: 'manual', signal: AbortSignal.timeout(10000) })
+        if (status >= 500) continue
+        history.replaceState({ tries: tries + 1 }, '')
+        return location.reload()
+      } catch {}
+    }
+  }
+
+  // What a proxy on the way puts into the page can fail while the page itself is well and in use.
+  const own = `${location.origin}/static/app`
+  let dead = false
+  const lost = ({ target }) => {
+    if (target.tagName === 'LINK' && target.rel === 'stylesheet' && target.href === `${own}.css`) restyle(target, 0)
+    if (target.tagName !== 'SCRIPT' || target.src !== `${own}.js` || dead) return
+    dead = true
+    reload()
+  }
+  addEventListener('error', lost, true)
+  addEventListener('load', () => {
+    removeEventListener('error', lost, true)
+    if (!dead && history.state) history.replaceState(null, '')
+  })
+}
+</script>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<main id="app">
+  <section class="live" id="live" aria-label="The browser, live">
+    <div class="bar" id="bar">
+      <button type="button" class="btn prev" id="prev" aria-label="Back one page" disabled hidden><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 9H3M8.500 3.500 3 9l5.500 5.500"/></svg></button>
+      <div class="site">
+        <div class="addr">
+          <svg id="padlock" width="12" height="14" viewBox="0 0 12 14" fill="none" stroke="currentColor" stroke-width="1.6" role="img" aria-label="Secure" hidden><rect x="1" y="6" width="10" height="7" rx="1.5" fill="currentColor"/><path d="M3 6V4a3 3 0 0 1 6 0v2"/></svg>
+          <span id="address">Connecting</span>
+        </div>
+        <p class="who" id="who" aria-live="polite"></p>
+      </div>
+      <button type="button" class="btn p fold" id="give" disabled hidden><span>Give back</span> <span>to Claude</span></button>
+      <button type="button" class="btn p" id="take" disabled>Take control</button>
+      <button type="button" class="btn p" id="reload" hidden>Reload</button>
+    </div>
+    <div class="strip second" id="second" hidden><p class="cap">A second page is open.</p><button type="button" class="btn" id="close">Close it</button></div>
+    <div class="strip second" id="first" hidden><p class="cap" id="adds" aria-live="polite"></p></div>
+
+    <div class="strip second" id="unsure" hidden><p class="cap" aria-live="polite">What you typed or pressed last may not have arrived. Look before you go on.</p><button type="button" class="btn" id="seen">OK</button></div>
+
+    <div class="stream" id="stream">
+      <div class="picture" id="picture"></div>
+    </div>
+
+    <div class="screen" id="nothing" hidden>
+      <h1>Nothing open yet</h1>
+      <p aria-live="polite"><span class="pill ok">Ready</span></p>
+      <p class="bad" id="note" aria-live="polite" hidden></p>
+      <p>Ask Claude for something in the Claude app, and you can watch it here.</p>
+      <p>Or type a site's address below and sign in now. Claude is then already signed in when you ask.</p>
+    </div>
+
+    <form class="strip entry" id="entry" novalidate hidden>
+      <input class="field" id="site" type="text" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" aria-label="A site's address" placeholder="Type a site's address to sign in">
+      <button type="button" class="btn" id="lock">Lock</button>
+      <button type="submit" class="btn p" id="visit" disabled hidden>Open and take control</button>
+    </form>
+
+    <div class="strip" id="strip" hidden><p class="cap" id="ask">Copied a code or password?</p><button type="button" class="btn" id="paste">Paste</button></div>
+  </section>
+
+  <section class="back" id="locked" hidden>
+    <div class="screen">
+      <h1>The browser is locked</h1>
+      <p aria-live="polite"><span class="pill warn">Claude is stopped</span></p>
+      <p>Claude can't see or use it until you unlock it here. You stay signed in to your sites.</p>
+      <p><button type="button" class="btn p" id="unlock">Unlock</button></p>
+      <p class="cap">Unlock gives control back to Claude.</p>
+      <p class="bad" id="still" aria-live="polite" hidden></p>
+    </div>
+  </section>
+  <section class="back" id="starting" hidden>
+    <div class="screen">
+      <h1>Chrome is starting</h1>
+      <p aria-live="polite"><span class="pill warn">Not ready yet</span></p>
+      <p>It was just installed or updated, or the server restarted. This page goes on by itself.</p>
+      <p class="cap">You stay signed in to your sites.</p>
+    </div>
+  </section>
+
+  <section class="back" id="back" hidden>
+    <div class="screen">
+      <h1>Handed back to Claude</h1>
+      <p aria-live="polite"><span class="pill ok">Claude has control</span></p>
+      <p>Claude can see the browser again, on the page you left<span id="left">: <b id="left-at"></b></span>. It saw nothing while you had it.</p>
+      <p><a class="btn p" href="https://claude.ai/" rel="noreferrer">Go back to the Claude app</a></p>
+      <p class="cap">You can close this page.</p>
+    </div>
+  </section>
+</main>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

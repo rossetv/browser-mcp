@@ -1,0 +1,12 @@
+<!doctype html><title>Framed</title>
+<script>
+const depth = Number(location.search.slice(1))
+let at = document.body ?? document.documentElement.appendChild(document.createElement('body'))
+for (let i = 0; i < 10; i++) {
+	at = at.appendChild(document.createElement('div'))
+	at.setAttribute('role', 'group')
+	at.setAttribute('aria-label', 'group ' + i)
+}
+at.append('level ' + depth)
+if (depth < 9) at.appendChild(document.createElement('iframe')).src = '/framed?' + (depth + 1)
+</script>

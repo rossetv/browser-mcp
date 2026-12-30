@@ -1,0 +1,66 @@
+<!doctype html><title>Shapes</title>
+<style>
+	section > div { position: relative; width: 300px; height: 44px; margin: 6px; border: 1px solid #ccc }
+	.fill { position: absolute; inset: 0 }
+	.left { float: left }
+	.contents { display: contents }
+	.unseen { opacity: 0; width: 20px; height: 20px; margin: 0 }
+	.box { position: absolute; left: 0; top: 0; width: 20px; height: 20px; background: #888 }
+	.gone { display: none }
+	.hand { cursor: pointer }
+	/* One that takes up room, as every scroll bar does where a mouse is all there is. */
+	.scrolls { overflow-y: scroll }
+	.scrolls::-webkit-scrollbar { width: 15px; height: 15px }
+</style>
+<p id="out">nothing yet</p>
+<section>
+<div><a href="#1" data-say="floated"><span class="left">Floated</span></a></div>
+<div><a href="#2" data-say="placed"><span style="position:absolute">Placed</span></a></div>
+<div><button class="contents" data-say="contents"><span>Contents</span></button></div>
+<div><button class="contents" data-say="bare">Bare words</button></div>
+<div><a href="#3" data-say="deep"><span class="contents"><b class="left">Deep</b></span></a></div>
+<div><a href="/room/1">Quay room</a><a href="/room/1" class="fill" aria-label="See it" data-say="overlay"></a></div>
+<div><a href="#">Dock room</a><a href="#" class="fill" aria-label="Remove" data-say="removed"></a></div>
+<div><input type="checkbox" class="unseen" aria-label="Breakfast"><span class="box" data-tick="breakfast"></span></div>
+<div><input type="checkbox" class="unseen" aria-label="Insurance"><button class="fill" data-say="insured">Pay all</button></div>
+<div><a href="/buy" aria-label="Buy the Quay ticket"><button style="width:100%;height:100%" data-say="bought">Buy</button></a></div>
+<div role="button" tabindex="0" aria-label="Room details"><button class="fill" data-say="booked">Book now</button></div>
+<div role="button" tabindex="0" aria-label="Whole card"><button style="position:absolute;inset:0 50% 0 0" data-say="left">Pay</button><button style="position:absolute;inset:0 0 0 50%" data-say="right">Hold</button></div>
+<div role="button" tabindex="0" aria-label="Open card"><x-open class="fill">Pay the card</x-open></div>
+<div><x-closed><span>Closed pay</span></x-closed></div>
+<div role="listbox" tabindex="0" aria-label="Towns" style="height:auto"><div role="option" data-say="porto">Porto</div><div role="option" data-say="lisbon">Lisbon</div><div role="option" data-say="airport">Lisbon airport</div></div>
+<div><select size="2" aria-label="Rooms"><option>1 room</option><option>2 rooms</option></select></div>
+<div role="button" tabindex="0" aria-label="Scrolled card" class="scrolls" data-say="scrolled"><button style="width:100%;height:100px" data-say="held">Hold it</button></div>
+<div role="button" tabindex="0" class="scrolls" style="height:28px;border:0;overflow:scroll hidden" data-say="low">Low</div>
+<div role="button" tabindex="0" aria-label="Slim" dir="rtl" class="scrolls" style="width:28px;border:0;overflow:hidden scroll" data-say="slim"></div>
+<div><input type="radio" class="gone" id="economy" name="class" checked><label for="economy">Economy</label><input type="radio" class="gone" id="first" name="class"><label for="first" data-say="first class">First class</label></div>
+<div><div onclick="say('plain div')">Plain div</div></div>
+<div><span class="hand" data-say="hand">With a <b>hand</b></span></div>
+<div class="hand" data-say="row"><span>Row of </span><a href="#4" onclick="event.stopPropagation()">Quay</a></div>
+<div class="hand"><a href="#5">Only its link</a></div>
+<div role="tree" style="height:auto"><div role="treeitem" tabindex="0" data-say="north"><span>North</span><div role="group"><div role="treeitem" tabindex="-1" data-say="n1">N1</div><div role="treeitem" tabindex="-1" data-say="n2">N2</div><div role="treeitem" tabindex="-1" data-say="n3">N3</div></div></div></div>
+</section>
+<script>
+	function say(what) { out.textContent = 'pressed ' + what }
+	customElements.define('x-open', class extends HTMLElement {
+		connectedCallback() {
+			this.attachShadow({ mode: 'open' }).innerHTML = '<button style="width:100%;height:100%"><slot></slot></button>'
+			this.shadowRoot.firstChild.onclick = e => { e.stopPropagation(); say('open paid') }
+		}
+	})
+	customElements.define('x-closed', class extends HTMLElement {
+		connectedCallback() {
+			const root = this.attachShadow({ mode: 'closed' })
+			root.innerHTML = '<button><slot></slot></button>'
+			root.firstChild.onclick = () => say('closed')
+		}
+	})
+	// As React does: one listener at the root.
+	document.addEventListener('click', e => {
+		const on = e.target.closest('[data-say], [data-tick], a')
+		if (!on) return
+		if (e.target.closest('a')) e.preventDefault()
+		if (on.dataset.say) say(on.dataset.say)
+		if (on.dataset.tick) { on.previousElementSibling.click(); say(on.dataset.tick) }
+	})
+</script>

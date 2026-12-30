@@ -1,0 +1,22 @@
+<!doctype html><title>Typed</title>
+<form onsubmit="heard.textContent = 'sent'; return false">
+<input aria-label="Station"><input type="number" step="any" aria-label="Nights"><input aria-label="Short" maxlength="4">
+<input aria-label="Card" oninput="this.value = this.value.replace(/ /g, '').replace(/(.{4})(?=.)/g, '$1 ')">
+<input aria-label="Digits" id="digits"><input aria-label="Pincode">
+<input type="date" aria-label="Day"><textarea aria-label="Note"></textarea>
+<div contenteditable role="textbox" aria-label="Free"></div>
+</form>
+<p id="heard"></p>
+<script>
+// It puts each digit in by itself, as some masks do.
+digits.addEventListener('keydown', e => {
+  if (/^[0-9]$/.test(e.key)) { e.preventDefault(); digits.value += e.key }
+})
+let down = false
+addEventListener('keydown', e => { down = e.isTrusted })
+addEventListener('keyup', e => {
+  const field = document.activeElement
+  if (down) heard.textContent = `after a key: ${field.ariaLabel} holds ${JSON.stringify(field.value ?? field.textContent).slice(1, -1)} and has the focus`
+  down = false
+})
+</script>

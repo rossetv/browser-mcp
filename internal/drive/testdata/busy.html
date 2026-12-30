@@ -1,0 +1,9 @@
+<!doctype html><title>Busy</title><p id="out">working</p>
+<script>
+	fetch('/when').then(() => {
+		const wait = new XMLHttpRequest()
+		wait.open('GET', '/hold', false)
+		wait.send()
+		document.getElementById('out').textContent = 'free again'
+	})
+</script>

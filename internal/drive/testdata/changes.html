@@ -1,0 +1,29 @@
+<!doctype html><title>Changes</title>
+<p id="out">nothing yet</p>
+<button id="one" onclick="out.textContent = 'booked ' + this.textContent">Book A 100</button>
+<ul id="list">
+	<li><b>Hotel Quay</b> <span>100</span> <div><button>Details</button><button class="book">Book</button></div></li>
+	<li><b>Hotel Pier</b> <span>300</span> <div><button>Details</button><button class="book">Book</button></div></li>
+</ul>
+<div id="flat"><p>Morning</p><button class="go">Reserve</button><p>Evening</p><button class="go">Reserve</button></div>
+<div id="long"></div>
+<button id="last" onclick="out.textContent = 'booked ' + this.textContent">Last A 100</button>
+<script>
+	for (const b of document.querySelectorAll('.book')) b.onclick = () => { out.textContent = 'booked ' + b.closest('li').querySelector('b').textContent }
+	for (const b of document.querySelectorAll('.go')) b.onclick = () => { out.textContent = 'reserved ' + b.previousElementSibling.textContent }
+	for (let i = 0; i < 80; i++) long.append(Object.assign(document.createElement('p'), { textContent: i + ' ' + 'words '.repeat(60) }))
+	const list = document.getElementById('list')
+	const swap = (a, b) => { [a.textContent, b.textContent] = [b.textContent, a.textContent] }
+	const steps = [
+		// The rows themselves move, and each keeps its button.
+		() => list.append(list.firstElementChild),
+		// The rows stay, and what they hold is written anew.
+		() => {
+			swap(...list.querySelectorAll('b')); swap(...list.querySelectorAll('span')); swap(...flat.querySelectorAll('p'))
+			one.textContent = 'Book B 300'; last.textContent = 'Last B 300'
+		},
+	]
+	;(async () => {
+		for (const step of steps) { await fetch('/when'); step(); await fetch('/said?changed') }
+	})()
+</script>

@@ -1,0 +1,5 @@
+<!doctype html><title>Pay</title>
+<button id="pay" onclick="fetch('/said?paid'); out.textContent = 'paid'">Pay now</button>
+<input aria-label="Name"><input aria-label="Voucher" oninput="pay.focus()">
+<input aria-label="Post code" oninput="location.href = '/next'">
+<p id="out">nothing yet</p>
