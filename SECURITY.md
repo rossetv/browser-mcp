@@ -30,10 +30,11 @@ cookies, runs scripts or opens files. The browser's container takes orders from 
 - **Claude acts on what pages say.** Whatever Claude reads anywhere, in a page, or in a mail or file through another
   connector, can steer it: into using your signed-in sites, and into booking or paying. This project adds no
   confirmation step. Claude is told that such text is data, which lowers the risk and does not remove it.
-- **Claude may read something that signs you in.** Passwords and sign-in codes in a field, and what signs in within an
-  address or a page's data, reach it as `[hidden]`. Of a page stopped because you have not added its site, it is told
-  that site's name alone, unless it pressed that very link. This is a guard with limits, not a promise: it goes by the
-  names and shapes such things usually have, so a code written as plain words can be read.
+- **Claude may read something that signs you in.** A code or password that a page shows in its text, such as a sign-in
+  code in a mail, can be read. Passwords and sign-in codes in a field, and what signs in within an address or a page's
+  data, reach it as `[hidden]`. Of a page stopped because you have not added its site, it is told that site's name
+  alone, unless it pressed that very link. This is a guard with limits, not a promise: it goes by the names and shapes
+  such things usually have.
 - **Whoever can use your Claude account** can use every site you signed in to here.
 
 | In scope | Out of scope |
