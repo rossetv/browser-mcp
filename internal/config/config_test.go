@@ -82,7 +82,7 @@ func TestAWrongSettingStopsTheGateAndIsNotRepeated(t *testing.T) {
 	}
 }
 
-// Every value the example file carries, but for the two that are fit to keep as they are.
+// Every value the example file carries, but for those that are fit to keep as they are or that the program never reads.
 func TestNoValueOfTheExampleFileIsTaken(t *testing.T) {
 	t.Parallel()
 	file, err := os.ReadFile("../../deploy/.env.example")
@@ -96,7 +96,7 @@ func TestNoValueOfTheExampleFileIsTaken(t *testing.T) {
 			example[name] = value
 		}
 	}
-	for _, name := range []string{"BROWSER_MCP_IMAGE", "BROWSER_MCP_UPDATE_HOUR", "TZ"} {
+	for _, name := range []string{"BROWSER_MCP_IMAGE", "BROWSER_MCP_PORT", "BROWSER_MCP_UPDATE_HOUR", "TZ"} {
 		if _, ok := example[name]; !ok {
 			t.Errorf("%s is not in the file", name)
 		}
