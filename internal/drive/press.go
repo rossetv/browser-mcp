@@ -392,7 +392,7 @@ const findPoints = `async function(middle) {` + sees + moves + `
 				const x = left + fx * (right - left), y = top + fy * (bottom - top)
 				const hit = this.getRootNode().elementFromPoint(x, y)
 				times.set(hit, (times.get(hit) ?? 0) + 1)
-				if (hit && times.get(hit) <= 3) (this.contains(hit) ? inside : others).push({ x, y, left: scrollX, top: scrollY })
+				if (hit && times.get(hit) <= 4) (this.contains(hit) ? inside : others).push({ x, y, left: scrollX, top: scrollY })
 			}
 		}
 	}
