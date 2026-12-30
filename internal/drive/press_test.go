@@ -54,9 +54,10 @@ func TestAPressOnAnotherControlIsRefused(t *testing.T) {
 		`checkbox "Insurance"`,       // under a button
 		`link "Buy the Quay ticket"`, // filled by a button, whatever that is called
 		`button "Room details"`,
-		`button "Whole card"`, // filled by two buttons
-		`button "Open card"`,  // filled by the button of a component
-		`listbox "Towns"`,     // a press picks one of its options
+		`button "Whole card"`,    // filled by two buttons
+		`button "Open card"`,     // filled by the button of a component
+		`button "Scrolled card"`, // filled by a button beside its scroll bar
+		`listbox "Towns"`,        // a press picks one of its options
 		`listbox "Rooms"`,
 	} {
 		if got, err := r.Click(r.ctx, r.ref(page, element)); err == nil || !strings.Contains(err.Error(), "nothing was pressed") {

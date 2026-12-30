@@ -83,7 +83,7 @@ func (t *trial) at(ctx context.Context, at spot) error {
 			i--
 		}
 		if i == 0 {
-			return t.lands(ctx, node, frame)
+			return t.lands(ctx, node, frame, at[0])
 		}
 		// A frame of another process is seen from here as its holder alone.
 		if node != t.level(i).owner {
@@ -116,8 +116,9 @@ func (t *trial) lost(err error) error {
 	return err
 }
 
-// lands judges a node of the session's outermost frame, or of one in it.
-func (t *trial) lands(ctx context.Context, hit int, frame string) error {
+// lands judges a node of the session's outermost frame, or of one in it, and the
+// place in the element's own frame where it was hit.
+func (t *trial) lands(ctx context.Context, hit int, frame string, at point) error {
 	// In a frame inside the element's own, its holder there is what counts.
 	node := hit
 	if frame != t.r.frame {
@@ -141,7 +142,21 @@ func (t *trial) lands(ctx context.Context, hit int, frame string) error {
 	if _, ok := t.known[node]; !ok {
 		t.known[node] = t.judge(ctx, node)
 	}
-	return t.known[node]
+	if err := t.known[node]; err != nil || t.wheel {
+		return err
+	}
+	h, err := t.d.hold(ctx, t.p, t.r.s, node)
+	if err != nil {
+		return t.lost(err)
+	}
+	var bar bool
+	if err := t.d.ask(ctx, t.p, h, onBar, &bar, at.X, at.Y); err != nil {
+		return t.lost(err)
+	}
+	if bar {
+		return &covered{"a scroll bar", true}
+	}
+	return nil
 }
 
 // judge refuses a node of the element's own frame unless it is in the element, or in

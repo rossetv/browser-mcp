@@ -430,6 +430,19 @@ const findWay = `function(drawn) {` + sees + `
 	return n ? [way.findIndex(acts), ...way, n] : []
 }`
 
+// onBar says that a place in an element that is hit there is on a scroll bar of it,
+// which takes the press for itself. Those of the page are not the element's.
+const onBar = `function(x, y) {
+	if (!this.clientWidth || !this.offsetWidth || this.matches('html, body')) return false
+	const b = this.getBoundingClientRect(), s = getComputedStyle(this)
+	const on = (at, size, before, after, from, room) => size - before - after - room > 1 &&
+		at >= before && at < size - after && (at < from || at >= from + room)
+	return on((x - b.x) * this.offsetWidth / b.width, this.offsetWidth,
+			parseFloat(s.borderLeftWidth), parseFloat(s.borderRightWidth), this.clientLeft, this.clientWidth) ||
+		on((y - b.y) * this.offsetHeight / b.height, this.offsetHeight,
+			parseFloat(s.borderTopWidth), parseFloat(s.borderBottomWidth), this.clientTop, this.clientHeight)
+}`
+
 const describe = `function() {` + sees + `
 	const n = real(this)
 	return { tag: n.localName ?? '', words: ((n.nodeType === 1 && label(n)) || n.innerText || '').trim().slice(0, 2000) }

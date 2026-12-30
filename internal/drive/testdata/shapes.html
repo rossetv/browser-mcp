@@ -8,6 +8,9 @@
 	.box { position: absolute; left: 0; top: 0; width: 20px; height: 20px; background: #888 }
 	.gone { display: none }
 	.hand { cursor: pointer }
+	/* One that takes up room, as every scroll bar does where a mouse is all there is. */
+	.scrolls { overflow-y: scroll }
+	.scrolls::-webkit-scrollbar { width: 15px }
 </style>
 <p id="out">nothing yet</p>
 <section>
@@ -27,6 +30,7 @@
 <div><x-closed><span>Closed pay</span></x-closed></div>
 <div role="listbox" tabindex="0" aria-label="Towns" style="height:auto"><div role="option" data-say="porto">Porto</div><div role="option" data-say="lisbon">Lisbon</div><div role="option" data-say="airport">Lisbon airport</div></div>
 <div><select size="2" aria-label="Rooms"><option>1 room</option><option>2 rooms</option></select></div>
+<div role="button" tabindex="0" aria-label="Scrolled card" class="scrolls" data-say="scrolled"><button style="width:100%;height:100px" data-say="held">Hold it</button></div>
 <div><input type="radio" class="gone" id="economy" name="class" checked><label for="economy">Economy</label><input type="radio" class="gone" id="first" name="class"><label for="first" data-say="first class">First class</label></div>
 <div><div onclick="say('plain div')">Plain div</div></div>
 <div><span class="hand" data-say="hand">With a <b>hand</b></span></div>
