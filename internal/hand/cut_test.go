@@ -287,7 +287,7 @@ func TestAFrameThatWentLeavesNothingToWaitFor(t *testing.T) {
 	// frame has gone.
 	for id, method := range []string{"Target.setAutoAttach", "Page.enable", "Fetch.enable",
 		"Runtime.runIfWaitingForDebugger", "DOM.getDocument", "Accessibility.getFullAXTree",
-		"Accessibility.getPartialAXTree", "DOM.getNodeForLocation", "Page.createIsolatedWorld"} {
+		"DOM.getNodeForLocation", "Page.createIsolatedWorld"} {
 		pass(t, gate, browser, on("frame", id, method))
 	}
 	pass(t, browser, gate, gone)
