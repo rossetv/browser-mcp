@@ -27,7 +27,7 @@ failed=$(printf '%s\n' "$config" | jq -r '
   # Any other key, such as privileged, cap_add, devices or network_mode, is a hole until shown otherwise.
   | ["cap_drop", "command", "cpus", "depends_on", "entrypoint", "environment", "healthcheck", "hostname",
      "image", "init", "logging", "mem_limit", "networks", "pids_limit", "ports", "read_only", "restart",
-     "security_opt", "shm_size", "stop_grace_period", "tmpfs", "user", "volumes"] as $allowed
+     "security_opt", "shm_size", "stop_grace_period", "tmpfs", "ulimits", "user", "volumes"] as $allowed
   | . as $c
   | must((.services | keys) == ($want | keys); "the services are not gate, browser, egress and updater"),
     (.services | to_entries[] | .key as $name | .value as $s | $want[$name] // empty | . as $w
@@ -48,6 +48,7 @@ failed=$(printf '%s\n' "$config" | jq -r '
           must(.init == true; "\($name): no init"),
           must(.logging == {driver: "local", options: {"max-size": "10m", "max-file": "3"}}; "\($name): logs are not bounded"),
           must(.restart == "unless-stopped"; "\($name): restart policy"),
+          must(.ulimits == (if $name == "browser" then {core: 1} else null end); "\($name): ulimits"),
           must(.stop_grace_period == "20s"; "\($name): not 20 s to stop"),
           must($name == "gate" or .ports == null; "\($name): publishes a port"))),
     (.services.browser |

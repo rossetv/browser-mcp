@@ -63,6 +63,8 @@ services:
     shm_size: 512m
     mem_limit: 2g
     pids_limit: 4096
+    # No core dump of Chrome, with the person's pages in it, for this machine to keep: 0 would not stop every one.
+    ulimits: {core: 1}
     cpus: 2
     tmpfs: [/tmp, "/run:mode=1777"]
     volumes:
