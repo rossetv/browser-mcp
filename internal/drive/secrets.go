@@ -255,8 +255,9 @@ func (d *Driver) veil() veil {
 	return v
 }
 
-// mask gives a text without the secrets in it.
+// mask gives a text without the secrets in it, nor what signs in in an address there.
 func (v veil) mask(s string) string {
+	s = hideSignIn(s)
 	if len(v) == 0 {
 		return s
 	}
@@ -285,33 +286,35 @@ func (v veil) mask(s string) string {
 
 func inWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
-var paramRe = regexp.MustCompile(`([?&;#])([^=?&;#]+)=[^&;#]+`)
-
-// address gives an address without the secrets in it, and without what a form
-// sent in it under a secret's name.
-func (v veil) address(s string) string {
-	return v.mask(paramRe.ReplaceAllStringFunc(s, func(param string) string {
-		m := paramRe.FindStringSubmatch(param)
-		if name, err := url.QueryUnescape(m[2]); err != nil || namesSecret(name) {
-			return m[1] + m[2] + "=" + hidden
-		}
-		return param
-	}))
-}
-
-// blocked is the refusal of a load. Where another tab was going is told by the
-// site alone, as it may be the person's.
+// blocked is the refusal of a load. Only the address of the very link that Claude
+// pressed is told: any other may hold what one site sent the browser to another with.
 func (d *Driver) blocked(address string, by cause) *Blocked {
 	b := &Blocked{Site: siteOf(address), by: by}
-	if by != elsewhere {
-		b.Address = d.veil().whole(address)
+	d.mu.Lock()
+	link := d.following
+	d.mu.Unlock()
+	// Chrome gives where a load goes without what follows the #.
+	if page, _, _ := strings.Cut(link, "#"); by == pressed && link != "" && page == strings.Split(address, "#")[0] && !holdsToken(link) {
+		b.Address = d.veil().whole(link)
 	}
 	return b
 }
 
+// holdsToken says that something after an address's host looks made by chance, as
+// the part of a link in a mail that signs in whoever opens it.
+func holdsToken(address string) bool {
+	_, rest, _ := strings.Cut(address, "://")
+	_, rest, _ = strings.Cut(rest, "/")
+	return slices.ContainsFunc(runRe.FindAllString(unescape(rest), -1), func(run string) bool {
+		return strings.ContainsAny(run, "0123456789") && strings.ContainsFunc(run, unicode.IsLetter)
+	})
+}
+
+var runRe = regexp.MustCompile(`[A-Za-z0-9]{12,}`)
+
 // whole is an address as it can be told and opened again, "" for one with a secret in it.
 func (v veil) whole(address string) string {
-	if v.address(address) != address {
+	if v.mask(address) != address {
 		return ""
 	}
 	return address

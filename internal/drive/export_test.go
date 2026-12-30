@@ -39,3 +39,6 @@ func (d *Driver) Forget() {
 		t.theirs, t.filled, t.pressed = false, false, false
 	}
 }
+
+// HideSignIn gives a text without what signs in in its addresses.
+func HideSignIn(s string) string { return hideSignIn(s) }

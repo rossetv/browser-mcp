@@ -41,7 +41,7 @@ func (d *Driver) Open(ctx context.Context, address string) (string, error) {
 		return "", err
 	}
 	d.mu.Lock()
-	d.opened, d.following, d.doing = "", false, opening
+	d.opened, d.following, d.doing = "", "", opening
 	p.refused = false
 	d.mu.Unlock()
 	err = d.call(ctx, p, func(ctx context.Context) error { return p.s.Navigate(ctx, address) })
@@ -162,7 +162,7 @@ func (d *Driver) act(ctx context.Context, do func(context.Context, *link, *page)
 	}
 	d.mu.Lock()
 	open := p.dialog != nil
-	d.opened, d.following, d.doing = "", false, pressed
+	d.opened, d.following, d.doing = "", "", pressed
 	d.mu.Unlock()
 	if open {
 		return "", ErrDialog
@@ -413,11 +413,11 @@ func (d *Driver) Click(ctx context.Context, n int) (string, error) {
 		if err != nil {
 			return err
 		}
-		var link bool
-		if err := d.ask(ctx, p, el, isLink, &link); err != nil {
+		var link string
+		if err := d.ask(ctx, p, el, leadsTo, &link); err != nil {
 			return err
 		}
-		if !link {
+		if link == "" {
 			d.use(p, false)
 		}
 		d.mu.Lock()
@@ -752,7 +752,7 @@ func (d *Driver) numbered(ctx context.Context, n int, picks bool) (*link, *page,
 	}
 	d.mu.Lock()
 	i := slices.IndexFunc(web, func(t cdp.TargetInfo) bool { return d.tabOf(t.TargetID).n == n })
-	d.opened, d.following = "", false
+	d.opened, d.following = "", ""
 	d.mu.Unlock()
 	if i < 0 {
 		return nil, nil, errors.New("there is no such tab")
@@ -839,7 +839,7 @@ func (d *Driver) AnswerDialog(ctx context.Context, accept bool, text string) (st
 	}
 	d.mu.Lock()
 	open := p.dialog
-	d.opened, d.following, d.doing = "", false, pressed
+	d.opened, d.following, d.doing = "", "", pressed
 	d.mu.Unlock()
 	if open == nil {
 		return "", errors.New("no dialog is open")

@@ -120,7 +120,7 @@ func (d *Driver) read(ctx context.Context, l *link, p *page, part int) (string, 
 			d.mu.Unlock()
 			if open != nil {
 				v := d.veil()
-				fmt.Fprintf(&head, "Address: %s\n", quote(v.address(f.URL)))
+				fmt.Fprintf(&head, "Address: %s\n", quote(v.mask(f.URL)))
 				if open.unseen {
 					head.WriteString("The page does not answer. It may have crashed, or show a dialog that cannot be answered " +
 						"from here: ask the person to answer it, or to see what is wrong.\n")
@@ -152,7 +152,7 @@ func (d *Driver) read(ctx context.Context, l *link, p *page, part int) (string, 
 				}
 				return "", err
 			}
-			fmt.Fprintf(&head, "Address: %s\n", quote(d.veil().address(f.URL)))
+			fmt.Fprintf(&head, "Address: %s\n", quote(d.veil().mask(f.URL)))
 			if large {
 				head.WriteString("This page is too large to read or to photograph. " +
 					"Look for a smaller one: search or filter on another page of the site, or open another address.\n")

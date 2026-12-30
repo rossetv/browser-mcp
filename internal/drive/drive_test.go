@@ -146,6 +146,9 @@ func newRig(t *testing.T) *rig {
 		case "/go":
 			http.Redirect(w, req, r.there+"/other", http.StatusFound)
 			return
+		case "/signs":
+			http.Redirect(w, req, r.there+"/cb?code=4/0AbMoved&state=s1&reply=moved", http.StatusFound)
+			return
 		case "/router":
 			http.Redirect(w, req, "http://10.11.12.13/", http.StatusFound)
 			return
@@ -345,7 +348,7 @@ func TestAnAddressThatLeadsElsewhereIsSaidWithWhatCanBeDone(t *testing.T) {
 
 	// Nothing was pressed, and a tab of an earlier task is not the page.
 	got := r.ok(r.Open(r.ctx, r.here+"/go"))
-	r.has(got, "The address you opened leads on", "Open "+strconv.Quote(r.there+"/other"), `Address: "about:blank"`)
+	r.has(got, "The address you opened leads on", "a page of it that you know", `Address: "about:blank"`)
 	r.lacks(got, "press it again", "unfinished", `(shown), signed-in, left from before`, `link "Checkout"`)
 
 	got = r.ok(r.Open(r.ctx, r.here+"/router"))
@@ -361,8 +364,8 @@ func TestAnAddressThatLeadsElsewhereIsSaidWithWhatCanBeDone(t *testing.T) {
 func TestAPageThatLeavesByItselfIsNotTheAddressThatWasOpened(t *testing.T) {
 	r := newRig(t)
 	got := r.ok(r.Open(r.ctx, r.here+"/leaves"))
-	r.has(got, "Before it leaves", `"localhost" is not a site the person added`, strconv.Quote(r.there+"/other"))
-	r.lacks(got, "The address you opened", "as it was before")
+	r.has(got, "Before it leaves", `"localhost" is not a site the person added`)
+	r.lacks(got, r.there, "The address you opened", "as it was before")
 }
 
 func TestWhatAnotherTabDoesIsNotLaidOnClaude(t *testing.T) {
@@ -390,8 +393,8 @@ func TestAPopUpThatSendsItsOpenerElsewhereAfterAPressIsLaidOnThatPress(t *testin
 			for !strings.Contains(got, "localhost") && r.ctx.Err() == nil {
 				got = r.ok(r.Read(r.ctx, 1))
 			}
-			r.has(got, "the person presses it again themselves", strconv.Quote(r.there+"/other"))
-			r.lacks(got, "nothing to do with")
+			r.has(got, "the person presses it again themselves")
+			r.lacks(got, r.there, "nothing to do with")
 		})
 	}
 }

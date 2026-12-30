@@ -49,8 +49,8 @@ var (
 // Blocked is the refusal of a site the owner has not added, in the signed-in window.
 type Blocked struct {
 	Site string
-	// Address is where a load that was stopped was going. It is "" for a page
-	// that is there, of which only the site is told.
+	// Address is that of the link that Claude pressed, where a load of just that was
+	// stopped. It is "" for any other, of which only the site is told.
 	Address string
 	by      cause
 }
@@ -82,7 +82,13 @@ func (b *Blocked) Error() string {
 		said += "If it is a step of signing in or paying at the site you pressed it on, do not open it: call ask_person with " +
 			"that site, and the person presses it again themselves. If not: "
 	}
-	return said + openAgain(b.Address) + " with open_page to see it in a clean window without any logins. " +
+	if b.Address == "" {
+		said += "Its address is not told, as it may hold a sign-in: to see that site, open a page of it that you know, " +
+			"or look for one with a search, with open_page, which shows it in a clean window without any logins. "
+	} else {
+		said += openAgain(b.Address) + " with open_page to see it in a clean window without any logins. "
+	}
+	return said +
 		"If the request needs the person's login at " + quote(b.Site) + ", call ask_person from its page with that as the site."
 }
 
@@ -144,8 +150,9 @@ type Driver struct {
 	opened  string // a pop-up the current operation brought
 	top     string // the target last brought to the front, or come there by itself
 	doing   cause  // what a load in current comes of now
-	// following says the last act was to press a link, which a tab it opens is for.
-	following bool
+	// following is the address of the link that the last act pressed, which a tab it
+	// opens is for, "" if it was another thing.
+	following string
 	grew      bool // a page opened a tab since makeRoom last looked
 	lost      *lost
 	went      map[string]tab // the tabs of a Chrome that is gone, by address
@@ -407,7 +414,7 @@ func (d *Driver) setup(ctx context.Context, l *link, s *cdp.Session) error {
 	l.pages[p.id] = p
 	if p.opener != "" && s.Waiting {
 		t := d.tabOf(p.id)
-		t.earlier, t.pressed, d.grew = false, !d.following, true
+		t.earlier, t.pressed, d.grew = false, d.following == "", true
 	}
 	if p.opener != "" && p.opener == d.current {
 		d.opened = p.id
@@ -1340,7 +1347,7 @@ func (d *Driver) allowed(f frame, clean bool) error {
 	switch {
 	case f.Failed != "" || strings.HasPrefix(f.URL, "chrome-error:"):
 		if clean || d.added(f.Failed) {
-			return &notLoaded{d.veil().address(f.Failed), f.unkept}
+			return &notLoaded{d.veil().mask(f.Failed), f.unkept}
 		}
 		return &notLoaded{siteOf(f.Failed), f.unkept}
 	case clean, strings.HasPrefix(f.URL, "chrome://new"):
