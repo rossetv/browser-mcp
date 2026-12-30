@@ -114,13 +114,10 @@ function missed ({ tabId, url }) {
   else if (press) turnRound(tabId, url)
   else if (trails.has(tabId)) {
     const trail = trails.get(tabId)
-    // Chrome brought this tab back, with history from before it was seen. It is taken off
-    // once, since what Chrome shows there asks for a button that the person has not got.
-    if (!trail.length && !trail.turned) {
-      trail.turned = true
-      chrome.tabs.goBack(tabId).catch(() => {})
-    }
-    trail.born = false
+    // Chrome brought this tab back, and no page of it was seen yet. It is taken off, past every such
+    // answer, since what Chrome shows there asks for a button that the person has not got. The start
+    // of its history ends that.
+    if (!trail.length) chrome.tabs.goBack(tabId).then(() => { trail.born = false; report() }, () => {})
   }
 }
 

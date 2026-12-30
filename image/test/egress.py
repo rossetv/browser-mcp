@@ -49,7 +49,7 @@ class Proxy(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        Proxy.posts += self.path == "http://page.example/sent"  # Chrome sends some of its own
+        Proxy.posts += self.path.startswith("http://page.example/sent")  # Chrome sends some of its own
         self.rfile.read(int(self.headers["Content-Length"]))
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")

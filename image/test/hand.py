@@ -42,6 +42,7 @@ class Extension:
         self.socket, _ = listener.accept()
         self.data = b""
         self.state = None
+        self.states = []
         self.done = {}
         self.orders = 0
 
@@ -63,6 +64,7 @@ class Extension:
             message, self.data = json.loads(self.data[4:end]), self.data[end:]
             if message["t"] == "state":
                 self.state = message
+                self.states.append(message)
             else:
                 self.done[message["id"]] = message["ok"]
 
@@ -353,8 +355,8 @@ def main():
     form, sent, popup = SITE + "form", SITE + "sent", SITE + "popup"
     send = "document.forms[0].submit()"
 
-    def post(target="_self"):
-        return f"document.body.innerHTML = '<form method=post action=/sent target={target}></form>'; {send}"
+    def post(target="_self", to="/sent"):
+        return f"document.body.innerHTML = '<form method=post action={to} target={target}></form>'; {send}"
 
     tab = claudes_tab(form)
     back_is("the first page of a tab that began empty has none before", form, False)
@@ -490,11 +492,29 @@ def main():
                    lambda s: s["page"] and s["page"]["url"] == form and s["page"]["loaded"])
     sent_after = devtools.read(SITE + "count", ["forms"])
     check("and sends no form again", sent_after == sent_before, (sent_before, sent_after))
+
+    # Two answers in a row, as of a password and then a code.
+    lost = claudes_tab(form)
+    back_is("the form in another tab", form, False)
+    act(lost, post())
+    back_is("its answer", sent, True)
+    act(lost, post(to="/sent?code"))
+    back_is("and the answer to that one's form", sent + "?code", True)
+    sent_before = devtools.read(SITE + "count", ["forms"])
+    show(lost)
+    restart()
+    extension.wait("brought back, a tab goes past every answer that is gone",
+                   lambda s: s["page"] and s["page"]["url"] == form and s["page"]["loaded"])
+    sent_after = devtools.read(SITE + "count", ["forms"])
+    check("and sends none of the forms again", sent_after == sent_before, (sent_before, sent_after))
+
     tab = claudes_tab(form)
     back_is("a form", form, False)
     answer_first()
     restart()
     gone("brought back with nothing behind, the answer is gone")
+    check("and Back is off there from the start", not any(s["page"] and s["page"]["url"] == sent and s["page"]["back"]
+                                                          for s in extension.states), extension.states)
 
     clean = devtools.call("Target.createBrowserContext")["browserContextId"]
     devtools.call("Target.createTarget", url=SITE, browserContextId=clean, newWindow=True)
