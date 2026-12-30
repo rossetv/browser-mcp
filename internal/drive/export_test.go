@@ -43,7 +43,7 @@ func (d *Driver) Forget() {
 // Hide gives a text as Claude is told it, on a page where these secrets are known.
 func Hide(s string, known ...string) string {
 	d := New(Options{})
-	d.learn(d.knownOf("", ""), known...)
+	d.learn(d.knownOf("tab", "page"), known...)
 	return d.veil().mask(s)
 }
 

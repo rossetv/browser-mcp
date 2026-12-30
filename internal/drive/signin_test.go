@@ -40,6 +40,16 @@ func TestAnAddressIsGivenWithoutWhatSignsIn(t *testing.T) {
 		`{"accessToken":"4\/0Ab.c", "otp": 482913, "page":"x9-1"}`: `{"accessToken":"[hidden]", "otp": [hidden], "page":"x9-1"}`,
 		`"{\"refresh_token\":\"r7Zk\"}"`:                           `"{\"refresh_token\":\"[hidden]\"}"`,
 		"It is eyJhbGciOiJub25l.eyJzdWIiOiIxIn0.c2ln here":         "It is [hidden] here",
+		// The whole of a value in JSON, whatever is in it, and an address there.
+		`{"refresh_token":"AbC\u002Bd\"e'f g","page":"x9-1"}`:             `{"refresh_token":"[hidden]","page":"x9-1"}`,
+		`{"password":"two words", 'password':'it "is" two'}`:              `{"password":"[hidden]", 'password':'[hidden]'}`,
+		`{"to":"https:\/\/a.example?scope=mail\u0026code=4/0A\u0026p=2"}`: `{"to":"https:\/\/a.example?scope=mail\u0026code=[hidden]\u0026p=2"}`,
+		`{"body":"{\"password\":\"a \\\"b\\\" c\"}"}`:                     `{"body":"{\"password\":\"[hidden]\"}"}`,
+		// In settings, in a header and between tags.
+		"access_token: abc and on":                              "access_token: [hidden] and on",
+		"curl -H 'Authorization: Bearer abc' -H 'X-Api-Key: b'": "curl -H 'Authorization: Bearer [hidden]' -H 'X-Api-Key: [hidden]'",
+		"<a:access_token type=\"b\">abc d</a:access_token>":     "<a:access_token type=\"b\">[hidden]</a:access_token>",
+		"Your password: Xy12Zw34":                               "Your password: [hidden]",
 		// A line that ends within one.
 		at + "/cb?code=4/0AbCd\nEf9Gh1Jk2Lm3Np4Q and on":      at + "/cb?code=[hidden]\n[hidden] and on",
 		"See " + at + "/a?token=ab12, or \"?state=x9-1\" now": "See " + at + "/a?token=[hidden] or \"?state=[hidden]\" now",
@@ -56,7 +66,9 @@ func TestAnAddressIsGivenWithoutWhatSignsIn(t *testing.T) {
 		at + "/watch?v=dQw4w9WgXcQ&list=PL12ab34CD56ef78GH90", at + "/rooms/4829133/harbour-view-204", at + "/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqpt/edit",
 		at + "/login?redirect_uri=https://www.example.com/en-GB/rooms/204&scope=openid%20profile&code_challenge_method=S256",
 		"The callback for room 4829133 is at 10:30", `{"state":"open", "code":"IE", "sku":"B0C12XYZ34", "requirePassword":true}`,
-		at + "/cb?page=2 Ef9Gh1Jk2Lm3Np4Q",
+		at + "/cb?page=2 Ef9Gh1Jk2Lm3Np4Q", at + "/w/index.php?title=OAuth&oldid=1393412787", at + "/confirm/4829133",
+		at + "/recovery-shoes/B0C12XYZ34", `{"tokenCount": 1234, "max":"2"}`, "pass=12 fail=3", "code=P2002", "status=200;code=E11000",
+		"Password: at least 8 letters", "Code: HX7Q2Z", "Authorization: required", "<token> goes here", "Day pass: 12", `{"code":"Not found"}`,
 	} {
 		if got := drive.Hide(address); got != address {
 			t.Errorf("%s\n gives %s", address, got)
@@ -68,14 +80,16 @@ func TestWhereAStoppedLoadWasGoingIsToldOfThePressedLinkAlone(t *testing.T) {
 	r := newRig(t)
 	r.lacks(r.ok(r.Open(r.ctx, r.here+"/signs")), "/cb", "0Ab", "reply")
 	page := r.ok(r.Open(r.ctx, r.here+"/leads"))
-	for _, element := range []string{`link "Continue"`, `link "A link from a mail"`, `link "A long one"`,
-		`link "A plain word to sign in with"`, `link "Moved"`, `button "Script"`, `button "Form"`} {
+	for _, element := range []string{`link "Continue"`, `link "A link from a mail"`, `link "A long one"`, `link "A short one to sign in with"`,
+		`link "Moved"`, `button "Script"`, `button "Form"`} {
 		got := r.ok(r.Click(r.ctx, r.ref(page, element)))
 		r.has(got, `"localhost" is not a site the person added`, "with open_page")
-		r.lacks(got, "Open \"http", "reply", "Zk29", "qwertyuiop", "mPq7")
+		r.lacks(got, "Open \"http", "reply", "Zk29", "mPq7", "aQzW")
 	}
 	got := r.ok(r.Click(r.ctx, r.ref(page, `link "A product"`)))
 	r.has(got, "Open "+strconv.Quote(r.there+"/cb?product=B0C12&q=red+shoes&code=IE&state=open#sizes"))
+	got = r.ok(r.Click(r.ctx, r.ref(page, `link "How to sign in"`)))
+	r.has(got, "Open "+strconv.Quote(r.there+"/login/how-to-reset-a-router?page=12"))
 }
 
 func TestNoWordsOfAPageHoldWhatSignsIn(t *testing.T) {
@@ -94,13 +108,16 @@ func TestNoWordsOfAPageHoldWhatSignsIn(t *testing.T) {
 
 func TestALongTextIsGoneThroughOnce(t *testing.T) {
 	const long = 1 << 20
-	known := make([]string, 300)
+	known := make([]string, 100_000)
 	for i := range known {
-		known[i] = strings.Repeat("a", 8+i) + "b"
+		known[i] = strings.Repeat("a", 8+i%100) + strconv.Itoa(i)
+	}
+	if got := drive.Hide("it is AAAAAAAA0 here", known...); got != "it is [hidden] here" {
+		t.Error(got)
 	}
 	texts := map[string]string{}
 	for _, shape := range []string{"a=", "code=", "code=IE;", "a=%26", "%3D%253D", "%25", "/", "//a", "/login/", "?&;#=", "a", "a ", "eyJabcdefghij", "eyJabcdefghij.",
-		`"a":`, `"code":"`, `\\`, "token ", "=\n", "login?a1b2c3d4=", "%"} {
+		`"a":`, `"code":"`, `\\`, "token ", "=\n", "login?a1b2c3d4=", "%", "aaaaaaaa ", "token:", "token: ", `"token":"`, "<token>a", `"token":"\\`, `\u0025`} {
 		texts[shape] = strings.Repeat(shape, long/len(shape))
 	}
 	done := make(chan struct{})

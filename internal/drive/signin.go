@@ -3,6 +3,7 @@ package drive
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -13,74 +14,103 @@ type span struct{ from, to int }
 
 var (
 	// signsInRe is for the names, without their gaps, of what alone signs somebody in or proves it.
-	signsInRe = regexp.MustCompile(`token$|secret$|assertion$|verifier$|challenge$|nonce$|signature$|credentials?$|sess(ion)?id$` +
-		`|^saml|^w(result|ctx)$|^(openid)?sig$|^(sid|ott|jwt|auth|authorization|bearer|magic|pass)$` +
+	signsInRe = regexp.MustCompile(`token(hash|value|key)?$|secret$|assertion$|verifier$|challenge$|nonce$|signature$|credentials?$|sess(ion)?id$` +
+		`|^saml|^w(result|ctx)$|^(openid)?sig$|^(sid|ott|jwt|auth|authorization|bearer|magic)$` +
 		`|^(relay|session|oauth|openid|auth|login)state$|^session(key|data)$|(api|access|secret|auth|login|private)key$` +
 		`|^(oob|user|device|access|activation|invit(e|ation)|reset|exchange|magic|sso|grant)code$`)
-	tokenRe = regexp.MustCompile(`\btoken\b`)
 	// aroundRe is for an address that has to do with signing in.
 	aroundRe = regexp.MustCompile(`(?i)callback|oauth|openid|oidc|saml|\bsso\b|log[-_]?in\b|sign[-_]?in\b|\bauth\b|authori[sz]|authenticat` +
-		`|verif(y|ication)|\bmagic([-_]?link)?\b|passw|\breset|\brecover|\binvit(e|ation)\b|\bactivat|action=rp\b` +
-		`|\bconfirm([/?=]|$|[-_]?(e?mail|account|user))`)
+		`|verif(y|ication)|\bmagic([-_]?link)?\b|passw|\binvit(e|ation)\b|\bactivat|action=rp\b` +
+		`|\b(confirm|recover(y)?|reset)([/?=]|$|[-_]?(e?mail|account|user|pass|pw))`)
 
 	// plainRe is, by a name that shops and maps use too, for the values that no
 	// sign-in has there: a country, a language, a dialling, post or error code or a
 	// voucher, or words.
 	plainRe = map[string]*regexp.Regexp{
 		"code": regexp.MustCompile(`^([A-Za-z]{1,3}([-_][A-Za-z]{2,4})?|\+?\d{1,3}|\d{5}|([A-Z]{3,12}|[a-z]{3,12})\d{0,3}` +
-			`|[A-Z]{1,2}\d[A-Z\d]?[+ ]\d[A-Z]{2}|[A-Z]{2,15}(_[A-Z]{2,15}){1,5})$`),
+			`|[A-Z]{1,2}\d[A-Z\d]?[+ ]\d[A-Z]{2}|[A-Z]{2,15}(_[A-Z]{2,15}){1,5}|[A-Z]\d{4,5}|[A-Za-z]+( [A-Za-z]+)+)$`),
+		"pass":    regexp.MustCompile(`^\d{1,3}$`),
 		"state":   wordsRe,
 		"ticket":  wordsRe,
 		"session": wordsRe,
 	}
 	wordsRe = regexp.MustCompile(`^([A-Za-z]{1,15}([-_+ ][A-Za-z]{1,15}){0,3}|\d{1,3})$`)
-	// madeRe is for letters and digits that a person made: a word or a few, a year behind it, a short number.
-	madeRe = regexp.MustCompile(`^(\w{1,5}|[A-Z]{1,15}\d{0,4}|[A-Za-z]?[a-z]{0,20}([A-Z][a-z]{2,20}){0,5}\d{0,4})$`)
+	// madeRe is for letters and digits that a person made: a word or a few, a year
+	// behind it, or a number that is not as long as most codes to sign in with.
+	madeRe = regexp.MustCompile(`^(\w{1,5}|\d{7,}|[A-Z]{1,15}\d{0,4}|[A-Za-z]?[a-z]{0,20}([A-Z][a-z]{2,20}){0,5}\d{0,4})$`)
 
 	// jwtRe is for a signed token, which its first letters give away.
 	jwtRe = regexp.MustCompile(`eyJ[\w-]{10,}(\.[\w-]*){1,4}`)
-	// pairRe is for a name and its value in JSON, and in JSON inside a string.
-	pairRe = regexp.MustCompile(`([\w$.-]+)\\*["']\s*:\s*(?:\\*["']((?:[^\s"'\\<>]|\\/)+)|(\d+))`)
+	// headRe is for a name before its value: in JSON, in JSON inside a string too, with
+	// the quote that the value begins with, and in a header or a line of settings.
+	headRe = regexp.MustCompile(`([\w$.-]+)(?:(\\*["']\s*:\s*)(\\*["'])?|:[ \t]*((?i:bearer|basic) +)?)`)
+	tagRe  = regexp.MustCompile(`<([\w$.:-]+)[^<>]*>([^<>]+)</`)
+	// joinedRe is for a name that only a program uses.
+	joinedRe = regexp.MustCompile(`[A-Za-z][_-][A-Za-z]|[a-z][A-Z]`)
 )
 
 // letter gives the byte that stands at i, decoded where it is encoded as in an
-// address, more than once too, and how long it is there.
+// address, more than once too, or in JSON, and how long it is there.
 func letter(s string, i int) (b byte, long int) {
-	if s[i] != '%' {
-		return s[i], 1
+	hex := func(i int) (byte, bool) {
+		if i+2 > len(s) {
+			return 0, false
+		}
+		v, err := strconv.ParseUint(s[i:i+2], 16, 8)
+		return byte(v), err == nil
 	}
-	j := i + 1
-	for strings.HasPrefix(s[j:], "25") && isHex(s, j+2) {
-		j += 2
+	switch {
+	case s[i] == '%':
+		for j := i + 1; ; j += 2 {
+			b, ok := hex(j)
+			if !ok {
+				break
+			}
+			if _, more := hex(j + 2); b != '%' || !more {
+				return b, j + 2 - i
+			}
+		}
+	case strings.HasPrefix(s[i:], `\/`):
+		return '/', 2
+	case strings.HasPrefix(s[i:], `\u00`):
+		if b, ok := hex(i + 4); ok && b < 0x80 {
+			return b, 6
+		}
 	}
-	if !isHex(s, j) {
-		return '%', 1
-	}
-	return unhex(s[j])<<4 | unhex(s[j+1]), j + 2 - i
+	return s[i], 1
 }
 
-func isHex(s string, i int) bool {
-	const digits = "0123456789abcdefABCDEF"
-	return i+1 < len(s) && strings.IndexByte(digits, s[i]) >= 0 && strings.IndexByte(digits, s[i+1]) >= 0
+// closing is where the value ends that a quote behind so many backslashes began. One
+// behind more of them is part of it.
+func closing(s string, from, slashes int) int {
+	i, behind := from, 0
+	for ; i < len(s) && s[i] != '\n'; i++ {
+		if s[i] == '\\' {
+			behind++
+			continue
+		}
+		if s[i] == s[from-1] && behind <= slashes {
+			return i - behind
+		}
+		behind = 0
+	}
+	return i
 }
 
-func unhex(c byte) byte {
-	if c <= '9' {
-		return c - '0'
+// decoded gives a text decoded, and where each byte of it stands.
+func decoded(s string) (string, []int) {
+	b, from := make([]byte, 0, len(s)), make([]int, 0, len(s))
+	for i := 0; i < len(s); {
+		c, long := letter(s, i)
+		b, from = append(b, c), append(from, i)
+		i += long
 	}
-	return c&^0x20 - 'A' + 10
+	return string(b), from
 }
 
 func unescape(s string) string {
-	if !strings.Contains(s, "%") {
-		return s
-	}
-	b := make([]byte, 0, len(s))
-	for i := 0; i < len(s); {
-		c, long := letter(s, i)
-		b, i = append(b, c), i+long
-	}
-	return string(b)
+	s, _ = decoded(s)
+	return s
 }
 
 // signIns finds what signs in in a text: in its addresses, in its JSON, and tokens
@@ -90,14 +120,45 @@ func signIns(s string) []span {
 	for _, at := range jwtRe.FindAllStringIndex(s, -1) {
 		found = append(found, span{at[0], at[1]})
 	}
-	for _, at := range pairRe.FindAllStringSubmatchIndex(s, -1) {
-		value := span{max(at[4], at[6]), max(at[5], at[7])}
-		surely, plain := named(s[at[2]:at[3]])
-		if surely || plain != nil && !isPlain(plain, s[value.from:value.to]) {
-			found = append(found, value)
+	for _, at := range tagRe.FindAllStringSubmatchIndex(s, -1) {
+		if surely, _ := named(s[at[2]:at[3]]); surely {
+			found = append(found, span{at[4], at[5]})
 		}
 	}
 	parts := func(r rune) bool { return unicode.IsSpace(r) || r == '"' || r == '<' || r == '>' }
+	until := func(from int, end func(rune) bool) int {
+		if i := strings.IndexFunc(s[from:], end); i >= 0 {
+			return from + i
+		}
+		return len(s)
+	}
+	last := 0 // where the last value ended
+	for _, at := range headRe.FindAllStringSubmatchIndex(s, -1) {
+		if at[0] < last {
+			continue
+		}
+		name := s[at[2]:at[3]]
+		surely, plain := named(name)
+		if !surely && plain == nil {
+			continue
+		}
+		value := span{at[1], at[1]}
+		switch {
+		case at[6] >= 0:
+			value.to = closing(s, at[1], at[7]-at[6]-1)
+		case at[4] >= 0:
+			value.to = until(at[1], func(r rune) bool { return !unicode.IsDigit(r) })
+		default:
+			value.to = until(at[1], func(r rune) bool { return parts(r) || r == '\'' })
+			// "Password: at least" and "Code: HX7Q2Z" are for people.
+			surely = surely && (at[8] >= 0 || joinedRe.MatchString(name) || byChance(s[value.from:value.to], true))
+			plain = nil
+		}
+		last = value.to
+		if value.from < value.to && (surely || plain != nil && !isPlain(plain, s[value.from:value.to])) {
+			found = append(found, value)
+		}
+	}
 	open := false // the last address ended in a secret, which may go on after a line break
 	for i := 0; i < len(s); {
 		if r, long := utf8.DecodeRuneInString(s[i:]); parts(r) {
@@ -105,21 +166,18 @@ func signIns(s string) []span {
 			i += long
 			continue
 		}
-		long := strings.IndexFunc(s[i:], parts)
-		if long < 0 {
-			long = len(s) - i
-		}
-		address := s[i : i+long]
+		end := until(i, parts)
+		address := s[i:end]
 		in := inAddress(address)
 		if len(in) == 0 && open && byChance(address, false) {
-			in = []span{{0, long}}
+			in = []span{{0, len(address)}}
 		}
 		open = false
 		for _, at := range in {
-			open = open || at.to == long
+			open = open || at.to == len(address)
 			found = append(found, span{i + at.from, i + at.to})
 		}
-		i += long
+		i = end
 	}
 	return found
 }
@@ -134,7 +192,7 @@ func named(name string) (surely bool, plain *regexp.Regexp) {
 	if plain := plainRe[words]; plain != nil {
 		return false, plain
 	}
-	return signsInRe.MatchString(strings.ReplaceAll(words, " ", "")) || tokenRe.MatchString(words) || namesSecret(name), nil
+	return signsInRe.MatchString(strings.ReplaceAll(words, " ", "")) || namesSecret(name), nil
 }
 
 func isPlain(plain *regexp.Regexp, value string) bool {
@@ -167,7 +225,10 @@ func inAddress(s string) []span {
 	}
 	for i := len(marks) - 1; i >= 0; i-- {
 		m := &marks[i]
-		depth := min((m.to-m.from)/2, len(next)-1)
+		depth := 0
+		if s[m.from] == '%' {
+			depth = min((m.to-m.from)/2, len(next)-1)
+		}
 		switch m.is {
 		case '=':
 			m.ends = slices.Min(next[:depth+1])
@@ -185,7 +246,7 @@ func inAddress(s string) []span {
 		part := s[from:m.from]
 		value := span{m.to, m.ends}
 		// What only looks like a name is the end of a value in base64.
-		isName := m.is == '=' && value.from < value.to && marks[i+1].from > value.from
+		isName := m.is == '=' && marks[i+1].from > value.from
 		host := i > 1 && marks[i-1].is == '/' && marks[i-2].is == '/' && marks[i-2].to == marks[i-1].from
 		if around && !isName && !host && byChance(part, true) {
 			found = append(found, span{from, m.from})
@@ -227,18 +288,8 @@ func byChance(part string, around bool) bool {
 	return false
 }
 
-// harmless says that a link holds nothing that could sign in whoever opens it.
+// harmless says that no part of a link looks like what signs in whoever opens it.
 func harmless(link string) bool {
-	link = unescape(link)
-	_, rest, _ := strings.Cut(link, "://")
-	_, rest, _ = strings.Cut(rest, "/")
-	if aroundRe.MatchString(link) {
-		return false
-	}
-	for _, part := range strings.FieldsFunc(rest, func(r rune) bool { return strings.ContainsRune("/?&;#=", r) }) {
-		if byChance(part, false) {
-			return false
-		}
-	}
-	return true
+	parts := strings.FieldsFunc(unescape(link), func(r rune) bool { return strings.ContainsRune("/?&;#=", r) })
+	return !slices.ContainsFunc(parts[min(2, len(parts)):], func(part string) bool { return byChance(part, false) })
 }
