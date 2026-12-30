@@ -1,0 +1,193 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="982" viewBox="0 0 830 982" role="img" aria-label="Your phone’s page measures how long the finger or the key was down and sends the press to the gate. The gate limits the time, 0 to 500 ms, holds the press that long, and lets everything go when control ends or the connection drops. It sends button down and button up, or key down and key up, to the screen, TigerVNC’s Xvnc, built from Debian’s source with TigerVNC’s own fix, which says that its pointer is a mouse. Pointer and keys go on to Chrome, which starts only once the screen and its keyboard are ready, and the site gets the events. An emoji or a letter that no key has goes from the gate to Chrome’s extension, after a short wait, so that the keys before it have arrived."><style>:root{--page:#ffffff;--edge:#d1d9e0;--ink:#1f2328;--quiet:#59636e;--line:#6e7781;--shade:#1f23280f;--grey-tint:#f6f8fa;--grey-edge:#d1d9e0;--grey-ink:#59636e;--grey-solid:#6e7781;--blue-tint:#ddf4ff;--blue-edge:#a5d8ff;--blue-ink:#0969da;--blue-solid:#0969da;--orange-tint:#fff1e5;--orange-edge:#ffcfa3;--orange-ink:#bc4c00;--orange-solid:#d4622a;--purple-tint:#fbefff;--purple-edge:#e2c5ff;--purple-ink:#8250df;--purple-solid:#8250df;--green-tint:#e6fbeb;--green-edge:#9fe3b0;--green-ink:#1a7f37;--green-solid:#1f883d;--yellow-tint:#fff8d6;--yellow-edge:#ecd47e;--yellow-ink:#7d4e00;--yellow-solid:#bf8700;--pink-tint:#ffeff7;--pink-edge:#ffadda;--pink-ink:#a8388c;--pink-solid:#bf3989;--teal-tint:#d9f5f1;--teal-edge:#8bd6cc;--teal-ink:#0b6660;--teal-solid:#0d857c;--red-tint:#ffebe9;--red-edge:#ffc1bc;--red-ink:#cf222e;--red-solid:#cf222e}@media (prefers-color-scheme:dark){:root{--page:#0d1117;--edge:#3d444d;--ink:#f0f6fc;--quiet:#9198a1;--line:#7d8590;--shade:#00000000;--grey-tint:#151b23;--grey-edge:#3d444d;--grey-ink:#9198a1;--grey-solid:#656c76;--blue-tint:#121d2f;--blue-edge:#25487a;--blue-ink:#79c0ff;--blue-solid:#1f6feb;--orange-tint:#241810;--orange-edge:#70401d;--orange-ink:#ffa657;--orange-solid:#bd561d;--purple-tint:#1d1530;--purple-edge:#4b3480;--purple-ink:#d2a8ff;--purple-solid:#8957e5;--green-tint:#11231a;--green-edge:#245c35;--green-ink:#56d364;--green-solid:#238636;--yellow-tint:#211b0c;--yellow-edge:#5f4a14;--yellow-ink:#e3b341;--yellow-solid:#9e6a03;--pink-tint:#2a1322;--pink-edge:#6e2d53;--pink-ink:#f778ba;--pink-solid:#bf4b8a;--teal-tint:#0b2321;--teal-edge:#1d5a54;--teal-ink:#5fd6c9;--teal-solid:#127a71;--red-tint:#2a1517;--red-edge:#6e2b2e;--red-ink:#f85149;--red-solid:#da3633}}
+.f-title{font:700 22px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-sub{font:500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-head{font:650 15px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-bold{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-text{font:400 13px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-small{font:400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-label{font:600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif}.f-code{font:600 13px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}.f-file{font:500 12px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace}
+.c-ink{fill:var(--ink)}.c-quiet{fill:var(--quiet)}.c-white{fill:#fff}.s-ink{stroke:var(--ink)}.s-quiet{stroke:var(--quiet)}.s-white{stroke:#fff}.page,.card{fill:var(--page);stroke:var(--edge)}.shade{fill:var(--shade)}.on-page{fill:var(--page)}
+.tint-grey{fill:var(--grey-tint);stroke:var(--grey-edge)}.c-grey{fill:var(--grey-ink)}.s-grey{stroke:var(--grey-ink)}.solid-grey{fill:var(--grey-solid)}.l-grey{stroke:var(--grey-solid)}.tint-blue{fill:var(--blue-tint);stroke:var(--blue-edge)}.c-blue{fill:var(--blue-ink)}.s-blue{stroke:var(--blue-ink)}.solid-blue{fill:var(--blue-solid)}.l-blue{stroke:var(--blue-solid)}.tint-orange{fill:var(--orange-tint);stroke:var(--orange-edge)}.c-orange{fill:var(--orange-ink)}.s-orange{stroke:var(--orange-ink)}.solid-orange{fill:var(--orange-solid)}.l-orange{stroke:var(--orange-solid)}.tint-purple{fill:var(--purple-tint);stroke:var(--purple-edge)}.c-purple{fill:var(--purple-ink)}.s-purple{stroke:var(--purple-ink)}.solid-purple{fill:var(--purple-solid)}.l-purple{stroke:var(--purple-solid)}.tint-green{fill:var(--green-tint);stroke:var(--green-edge)}.c-green{fill:var(--green-ink)}.s-green{stroke:var(--green-ink)}.solid-green{fill:var(--green-solid)}.l-green{stroke:var(--green-solid)}.tint-yellow{fill:var(--yellow-tint);stroke:var(--yellow-edge)}.c-yellow{fill:var(--yellow-ink)}.s-yellow{stroke:var(--yellow-ink)}.solid-yellow{fill:var(--yellow-solid)}.l-yellow{stroke:var(--yellow-solid)}.tint-pink{fill:var(--pink-tint);stroke:var(--pink-edge)}.c-pink{fill:var(--pink-ink)}.s-pink{stroke:var(--pink-ink)}.solid-pink{fill:var(--pink-solid)}.l-pink{stroke:var(--pink-solid)}.tint-teal{fill:var(--teal-tint);stroke:var(--teal-edge)}.c-teal{fill:var(--teal-ink)}.s-teal{stroke:var(--teal-ink)}.solid-teal{fill:var(--teal-solid)}.l-teal{stroke:var(--teal-solid)}.tint-red{fill:var(--red-tint);stroke:var(--red-edge)}.c-red{fill:var(--red-ink)}.s-red{stroke:var(--red-ink)}.solid-red{fill:var(--red-solid)}.l-red{stroke:var(--red-solid)}
+.marked{stroke:var(--blue-solid);stroke-width:1.5}.icon{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.line{fill:none;stroke:var(--line);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 4}.hot{fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.ring{fill:none;stroke-width:2.2}.halo{opacity:.2}.play{opacity:0;animation:7.8s linear infinite}
+@keyframes k0{0%,6.41%{opacity:0}8.97%,10.51%{opacity:1}13.08%,100%{opacity:0}}@keyframes k1{0%,9.23%{opacity:0;stroke-dashoffset:98}9.49%{opacity:1;stroke-dashoffset:98}11.15%,15%{opacity:1;stroke-dashoffset:0}18.85%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k2{0%,9.23%{transform:translate(204px,172px);opacity:0}9.62%{transform:translate(204px,172px);opacity:1}11.15%{transform:translate(204px,270px);opacity:1}13.72%,100%{transform:translate(204px,270px);opacity:0}}@keyframes k3{0%,11.15%{opacity:0}13.72%,15.26%{opacity:1}17.82%,100%{opacity:0}}@keyframes k4{0%,13.97%{opacity:0;stroke-dashoffset:72}14.23%{opacity:1;stroke-dashoffset:72}15.9%,19.74%{opacity:1;stroke-dashoffset:0}23.59%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k5{0%,13.97%{transform:translate(204px,398px);opacity:0}14.36%{transform:translate(204px,398px);opacity:1}15.9%{transform:translate(204px,470px);opacity:1}18.46%,100%{transform:translate(204px,470px);opacity:0}}@keyframes k6{0%,15.9%{opacity:0}18.46%,20%{opacity:1}22.56%,100%{opacity:0}}@keyframes k7{0%,18.72%{opacity:0;stroke-dashoffset:62}18.97%{opacity:1;stroke-dashoffset:62}20.64%,24.49%{opacity:1;stroke-dashoffset:0}28.33%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k8{0%,18.72%{transform:translate(204px,554px);opacity:0}19.1%{transform:translate(204px,554px);opacity:1}20.64%{transform:translate(204px,616px);opacity:1}23.21%,100%{transform:translate(204px,616px);opacity:0}}@keyframes k9{0%,20.64%{opacity:0}23.21%,24.74%{opacity:1}27.31%,100%{opacity:0}}@keyframes k10{0%,23.46%{opacity:0;stroke-dashoffset:82}23.72%{opacity:1;stroke-dashoffset:82}25.38%,29.23%{opacity:1;stroke-dashoffset:0}33.08%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k11{0%,23.46%{transform:translate(204px,768px);opacity:0}23.85%{transform:translate(204px,768px);opacity:1}25.38%{transform:translate(204px,850px);opacity:1}27.95%,100%{transform:translate(204px,850px);opacity:0}}@keyframes k12{0%,25.38%{opacity:0}27.95%,29.49%{opacity:1}32.05%,100%{opacity:0}}@keyframes k13{0%,33.33%{opacity:0}35.9%,37.44%{opacity:1}40%,100%{opacity:0}}@keyframes k14{0%,36.15%{opacity:0;stroke-dashoffset:98}36.41%{opacity:1;stroke-dashoffset:98}38.08%,41.92%{opacity:1;stroke-dashoffset:0}45.77%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k15{0%,36.15%{transform:translate(204px,172px);opacity:0}36.54%{transform:translate(204px,172px);opacity:1}38.08%{transform:translate(204px,270px);opacity:1}40.64%,100%{transform:translate(204px,270px);opacity:0}}@keyframes k16{0%,38.08%{opacity:0}40.64%,42.18%{opacity:1}44.74%,100%{opacity:0}}@keyframes k17{0%,40.9%{opacity:0;stroke-dashoffset:72}41.15%{opacity:1;stroke-dashoffset:72}42.82%,46.67%{opacity:1;stroke-dashoffset:0}50.51%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k18{0%,40.9%{transform:translate(204px,398px);opacity:0}41.28%{transform:translate(204px,398px);opacity:1}42.82%{transform:translate(204px,470px);opacity:1}45.38%,100%{transform:translate(204px,470px);opacity:0}}@keyframes k19{0%,42.82%{opacity:0}45.38%,46.92%{opacity:1}49.49%,100%{opacity:0}}@keyframes k20{0%,45.64%{opacity:0;stroke-dashoffset:62}45.9%{opacity:1;stroke-dashoffset:62}47.56%,51.41%{opacity:1;stroke-dashoffset:0}55.26%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k21{0%,45.64%{transform:translate(204px,554px);opacity:0}46.03%{transform:translate(204px,554px);opacity:1}47.56%{transform:translate(204px,616px);opacity:1}50.13%,100%{transform:translate(204px,616px);opacity:0}}@keyframes k22{0%,47.56%{opacity:0}50.13%,51.67%{opacity:1}54.23%,100%{opacity:0}}@keyframes k23{0%,50.38%{opacity:0;stroke-dashoffset:268}50.64%{opacity:1;stroke-dashoffset:268}54.23%,58.08%{opacity:1;stroke-dashoffset:0}61.92%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k24{0%,50.38%{transform:translate(635px,378px);opacity:0}50.77%{transform:translate(635px,378px);opacity:1}54.23%{transform:translate(635px,646px);opacity:1}56.79%,100%{transform:translate(635px,646px);opacity:0}}@keyframes k25{0%,54.23%{opacity:0}56.79%,58.33%{opacity:1}60.9%,100%{opacity:0}}@keyframes k26{0%,57.05%{opacity:0;stroke-dashoffset:82}57.31%{opacity:1;stroke-dashoffset:82}58.97%,62.82%{opacity:1;stroke-dashoffset:0}66.67%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k27{0%,57.05%{transform:translate(204px,768px);opacity:0}57.44%{transform:translate(204px,768px);opacity:1}58.97%{transform:translate(204px,850px);opacity:1}61.54%,100%{transform:translate(204px,850px);opacity:0}}@keyframes k28{0%,58.97%{opacity:0}61.54%,63.08%{opacity:1}65.64%,100%{opacity:0}}@keyframes k29{0%,66.92%{opacity:0}69.49%,71.03%{opacity:1}73.59%,100%{opacity:0}}@keyframes k30{0%,69.74%{opacity:0;stroke-dashoffset:98}70%{opacity:1;stroke-dashoffset:98}71.67%,75.51%{opacity:1;stroke-dashoffset:0}79.36%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k31{0%,69.74%{transform:translate(635px,172px);opacity:0}70.13%{transform:translate(635px,172px);opacity:1}71.67%{transform:translate(635px,270px);opacity:1}74.23%,100%{transform:translate(635px,270px);opacity:0}}@keyframes k32{0%,71.67%{opacity:0}74.23%,75.77%{opacity:1}78.33%,100%{opacity:0}}@keyframes k33{0%,74.49%{opacity:0;stroke-dashoffset:72}74.74%{opacity:1;stroke-dashoffset:72}76.41%,80.26%{opacity:1;stroke-dashoffset:0}84.1%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k34{0%,74.49%{transform:translate(204px,398px);opacity:0}74.87%{transform:translate(204px,398px);opacity:1}76.41%{transform:translate(204px,470px);opacity:1}78.97%,100%{transform:translate(204px,470px);opacity:0}}@keyframes k35{0%,76.41%{opacity:0}78.97%,80.51%{opacity:1}83.08%,100%{opacity:0}}@keyframes k36{0%,79.23%{opacity:0;stroke-dashoffset:62}79.49%{opacity:1;stroke-dashoffset:62}81.15%,85%{opacity:1;stroke-dashoffset:0}88.85%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k37{0%,79.23%{transform:translate(204px,554px);opacity:0}79.62%{transform:translate(204px,554px);opacity:1}81.15%{transform:translate(204px,616px);opacity:1}83.72%,100%{transform:translate(204px,616px);opacity:0}}@keyframes k38{0%,81.15%{opacity:0}83.72%,85.26%{opacity:1}87.82%,100%{opacity:0}}@keyframes k39{0%,83.97%{opacity:0;stroke-dashoffset:82}84.23%{opacity:1;stroke-dashoffset:82}85.9%,89.74%{opacity:1;stroke-dashoffset:0}93.59%,100%{opacity:0;stroke-dashoffset:0}}@keyframes k40{0%,83.97%{transform:translate(204px,768px);opacity:0}84.36%{transform:translate(204px,768px);opacity:1}85.9%{transform:translate(204px,850px);opacity:1}88.46%,100%{transform:translate(204px,850px);opacity:0}}@keyframes k41{0%,85.9%{opacity:0}88.46%,90%{opacity:1}92.56%,100%{opacity:0}}@keyframes k42{0%,6.41%{opacity:0}8.97%,29.49%{opacity:1}32.05%,100%{opacity:0}}@keyframes k43{0%,33.33%{opacity:0}35.9%,63.08%{opacity:1}65.64%,100%{opacity:0}}@keyframes k44{0%,66.92%{opacity:0}69.49%,90%{opacity:1}92.56%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.play{animation:none}}</style>
+<rect x=".5" y=".5" width="829" height="981" rx="14" class="page"/>
+<text x="24" y="40" textLength="353" class="f-title c-ink">How a tap or a key reaches the site</text>
+<text x="24" y="63" textLength="474.8" class="f-sub c-quiet">The phone says how long you pressed, and the gate presses for as long.</text>
+<circle cx="29" cy="85.8" r="4" class="solid-blue"/>
+<g class="play" style="animation-name:k42">
+<circle cx="29" cy="85.8" r="7.5" class="ring l-blue"/>
+</g>
+<text x="43" y="90" textLength="211.6" class="f-label c-blue">You tap: pressed as long as you did.</text>
+<circle cx="285.6" cy="85.8" r="4" class="solid-blue"/>
+<g class="play" style="animation-name:k43">
+<circle cx="285.6" cy="85.8" r="7.5" class="ring l-blue"/>
+</g>
+<text x="299.6" y="90" textLength="226.4" class="f-label c-blue">An emoji waits for the letters before it.</text>
+<circle cx="29" cy="105.8" r="4" class="solid-blue"/>
+<g class="play" style="animation-name:k44">
+<circle cx="29" cy="105.8" r="7.5" class="ring l-blue"/>
+</g>
+<text x="43" y="110" textLength="277.5" class="f-label c-blue">The connection drops: the gate lets the key go.</text>
+<g transform="translate(0 48)">
+<rect x="24" y="97.5" width="360" height="76" rx="10" class="shade"/>
+<rect x="24" y="96" width="360" height="76" rx="10" class="card marked"/>
+<rect x="36" y="119" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(41.4 124.4) scale(0.8)" class="icon s-white"><rect x="6.8" y="2.8" width="10.4" height="18.4" rx="2.4"/><path d="M10.8 18h2.4"/></g>
+<text x="76" y="122" textLength="117" class="f-bold c-ink">Your phone’s page</text>
+<text x="76" y="138.5" textLength="226.7" class="f-small c-quiet">measures how long the finger or the key</text>
+<text x="76" y="155" textLength="55.9" class="f-small c-quiet">was down</text>
+<rect x="455" y="97.5" width="351" height="76" rx="10" class="shade"/>
+<rect x="455" y="96" width="351" height="76" rx="10" class="card"/>
+<rect x="467" y="119" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(472.4 124.4) scale(0.8)" class="icon s-white"><path d="M6.8 6.8l10.4 10.4M17.2 6.8L6.8 17.2"/></g>
+<text x="507" y="130.3" textLength="137.7" class="f-bold c-ink">The connection drops</text>
+<text x="507" y="146.8" textLength="131.6" class="f-small c-quiet">while a key is still down</text>
+<rect x="24" y="240" width="782" height="548" rx="14" class="tint-grey"/>
+<rect x="44" y="271.5" width="742" height="128" rx="10" class="shade"/>
+<rect x="44" y="270" width="742" height="128" rx="10" class="card marked"/>
+<rect x="56" y="319" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(61.4 324.4) scale(0.8)" class="icon s-white"><path d="M12 3l7.6 2.8v5.6c0 4.5-3.1 7.8-7.6 9.6-4.5-1.8-7.6-5.1-7.6-9.6V5.8zM8.6 12l2.5 2.5 4.4-4.7"/></g>
+<text x="96" y="311" textLength="55.5" class="f-bold c-ink">The gate</text>
+<text x="96" y="330" textLength="326.6" class="f-small c-quiet">limits the time, 0 to 500 ms, and holds the press that long</text>
+<text x="96" y="350" textLength="347.6" class="f-small c-quiet">lets everything go when control ends or the connection drops</text>
+<rect x="500" y="299.5" width="270" height="80" rx="10" class="shade"/>
+<rect x="500" y="298" width="270" height="80" rx="10" class="tint-blue marked"/>
+<rect x="512" y="323" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(517.4 328.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.6"/><path d="M12 7v5.2l3.4 2"/></g>
+<text x="552" y="326" textLength="75.8" class="f-bold c-ink">A short wait</text>
+<text x="552" y="342.5" textLength="180.5" class="f-small c-quiet">so that the keys before an emoji</text>
+<text x="552" y="359" textLength="69.3" class="f-small c-quiet">have arrived</text>
+<path d="M204 172L204 270" class="line"/>
+<path d="M200.4 265.2L204 270L207.6 265.2" class="line"/>
+<text x="216" y="216" textLength="113.3" class="f-small c-quiet">press, and how long</text>
+<path d="M635 172L635 270" class="line"/>
+<path d="M631.4 265.2L635 270L638.6 265.2" class="line"/>
+<text x="647" y="216" textLength="136.2" class="f-small c-quiet">no more from the phone</text>
+<rect x="44" y="471.5" width="400" height="84" rx="10" class="shade"/>
+<rect x="44" y="470" width="400" height="84" rx="10" class="card marked"/>
+<rect x="56" y="497" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(61.4 502.4) scale(0.8)" class="icon s-white"><rect x="3.4" y="4.6" width="17.2" height="14.8" rx="2.2"/><circle cx="8.8" cy="9.6" r="1.6"/><path d="M4 17.4l4.8-4.2 3.2 2.8 3.8-4 4.6 4.6"/></g>
+<text x="96" y="500" textLength="184.2" class="f-bold c-ink">The screen, TigerVNC’s Xvnc</text>
+<text x="96" y="516.5" textLength="289.4" class="f-small c-quiet">built from Debian’s source with TigerVNC’s own fix:</text>
+<text x="96" y="533" textLength="175" class="f-small c-quiet">says that its pointer is a mouse</text>
+<path d="M204 398L204 470" class="line"/>
+<path d="M200.4 465.2L204 470L207.6 465.2" class="line"/>
+<text x="216" y="430" textLength="132.7" class="f-small c-quiet">button down, button up</text>
+<text x="216" y="447" textLength="97.5" class="f-small c-quiet">key down, key up</text>
+<rect x="44" y="617.5" width="742" height="152" rx="10" class="shade"/>
+<rect x="44" y="616" width="742" height="152" rx="10" class="card"/>
+<rect x="60" y="632" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(65.4 637.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.8"/><path d="M3.2 12h17.6M12 3.2c5 5 5 12.6 0 17.6M12 3.2c-5 5-5 12.6 0 17.6"/></g>
+<text x="100" y="651.5" textLength="49.8" class="f-bold c-ink">Chrome</text>
+<rect x="60" y="677.5" width="384" height="72" rx="10" class="shade"/>
+<rect x="60" y="676" width="384" height="72" rx="10" class="card marked"/>
+<rect x="72" y="697" width="30" height="30" rx="8.4" class="solid-blue"/>
+<g transform="translate(77.4 702.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.6"/><path d="M12 7v5.2l3.4 2"/></g>
+<text x="112" y="708.3" textLength="88.8" class="f-bold c-ink">When it starts</text>
+<text x="112" y="724.8" textLength="271.1" class="f-small c-quiet">only once the screen and its keyboard are ready</text>
+<rect x="500" y="647.5" width="270" height="102" rx="10" class="shade"/>
+<rect x="500" y="646" width="270" height="102" rx="10" class="card"/>
+<rect x="512" y="682" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(517.4 687.4) scale(0.8)" class="icon s-white"><rect x="3.6" y="3.6" width="7" height="7" rx="1.6"/><rect x="13.4" y="3.6" width="7" height="7" rx="1.6"/><rect x="3.6" y="13.4" width="7" height="7" rx="1.6"/><rect x="13.4" y="13.4" width="7" height="7" rx="1.6"/></g>
+<text x="552" y="685" textLength="125.2" class="f-bold c-ink">Chrome’s extension</text>
+<text x="552" y="701.5" textLength="179" class="f-small c-quiet">puts in emoji and letters that no</text>
+<text x="552" y="718" textLength="42.8" class="f-small c-quiet">key has</text>
+<path d="M204 554L204 616" class="line"/>
+<path d="M200.4 611.2L204 616L207.6 611.2" class="line"/>
+<text x="216" y="588" textLength="93.4" class="f-small c-quiet">pointer and keys</text>
+<path d="M635 378L635 646" class="line"/>
+<path d="M631.4 641.2L635 646L638.6 641.2" class="line"/>
+<text x="647" y="504" textLength="109.2" class="f-small c-quiet">an emoji, or a letter</text>
+<text x="647" y="520.5" textLength="86.1" class="f-small c-quiet">that no key has</text>
+<rect x="44" y="851.5" width="400" height="60" rx="10" class="shade"/>
+<rect x="44" y="850" width="400" height="60" rx="10" class="card"/>
+<rect x="56" y="865" width="30" height="30" rx="8.4" class="solid-grey"/>
+<g transform="translate(61.4 870.4) scale(0.8)" class="icon s-white"><circle cx="12" cy="12" r="8.8"/><path d="M3.2 12h17.6M12 3.2c5 5 5 12.6 0 17.6M12 3.2c-5 5-5 12.6 0 17.6"/></g>
+<text x="96" y="876.3" textLength="50.5" class="f-bold c-ink">The site</text>
+<text x="96" y="892.8" textLength="124.3" class="f-small c-quiet">harbourstays.example</text>
+<path d="M204 768L204 850" class="line"/>
+<path d="M200.4 845.2L204 850L207.6 845.2" class="line"/>
+<text x="216" y="822" textLength="37.4" class="f-small c-quiet">events</text>
+<g class="play" style="animation-name:k0">
+<rect x="23" y="95" width="362" height="78" rx="11" class="ring l-blue"/>
+</g>
+<path d="M204 172L204 270" stroke-dasharray="98" class="play hot l-blue" style="animation-name:k1"/>
+<g class="play" style="animation-name:k2"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k3">
+<rect x="43" y="269" width="744" height="130" rx="11" class="ring l-blue"/>
+</g>
+<path d="M204 398L204 470" stroke-dasharray="72" class="play hot l-blue" style="animation-name:k4"/>
+<g class="play" style="animation-name:k5"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k6">
+<rect x="43" y="469" width="402" height="86" rx="11" class="ring l-blue"/>
+</g>
+<path d="M204 554L204 616" stroke-dasharray="62" class="play hot l-blue" style="animation-name:k7"/>
+<g class="play" style="animation-name:k8"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k9">
+<rect x="43" y="615" width="744" height="154" rx="11" class="ring l-grey"/>
+</g>
+<path d="M204 768L204 850" stroke-dasharray="82" class="play hot l-grey" style="animation-name:k10"/>
+<g class="play" style="animation-name:k11"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k12">
+<rect x="43" y="849" width="402" height="62" rx="11" class="ring l-grey"/>
+</g>
+<g class="play" style="animation-name:k13">
+<rect x="23" y="95" width="362" height="78" rx="11" class="ring l-blue"/>
+</g>
+<path d="M204 172L204 270" stroke-dasharray="98" class="play hot l-blue" style="animation-name:k14"/>
+<g class="play" style="animation-name:k15"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k16">
+<rect x="43" y="269" width="744" height="130" rx="11" class="ring l-blue"/>
+</g>
+<path d="M204 398L204 470" stroke-dasharray="72" class="play hot l-blue" style="animation-name:k17"/>
+<g class="play" style="animation-name:k18"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k19">
+<rect x="43" y="469" width="402" height="86" rx="11" class="ring l-blue"/>
+</g>
+<path d="M204 554L204 616" stroke-dasharray="62" class="play hot l-blue" style="animation-name:k20"/>
+<g class="play" style="animation-name:k21"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k22">
+<rect x="499" y="297" width="272" height="82" rx="11" class="ring l-blue"/>
+</g>
+<path d="M635 378L635 646" stroke-dasharray="268" class="play hot l-blue" style="animation-name:k23"/>
+<g class="play" style="animation-name:k24"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k25">
+<rect x="499" y="645" width="272" height="104" rx="11" class="ring l-grey"/>
+</g>
+<path d="M204 768L204 850" stroke-dasharray="82" class="play hot l-grey" style="animation-name:k26"/>
+<g class="play" style="animation-name:k27"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k28">
+<rect x="43" y="849" width="402" height="62" rx="11" class="ring l-grey"/>
+</g>
+<g class="play" style="animation-name:k29">
+<rect x="454" y="95" width="353" height="78" rx="11" class="ring l-grey"/>
+</g>
+<path d="M635 172L635 270" stroke-dasharray="98" class="play hot l-grey" style="animation-name:k30"/>
+<g class="play" style="animation-name:k31"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k32">
+<rect x="43" y="269" width="744" height="130" rx="11" class="ring l-blue"/>
+</g>
+<path d="M204 398L204 470" stroke-dasharray="72" class="play hot l-blue" style="animation-name:k33"/>
+<g class="play" style="animation-name:k34"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k35">
+<rect x="43" y="469" width="402" height="86" rx="11" class="ring l-blue"/>
+</g>
+<path d="M204 554L204 616" stroke-dasharray="62" class="play hot l-blue" style="animation-name:k36"/>
+<g class="play" style="animation-name:k37"><circle r="9" class="solid-blue halo"/><circle r="4.5" class="solid-blue"/></g>
+<g class="play" style="animation-name:k38">
+<rect x="43" y="615" width="744" height="154" rx="11" class="ring l-grey"/>
+</g>
+<path d="M204 768L204 850" stroke-dasharray="82" class="play hot l-grey" style="animation-name:k39"/>
+<g class="play" style="animation-name:k40"><circle r="9" class="solid-grey halo"/><circle r="4.5" class="solid-grey"/></g>
+<g class="play" style="animation-name:k41">
+<rect x="43" y="849" width="402" height="62" rx="11" class="ring l-grey"/>
+</g>
+<rect x="292.9" y="85" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="302.9" y="100.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="40" y="229" width="95.7" height="22" rx="11" class="on-page"/>
+<text x="50" y="244.2" textLength="67.5" class="f-label c-grey">Your server</text>
+<rect x="694.9" y="259" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="704.9" y="274.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="708.9" y="287" width="47.1" height="22" rx="11" class="on-page"/>
+<text x="718.9" y="302.2" textLength="24.2" class="f-label c-blue">new</text>
+<rect x="352.9" y="459" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="362.9" y="474.2" textLength="51" class="f-label c-blue">changed</text>
+<rect x="352.9" y="665" width="77.1" height="22" rx="11" class="on-page"/>
+<text x="362.9" y="680.2" textLength="51" class="f-label c-blue">changed</text>
+</g>
+</svg>
