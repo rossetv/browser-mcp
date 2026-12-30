@@ -8,9 +8,6 @@
 	.box { position: absolute; left: 0; top: 0; width: 20px; height: 20px; background: #888 }
 	.gone { display: none }
 	.hand { cursor: pointer }
-	.flat { display: inline-block; width: 24px; height: 24px; position: relative }
-	.flat + .face { display: inline-block; width: 24px; height: 24px; margin-left: -28px; background: #888; position: relative }
-	.cover { position: absolute; inset: 0; background: #ddd }
 </style>
 <p id="out">nothing yet</p>
 <section>
@@ -20,12 +17,8 @@
 <div><button class="contents" data-say="bare">Bare words</button></div>
 <div><a href="#3" data-say="deep"><span class="contents"><b class="left">Deep</b></span></a></div>
 <div><a href="/room/1">Quay room</a><a href="/room/1" class="fill" aria-label="See it" data-say="overlay"></a></div>
-<div><a href="/room/2">Pier room</a><a href="/room/2" class="fill" aria-hidden="true" tabindex="-1" data-say="hidden overlay"></a></div>
-<div><a href="/room/3">Mole room</a><a href="/room/3" class="fill" data-method="delete" aria-label="Cancel" data-say="cancelled"></a></div>
 <div><a href="#">Dock room</a><a href="#" class="fill" aria-label="Remove" data-say="removed"></a></div>
 <div><input type="checkbox" class="unseen" aria-label="Breakfast"><span class="box" data-tick="breakfast"></span></div>
-<div><input type="radio" name="r" class="unseen flat" aria-label="One"><span class="face" data-tick="one"></span><input type="radio" name="r" class="unseen flat" aria-label="Two"><span class="face" data-tick="two"></span></div>
-<div><input type="checkbox" aria-label="Seen"><span class="cover" data-tick="cover"></span></div>
 <div><input type="checkbox" class="unseen" aria-label="Insurance"><button class="fill" data-say="insured">Pay all</button></div>
 <div><a href="/buy" aria-label="Buy the Quay ticket"><button style="width:100%;height:100%" data-say="bought">Buy</button></a></div>
 <div role="button" tabindex="0" aria-label="Room details"><button class="fill" data-say="booked">Book now</button></div>

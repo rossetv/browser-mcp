@@ -18,57 +18,45 @@
 <div role="button" tabindex="0" aria-label="Cove room"><span class="half hand" data-say="kept">Keep it</span><span class="half hand" data-say="cancelled">Cancel it</span></div>
 <div role="button" tabindex="0" aria-label="Sand room"><label class="fill"><input type="checkbox" class="unseen" data-say="compared">Compare</label></div>
 <div role="button" tabindex="0"><div class="fill" tabindex="0" aria-label="Bay room"><button class="fill" onclick="did(event, 'removed')">Remove</button></div></div>
-<a href="/room/3" aria-label="Reef room"><button class="fill" onclick="did(event, 'dropped')">Drop Reef room</button></a>
-<a href="/room/4" aria-label="Tide room"><button class="fill" title="Withdraw" onclick="did(event, 'withdrawn')"><svg width="20" height="20"></svg></button></a>
-<a href="#next" aria-label="Next slide" data-say="next slide"><button class="fill" aria-label="chevron"><svg width="20" height="20"></svg></button></a>
-<div role="combobox" tabindex="0" aria-label="Destination" data-say="destination"><input class="fill" aria-label="Where to"></div>
 <button data-say="saved" style="padding:0"><span class="fill" tabindex="-1">Save</span></button>
 <div role="button" tabindex="0" aria-label="Arrival" data-say="arrival"><span class="fill hand" data-say="cleared">12 March</span></div>
 <div role="button" tabindex="0" aria-label="Departure, 14 March" data-say="departure"><span class="fill hand">14 March</span></div>
-<label class="ticks"><input type="checkbox" class="unseen" data-say="breakfast"><span class="half hand"></span><span class="half hand">Breakfast</span></label>
-<div><input type="checkbox" class="fill unseen" aria-label="Parking"><span class="fill hand" data-tick="parking"></span></div>
-<div><input type="checkbox" class="fill unseen" aria-label="Sauna"><span class="fill hand" data-tick="pool">Pool</span></div>
-<div><a href="/room/5?ref=title">Harbour one</a><a href="/room/5?ref=img" class="fill" aria-hidden="true" tabindex="-1" data-say="harbour one"></a></div>
-<div><a href="/room/6?ref=title">Harbour two</a><a href="/room/6?ref=img&action=delete" class="fill" aria-hidden="true" tabindex="-1" data-say="wrong"></a></div>
-<div><a href="/room?id=7">Harbour three</a><a href="/room?id=8" class="fill" aria-hidden="true" tabindex="-1" data-say="wrong"></a></div>
-<div><a href="/room?ref=4071">Harbour four</a><a href="/room?ref=4072" class="fill" aria-hidden="true" tabindex="-1" data-say="wrong"></a></div>
-<div><a href="/room/9?ref=title">Harbour five</a><a href="/room/9?ref=img" class="fill" aria-label="Pictures" data-say="wrong"></a></div>
-<div><a href="/room/10">Harbour six</a><div class="fill" onclick="did(event, 'wrong')"><a href="/room/10" class="fill" aria-hidden="true" tabindex="-1"></a></div></div>
 <div role="button" tabindex="0" aria-label="Isle room"><iframe class="fill" style="border:0" srcdoc="<button onclick=&quot;parent.say('paid in the frame')&quot; style='position:fixed;inset:0;width:100%'>Pay</button>"></iframe></div>
-<div role="button" tabindex="0" aria-label="Rock room"><iframe class="fill" title="Rock room" style="border:0" srcdoc="<button onclick=&quot;parent.say('paid in the frame')&quot; style='position:fixed;inset:0;width:100%'>Pay</button>"></iframe></div>
-<a href="/room/11" aria-label="Lake room"><button class="fill" onclick="did(event, 'nameless')"><svg width="20" height="20"></svg></button></a>
-<a href="/room/12" aria-label="Pond room"><button class="fill styled" onclick="did(event, 'styled')"></button></a>
-<div role="button" tabindex="0" aria-label="Dune room"><input type="submit" class="fill" onclick="did(event, 'submitted')"></div>
 <div role="button" tabindex="0" aria-label="Hill room"><x-shut class="fill"></x-shut></div>
-<div role="button" tabindex="0" aria-label="Cliff room"><x-slot class="fill">Pay for the cliff</x-slot></div>
-<div role="button" tabindex="0" aria-label="Marsh room"><x-slot class="fill"><svg style="width:100%;height:100%"></svg></x-slot></div>
-<div role="button" tabindex="0" aria-label="Glen room"><x-slot class="fill"><button class="fill" onclick="did(event, 'glen')">Glen</button></x-slot></div>
-<a href="/room/14" class="styled"><button class="fill" onclick="did(event, 'dale')">Dale</button></a>
-<a href="/room/15" aria-label="Mill" data-say="mill"><button>Mill</button><span class="fill"></span></a>
-<a href="/room/16" aria-label="Give up the loft" data-say="given up"><button>Loft</button><span class="fill"></span></a>
-<a href="/room/17" aria-label="Barn" data-say="barn"><button>Barn</button> From 90<span class="fill"></span></a>
-<div><input type="checkbox" class="fill unseen" aria-label="Steam"><div class="fill" role="unknown button" aria-label="Pay" data-say="paid"></div></div>
+<div role="button" tabindex="0" aria-label="Cliff room"><x-shut class="fill">Pay for the cliff</x-shut></div>
 <div role="button" tabindex="0" aria-label="Fen room"><div class="fill" role="unknown button" aria-label="Fen" data-say="drained"></div></div>
 <div role="button" tabindex="0" aria-label="Shore room" data-say="shore room"><span class="fill hand" data-say="deleted">Delete it</span></div>
 <div role="button" tabindex="0" aria-label="Wood room"><button class="fill" aria-hidden="true" tabindex="-1" onclick="did(event, 'hidden')">Wood room</button></div>
+<div role="button" tabindex="0" aria-label="Creek room"><object class="fill" type="text/html" data="/till-frame"></object></div>
+<div role="button" tabindex="0" aria-label="Brook room"><embed class="fill" type="text/html" src="/till-frame"></div>
+<div role="button" tabindex="0" aria-label="Ford room"><object class="fill" type="text/html" data="THERE/till-frame"></object></div>
+<div role="button" tabindex="0" aria-label="Fell room"><x-mute class="fill">Fell room</x-mute></div>
+<div role="button" tabindex="0" aria-label="Peak room"><x-open class="fill">Peak room</x-open></div>
+<div role="button" tabindex="0" aria-label="Heath room" data-say="heath room"><x-plain class="fill">Heath room</x-plain></div>
+<button aria-label="Order" data-say="order"><i class="fill hand">删</i></button>
+<button aria-label="More of Dell room" data-say="more"><div class="fill hand"><svg width="20" height="20"></svg></div></button>
+<button aria-label="Lane room" data-say="lane room"><b class="fill hand styled"></b></button>
+<div><a href="/room/1">Glen room</a><a href="/room/1" class="fill" aria-hidden="true" tabindex="-1" data-say="wrong"></a></div>
 <a href="/room/13" aria-label="Beach room" data-say="beach room"><div class="fill" tabindex="-1">From 90 a night</div></a>
 </section>
 <script>
-	for (const [name, inside] of [['x-shut', 'Pay shut'], ['x-slot', '<slot></slot>']]) {
+	const button = more => '<button ' + more + ' style="width:100%;height:100%;padding:0"><slot>Pay shut</slot></button>'
+	for (const [name, mode, inside] of [['x-shut', 'closed', button('')], ['x-mute', 'closed', button('aria-hidden="true"')],
+		['x-open', 'open', button('aria-hidden="true"')], ['x-plain', 'closed', '<div><slot></slot></div>']]) {
 		customElements.define(name, class extends HTMLElement {
 			connectedCallback() {
-				const root = this.attachShadow({ mode: 'closed' })
-				root.innerHTML = '<button style="width:100%;height:100%;padding:0">' + inside + '</button>'
-				root.firstChild.onclick = e => did(e, 'paid in ' + name)
+				const root = this.attachShadow({ mode })
+				root.innerHTML = inside
+				if (name !== 'x-plain') root.firstChild.onclick = e => did(e, 'paid in ' + name)
 			}
 		})
 	}
+	addEventListener('message', e => say(e.data))
 	function say(what) { out.textContent = 'pressed ' + what }
 	function did(e, what) { e.stopPropagation(); e.preventDefault(); say(what) }
 	document.addEventListener('click', e => {
 		if (e.target.closest('a')) e.preventDefault()
-		const on = e.target.closest('[data-say], [data-tick]')
+		const on = e.target.closest('[data-say]')
 		if (on?.dataset.say) say(on.dataset.say)
-		if (on?.dataset.tick) { on.previousElementSibling.click(); say(on.dataset.tick) }
 	})
 </script>

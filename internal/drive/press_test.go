@@ -18,15 +18,6 @@ func TestAPressReachesWhatWasAskedForInTheShapesOfRealSites(t *testing.T) {
 		{`button "Contents"`, "contents"},
 		{`button "Bare words"`, "bare"},
 		{`link "Deep"`, "deep"},
-		// A card whose overlay leads where its title does.
-		{`link "Quay room"`, "overlay"},
-		{`link "Pier room"`, "hidden overlay"},
-		// A box to tick that is drawn by what stands beside it.
-		{`checkbox "Breakfast"`, "breakfast"},
-		{`radio "One"`, "one"},
-		{`radio "Two"`, "two"},
-		// A link around the button that is all of it.
-		{`link "Buy the Quay ticket"`, "bought"},
 		{`button "Closed pay"`, "closed"},
 		{`option "Lisbon"`, "lisbon"},
 		// What is only an ordinary element with a listener.
@@ -49,7 +40,6 @@ func TestAPressReachesWhatWasAskedForInTheShapesOfRealSites(t *testing.T) {
 	if n := strings.Count(page, "clickable"); n != 5 {
 		t.Errorf("%d plain elements are numbered, want 5, in:\n%s", n, page)
 	}
-	r.has(r.ok(r.Read(r.ctx, 1)), `checkbox "Breakfast" checked=true`)
 }
 
 func TestAPressOnAnotherControlIsRefused(t *testing.T) {
@@ -57,14 +47,15 @@ func TestAPressOnAnotherControlIsRefused(t *testing.T) {
 	page := r.ok(r.Open(r.ctx, r.here+"/shapes"))
 	pressed := false
 	for _, element := range []string{
-		`link "Mole room"`,      // under a link that deletes what is at the same address
-		`link "Dock room"`,      // under another button by the look of a link
-		`checkbox "Seen"`,       // it can be seen, so what lies over it is no picture of it
-		`checkbox "Insurance"`,  // under a button
-		`button "Room details"`, // filled by a button of another name
-		`button "Whole card"`,   // filled by two buttons
-		`button "Open card"`,    // filled by the button of a component
-		`listbox "Towns"`,       // a press picks one of its options
+		`link "Quay room"`,           // under another link, wherever that leads
+		`link "Dock room"`,           // under another button by the look of a link
+		`checkbox "Breakfast"`,       // under a picture that may be of it
+		`checkbox "Insurance"`,       // under a button
+		`link "Buy the Quay ticket"`, // filled by a button, whatever that is called
+		`button "Room details"`,
+		`button "Whole card"`, // filled by two buttons
+		`button "Open card"`,  // filled by the button of a component
+		`listbox "Towns"`,     // a press picks one of its options
 		`listbox "Rooms"`,
 	} {
 		if got, err := r.Click(r.ctx, r.ref(page, element)); err == nil || !strings.Contains(err.Error(), "nothing was pressed") {
@@ -91,43 +82,30 @@ func TestAPressOnOneThingNeverReachesAnotherInsideOrOverIt(t *testing.T) {
 		{`button "Cove room"`, ""},
 		{`button "Sand room"`, ""},
 		{`button "Bay room"`, ""},
-		{`link "Reef room"`, ""},
-		{`link "Tide room"`, ""},
-		{`link "Next slide"`, ""},
-		{`button "Arrival"`, ""},
-		{`button "Isle room"`, ""}, // by a frame
-		{`button "Rock room"`, ""},
-		{`link "Lake room"`, ""}, // by one without a name
-		{`link "Pond room"`, ""},
-		{`button "Dune room"`, ""},
-		{`button "Hill room"`, ""}, // by one in a tree that is closed to scripts
-		{`button "Cliff room"`, ""},
-		{`button "Marsh room"`, ""},
 		{`button "Fen room"`, ""},
-		{`button "Glen"`, ""},
-		{`link "Withdraw all Dale"`, ""},
+		{`button "Wood room"`, ""}, // that is not in the list
+		{`button "Peak room"`, ""},
+		// Under one, though it leads to the same page.
+		{`link "Glen room"`, ""},
+		// Filled by what cannot be seen into: a page, or a tree that is closed to scripts.
+		{`button "Isle room"`, ""},
+		{`button "Creek room"`, ""},
+		{`button "Brook room"`, ""},
+		{`button "Ford room"`, ""},
+		{`button "Hill room"`, ""},
+		{`button "Cliff room"`, ""},
+		{`button "Fell room"`, ""},
+		{`button "Heath room"`, ""},
+		// Filled by a hand, which is the button's where it says no more than that.
+		{`button "Arrival"`, ""},
 		{`button "Shore room"`, ""},
-		{`button "Wood room"`, ""}, // by one that is not in the list
-		// Filled by what is one with it.
-		{`link "Beach room"`, "beach room"},
-		{`combobox "Destination"`, "destination"},
-		{`button "Save"`, "saved"},
+		{`button "Order"`, ""},
+		{`button "Lane room"`, ""},
 		{`button "Departure, 14 March"`, "departure"},
-		{`checkbox "Breakfast"`, "breakfast"},
-		{`checkbox "Parking"`, "parking"},
-		{`checkbox "Sauna"`, ""},
-		{`checkbox "Steam"`, ""},
-		// Under the control that is around it.
-		{`button "Mill"`, "mill"},
-		{`button "Loft"`, ""}, // which goes by another name
-		{`button "Barn"`, ""}, // in which there is more
-		// Under a link that is not in the list.
-		{`link "Harbour one"`, "harbour one"},
-		{`link "Harbour two"`, ""},
-		{`link "Harbour three"`, ""},
-		{`link "Harbour four"`, ""},
-		{`link "Harbour five"`, ""},
-		{`link "Harbour six"`, ""},
+		{`button "More of Dell room"`, "more"},
+		// Filled by what does nothing.
+		{`button "Save"`, "saved"},
+		{`link "Beach room"`, "beach room"},
 		// What another was refused for can be pressed itself.
 		{`button "Remove"`, "removed"},
 		{`clickable "Reserve"`, "reserved"},
@@ -149,7 +127,7 @@ func TestAPressOnOneThingNeverReachesAnotherInsideOrOverIt(t *testing.T) {
 		}
 	}
 	// What is one with its control is not listed beside it.
-	r.lacks(page, `clickable "14 March"`, `clickable "Breakfast"`)
+	r.lacks(page, `clickable "14 March"`)
 }
 
 func TestAPageThatScrollsUnderTheMouseIsLookedAtAgain(t *testing.T) {

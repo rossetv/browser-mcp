@@ -288,18 +288,15 @@ func gone(err error) error {
 	return err
 }
 
-// controls is what takes a press by what it is.
-const controls = `a[href], area[href], button, input, select, option, textarea, summary, iframe, audio[controls], ` +
-	`video[controls], [contenteditable=""], [contenteditable="true"], [role="button"], [role="link"], [role="checkbox"], ` +
-	`[role="radio"], [role="switch"], [role="tab"], [role="listbox"], [role="option"], [role="menuitem"], [role="menuitemcheckbox"], ` +
-	`[role="menuitemradio"], [role="treeitem"], [role="combobox"], [role="textbox"], [role="searchbox"], ` +
-	`[role="spinbutton"], [role="slider"]`
-
 // sees is how a page looks, whatever trees its elements are in, and which of them
 // are things of their own. What is listed and what a press may land on both go by
 // that, so that no press on one thing lands on another that has a number.
 const sees = `
-	const controls = '` + controls + `'
+	// controls is what takes a press by what it is.
+	const controls = 'a[href], area[href], button, input, select, option, textarea, summary, iframe, audio[controls], video[controls], ' +
+		'[contenteditable=""], [contenteditable="true"], ' + ['button', 'link', 'checkbox', 'radio', 'switch', 'tab', 'listbox', 'option',
+		'menuitem', 'menuitemcheckbox', 'menuitemradio', 'treeitem', 'combobox', 'textbox', 'searchbox', 'spinbutton', 'slider']
+		.map(role => '[role~="' + role + '" i]')
 	// real is the element of what a style draws before or after it.
 	const real = n => 'nodeType' in n ? n : n.element
 	const control = n => n.nodeType === 1 && n.matches(controls)
@@ -310,13 +307,8 @@ const sees = `
 	// tabindex says only that a script may move the focus there.
 	const told = n => control(n) || n.nodeType === 1 &&
 		(n.matches('[onclick]') || n.tabIndex >= 0 && n.matches('[tabindex]') || n.localName === 'label' && !!n.control)
-	// pointed is a hand that the mouse turns into there and not around it. A label is
-	// there to be pressed, so in one the hand must be on a part alone.
-	const pointed = n => {
-		if (!hand(n) || hand(parent(n))) return false
-		const label = n.closest('label')
-		return !label?.control || shows(label, k => hand(k) || k === label.control)
-	}
+	// pointed is a hand that the mouse turns into there and not around it.
+	const pointed = n => hand(n) && !hand(parent(n))
 	const kids = n => {
 		if (n.shadowRoot) return [...n.shadowRoot.childNodes]
 		const given = n.localName === 'slot' ? n.assignedNodes() : []
@@ -339,18 +331,16 @@ const sees = `
 		return [...kids(n).map(k => shown(k, out)), n.nodeType === 1 ? styled(n) : ''].join(' ')
 	}
 	const shows = (n, out) => kids(n).some(k => shown(k, out).trim()) || !!styled(n).trim()
-	const words = s => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
 	const label = n => n.getAttribute('aria-label') || (n.ariaLabelledByElements ?? []).map(l => l.textContent).join(' ')
+	const words = s => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
 	// fills says that one thing is all that shows in another.
-	const fills = (inner, outer) => !shows(outer, n => n === inner || n === outer.control)
-	// The nearest control around a thing, or the label of one.
-	const holder = n => { do n = parent(n); while (n && !control(n) && !(n.localName === 'label' && n.control)); return n }
-	// acts says that a press on this is of its own. What fills a control is a part of
-	// it, unless it is one itself or says what the control's label does not.
+	const fills = (inner, outer) => !shows(outer, n => n === inner)
+	// acts says that a press on this is of its own. A hand on all there is of a control
+	// is the control's, unless it says what the control's label does not.
 	const acts = n => {
-		if (control(n)) return true
-		if (!told(n) && !pointed(n)) return false
-		const over = holder(n)
+		if (told(n)) return true
+		if (!pointed(n)) return false
+		const over = n.closest(controls)
 		if (!over || !fills(n, over)) return true
 		const all = words(label(over))
 		return all.length > 0 && words(label(n) || shown(n)).some(w => !all.includes(w))
@@ -419,64 +409,24 @@ const outward = `async function(x, y, wait) {` + moves + `
 	}
 }`
 
-const follows = `
+const isLink = `function() {
 	// A link that does no more than lead to another page. One to the page itself is
 	// a button by another look.
 	const page = address => address.split('#')[0]
-	const leads = n => n.matches('a[href]') && /^https?:$/.test(n.protocol) && page(n.href) !== page(n.ownerDocument.URL)
-`
+	return this.matches('a[href]') && /^https?:$/.test(this.protocol) && page(this.href) !== page(this.ownerDocument.URL)
+}`
 
-const isLink = `function() {` + follows + `return leads(this) }`
-
-// findBetween gives what is on the way up from a node that a press hits: as far as
-// this element, a label of it, or else the first thing that is around both.
-const findBetween = `function(drawn) {` + sees + follows + `
-	const hit = real(drawn)
-	const around = new Set(), path = []
-	for (let n = up(this); n; n = up(n)) around.add(n)
-	let end = hit
-	while (end && end !== this && !(end.localName === 'label' && end.control === this) && !around.has(end)) {
-		path.push(end)
-		end = up(end)
+// findWay gives the nodes on the way up from one that a press hits to this element or
+// a label of it, none where it does not lead there, and which first acts by itself.
+const findWay = `function(drawn) {` + sees + `
+	const hit = real(drawn), way = []
+	// Of a text Chrome gives the parent, though the text may be in a slot in between.
+	let n = [...hit.childNodes].find(k => k.nodeType === 3 && k.assignedSlot && k.data.trim()) ?? hit
+	while (n && n !== this && !(n.localName === 'label' && n.control === this)) {
+		way.push(n)
+		n = up(n)
 	}
-	const way = [...path]
-	for (let n = end; n; n = up(n)) way.push(n)
-	const between = path.filter(acts)
-	const reaches = end === this || end?.localName === 'label' && end.control === this
-	while (!reaches && end && !control(end)) end = parent(end)
-
-	const [outer, inner] = [end, reaches ? between[0] : this]
-	const field = outer?.matches('[role="combobox"]') && inner?.matches('input, textarea')
-	// Where a link leads, but for a word that only tells the site which link it was.
-	const to = a => {
-		const url = new URL(a.href)
-		for (const [k, v] of [...url.searchParams]) if (/^(ref|utm_\w+)$/.test(k) && /^[a-z_-]*$/i.test(v)) url.searchParams.delete(k)
-		return url.href
-	}
-	const twins = (a, b) => [a, b].every(n => leads(n) &&
-		!n.matches('[onclick], [download], [data-method], [data-turbo-method], [data-remote]')) &&
-		(a.href === b.href || b.closest('[aria-hidden="true"]') && to(a) === to(b))
-	// A box to tick that cannot be seen itself is drawn by what stands beside it,
-	// or around it alone.
-	const pictured = () => {
-		if (!this.matches('input[type="checkbox"], input[type="radio"]') || this.checkVisibility({ opacityProperty: true })) return false
-		for (const next of ['nextElementSibling', 'previousElementSibling']) {
-			for (let n = this[next]; n && !control(n) && !n.querySelector(controls); n = n[next]) {
-				if (path.includes(n)) return getComputedStyle(n).position !== 'fixed'
-			}
-		}
-		return hit === this.parentElement && [...hit.querySelectorAll(controls)].every(n => n === this)
-	}
-	const drawnText = n => {
-		const all = document.createRange()
-		all.selectNode(n)
-		return all.getClientRects().length > 0
-	}
-	// Chrome tells a node only the first time that it is in what is given.
-	return [way, path.length, reaches, end ? way.indexOf(end) : -1, !!inner && !!outer && fills(inner, outer), !!field,
-		!reaches && between.length === 1 && twins(this, between[0]), !reaches && pictured(), shown(this),
-		between.map(n => [way.indexOf(n), control(n), shown(n)]),
-		[...hit.childNodes].find(n => n.nodeType === 3 && n.data.trim() && drawnText(n)) ?? null]
+	return n ? [way.findIndex(acts), ...way, n] : []
 }`
 
 const describe = `function() {` + sees + `
@@ -678,30 +628,22 @@ func (d *Driver) aim(ctx context.Context, p *page, r ref, el held, holders []hel
 		return nil, errors.New("that does not show on the page")
 	}
 	t := d.trial(p, r, el, wheel)
-	var refusal error = &covered{}
-	var second spot
+	refusal := &covered{}
 	for i, from := range found.Points {
 		at, err := d.up(ctx, p, holders, from, i == 0)
 		if err != nil {
 			return nil, err
 		}
-		reached, err := t.at(ctx, at)
-		var c *covered
-		switch {
-		case errors.As(err, &c):
-			if refusal.Error() == (&covered{}).Error() {
-				refusal = err
-			}
-		case err != nil:
-			return nil, err
-		case reached:
+		if err = t.at(ctx, at); err == nil {
 			return at, nil
-		case second == nil:
-			second = at
 		}
-	}
-	if second != nil {
-		return second, nil
+		var c *covered
+		if !errors.As(err, &c) {
+			return nil, err
+		}
+		if refusal.by == "" {
+			refusal = c
+		}
 	}
 	return nil, refusal
 }
@@ -754,8 +696,7 @@ func (d *Driver) still(ctx context.Context, p *page, r ref, el held, holders []h
 	if !slices.Equal(again, at) {
 		return &covered{} // it moved, or its frame did
 	}
-	_, err = d.trial(p, r, el, false).at(ctx, at)
-	return err
+	return d.trial(p, r, el, false).at(ctx, at)
 }
 
 func (d *Driver) move(ctx context.Context, p *page, at point) error {
