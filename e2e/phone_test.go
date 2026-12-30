@@ -4,6 +4,9 @@ package e2e
 
 import (
 	"context"
+	"os"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,8 +81,30 @@ func openPhoneIn(t *testing.T, browserContext, address string) *phone {
 	return p
 }
 
+// networkAtRest waits until every address of this machine's interfaces counts. A container's start gives
+// Linux a new one, which counts only a second or two later, and Chrome then drops every connection it has.
+func networkAtRest(t *testing.T) {
+	t.Helper()
+	until(t, "a network at rest", func() bool {
+		// Of Linux alone: elsewhere containers get no interface on this machine.
+		table, _ := os.ReadFile("/proc/net/if_inet6")
+		for line := range strings.Lines(string(table)) {
+			const tentative, failed = 0x40, 0x08
+			flags, err := strconv.ParseUint(strings.Fields(line)[4], 16, 32)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if flags&(tentative|failed) == tentative {
+				return false
+			}
+		}
+		return true
+	})
+}
+
 func (p *phone) goTo(address string) {
 	p.t.Helper()
+	networkAtRest(p.t)
 	p.check(p.s.Navigate(ctx(p.t), address))
 }
 
