@@ -55,6 +55,15 @@ test('nothing is said to be open only over an empty tab while Claude has control
   assert.equal(unknown.address, 'Checking the address')
 })
 
+test('control that could not be taken can be taken again over an empty tab too', () => {
+  const address = { before: '', site: 'chrome:', after: '', secure: false }
+  const v = view(state({ holder: 'claude', mine: false, failed: true, address }), true)
+  // The other screen has no button for it.
+  assert.equal(v.screen, 'live')
+  assert.ok(v.who.includes('Try again') && !v.give && !v.off)
+  assert.equal(v.address, 'No page open')
+})
+
 test('in control of an empty tab an address can be typed, and nowhere else in control', () => {
   for (const site of ['chrome:', 'about:blank']) {
     const empty = { address: { before: '', site, after: '', secure: false } }

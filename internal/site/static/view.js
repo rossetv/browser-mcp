@@ -28,7 +28,8 @@ export function view(state, connected, pending) {
   // Chrome's own pages have a scheme where a web page has its site.
   const empty = mine && !second && /^[a-z-]+:/.test(state.address?.site || '')
   const shared = { ...bare, off: !!pending, entry: claude || empty }
-  if (claude && blank && !taking) return { ...shared, screen: 'nothing', who: bad, bad: !!bad }
+  // That screen has no button to try again with.
+  if (claude && blank && !taking && !state.failed) return { ...shared, screen: 'nothing', who: bad, bad: !!bad }
   return {
     ...shared,
     control: mine,
