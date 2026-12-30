@@ -14,14 +14,14 @@ type span struct{ from, to int }
 
 var (
 	// signsInRe is for the names, without their gaps, of what alone signs somebody in or proves it.
-	signsInRe = regexp.MustCompile(`token(hash|value|key)?$|secret$|assertion$|verifier$|challenge$|nonce$|signature$|credentials?$|sess(ion)?id$` +
+	signsInRe = regexp.MustCompile(`token(hash|value|key|id|data|v?\d+)?$|secret$|assertion$|verifier$|challenge$|nonce$|signature$|credentials?$|sess(ion)?id$` +
 		`|^saml|^w(result|ctx)$|^(openid)?sig$|^(sid|ott|jwt|auth|authorization|bearer|magic)$` +
 		`|^(relay|session|oauth|openid|auth|login)state$|^session(key|data)$|(api|access|secret|auth|login|private)key$` +
 		`|^(oob|user|device|access|activation|invit(e|ation)|reset|exchange|magic|sso|grant)code$`)
 	// aroundRe is for an address that has to do with signing in.
 	aroundRe = regexp.MustCompile(`(?i)callback|oauth|openid|oidc|saml|\bsso\b|log[-_]?in\b|sign[-_]?in\b|\bauth\b|authori[sz]|authenticat` +
 		`|verif(y|ication)|\bmagic([-_]?link)?\b|passw|\binvit(e|ation)\b|\bactivat|action=rp\b` +
-		`|\b(confirm|recover(y)?|reset)([/?=]|$|[-_]?(e?mail|account|user|pass|pw))`)
+		`|\b(confirm|recover(y)?|resets?)([/?=.#&;]|$|[-_]?(e?mail|account|user|pass|pw|link|token|code|access))`)
 
 	// plainRe is, by a name that shops and maps use too, for the values that no
 	// sign-in has there: a country, a language, a dialling, post or error code or a
@@ -113,6 +113,9 @@ func unescape(s string) string {
 	return s
 }
 
+// parts says that a letter is in no address, so that one ends there.
+func parts(r rune) bool { return unicode.IsSpace(r) || r == '"' || r == '<' || r == '>' }
+
 // signIns finds what signs in in a text: in its addresses, in its JSON, and tokens
 // that stand alone. It goes through a text once, as a page may be long and hostile.
 func signIns(s string) []span {
@@ -125,7 +128,6 @@ func signIns(s string) []span {
 			found = append(found, span{at[4], at[5]})
 		}
 	}
-	parts := func(r rune) bool { return unicode.IsSpace(r) || r == '"' || r == '<' || r == '>' }
 	until := func(from int, end func(rune) bool) int {
 		if i := strings.IndexFunc(s[from:], end); i >= 0 {
 			return from + i

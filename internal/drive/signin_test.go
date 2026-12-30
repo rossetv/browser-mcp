@@ -3,6 +3,8 @@ package drive_test
 import (
 	"context"
 	"errors"
+	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"testing"
@@ -36,6 +38,10 @@ func TestAnAddressIsGivenWithoutWhatSignsIn(t *testing.T) {
 		at + "/?__clerk_ticket=Ab12Cd":                                       at + "/?__clerk_ticket=[hidden]",
 		at + "/verify?confirmation=482913&meta=aQzWkTbnPe&hash=9f8e7d6c":     at + "/verify?confirmation=[hidden]&meta=[hidden]&hash=[hidden]",
 		at + "/?user=sam&pass=weekend":                                       at + "/?user=sam&pass=[hidden]",
+		at + "/reset-link/Ab3dE9fGh1":                                        at + "/reset-link/[hidden]", at + "/reset-token/Ab3dE9fGh1": at + "/reset-token/[hidden]",
+		at + "/resets/Ab3dE9fGh1": at + "/resets/[hidden]", at + "/recovery-link/Ab3dE9fGh1": at + "/recovery-link/[hidden]",
+		at + "/reset.php?k=Ab3dE9fGh1": at + "/reset.php?k=[hidden]", at + "/reset#Ab3dE9fGh1": at + "/reset#[hidden]",
+		at + "/?token_v2=a&p=1": at + "/?token_v2=[hidden]&p=1", at + "/?token2=a&token_id=b&token_data=c": at + "/?token2=[hidden]&token_id=[hidden]&token_data=[hidden]",
 		// In JSON, in JSON in a string, and a signed token anywhere.
 		`{"accessToken":"4\/0Ab.c", "otp": 482913, "page":"x9-1"}`: `{"accessToken":"[hidden]", "otp": [hidden], "page":"x9-1"}`,
 		`"{\"refresh_token\":\"r7Zk\"}"`:                           `"{\"refresh_token\":\"[hidden]\"}"`,
@@ -133,6 +139,51 @@ func TestALongTextIsGoneThroughOnce(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Minute):
 		t.Fatal("it takes longer the longer the text is")
+	}
+}
+
+func TestALongTextIsHiddenAsAShortOneIs(t *testing.T) {
+	words := strings.Repeat("a word ", 1<<20/7-3)
+	for i := 0; i < 30; i += 6 { // where the text is taken apart is somewhere in it
+		text := words + strings.Repeat("x", i) + " code=4/0Ab correct horse " + words
+		if got := drive.Hide(text, "correct horse"); strings.Contains(got, "0Ab") || strings.Contains(got, "horse") ||
+			len(got) != len(text)-len("4/0Ab correct horse")+len("[hidden] [hidden]") {
+			t.Errorf("%d letters further on: %d of %d are left", i, len(got), len(text))
+		}
+	}
+}
+
+// It does not run beside others, whose memory would count.
+func TestAPageOfManyMegabytesTakesLittleMemoryMore(t *testing.T) {
+	const long, most = 10 << 20, 200 << 20
+	defer debug.SetGCPercent(debug.SetGCPercent(20))
+	for name, text := range map[string]string{
+		"unbroken":           strings.Repeat("/", long),
+		"long pieces":        strings.Repeat(strings.Repeat("/", 1<<20-9)+" ", 10),
+		"names":              strings.Repeat("a:", long/2),
+		"names with a space": strings.Repeat("a: ", long/3),
+	} {
+		runtime.GC()
+		var is runtime.MemStats
+		runtime.ReadMemStats(&is)
+		before, peak := is.HeapAlloc, uint64(0)
+		done := make(chan string)
+		go func() { done <- drive.Hide(text, "a secret") }()
+		for got := ""; got == ""; {
+			select {
+			case got = <-done:
+				if name == "unbroken" && got != "[hidden]" {
+					t.Errorf("%d letters of it are left", len(got))
+				}
+			case <-time.After(time.Millisecond):
+				runtime.ReadMemStats(&is)
+				peak = max(peak, is.HeapAlloc)
+			}
+		}
+		if peak > before+most {
+			t.Errorf("%s: %d MB more", name, (peak-before)>>20)
+		}
+		t.Logf("%s: %d MB", name, (max(peak, before)-before)>>20)
 	}
 }
 

@@ -260,8 +260,56 @@ func flat(s string) (text string, from []int) {
 	return string(b), append(from, len(s))
 }
 
-// secrets finds all in a text that is not told, in order.
-func (v veil) secrets(s string) []span {
+// secrets finds all in a text that is not told, in order. It goes through a long one
+// in parts, as what it keeps of each letter meanwhile takes many times its size.
+func (v veil) secrets(s string) (found []span) {
+	const (
+		most  = 1 << 20
+		twice = 1 << 16 // of the end of a part, as a secret may go on in the next
+	)
+	for from, last := 0, 0; last < len(s); {
+		end := min(from+most, len(s))
+		if end < len(s) {
+			end = from + strings.LastIndexFunc(s[from:end], parts) + 1
+		}
+		switch {
+		case end > last:
+			for _, at := range v.find(s[from:end]) {
+				found = append(found, span{from + at.from, from + at.to})
+			}
+			last = end
+			// It begins with a whole word too.
+			from = max(from, end-twice)
+			from += max(strings.IndexFunc(s[from:end], parts), 0)
+		case from < last:
+			from = last
+		default: // unbroken, and too long to be anything that a page needs
+			end = len(s)
+			if i := strings.IndexFunc(s[from:], parts); i >= 0 {
+				end = from + i
+			}
+			found = append(found, span{from, end})
+			from, last = end, end
+		}
+	}
+	return inOrder(found)
+}
+
+// inOrder makes one of those that overlap.
+func inOrder(found []span) (one []span) {
+	slices.SortFunc(found, func(a, b span) int { return a.from - b.from })
+	for _, at := range found {
+		if last := len(one) - 1; last >= 0 && at.from <= one[last].to {
+			one[last].to = max(one[last].to, at.to)
+		} else {
+			one = append(one, at)
+		}
+	}
+	return one
+}
+
+// find is secrets for a text that is not long.
+func (v veil) find(s string) []span {
 	found := signIns(s)
 	if len(v) > 0 {
 		text, from := flat(s)
@@ -287,16 +335,7 @@ func (v veil) secrets(s string) []span {
 			}
 		}
 	}
-	slices.SortFunc(found, func(a, b span) int { return a.from - b.from })
-	var one []span // of those that overlap
-	for _, at := range found {
-		if last := len(one) - 1; last >= 0 && at.from <= one[last].to {
-			one[last].to = max(one[last].to, at.to)
-		} else {
-			one = append(one, at)
-		}
-	}
-	return one
+	return inOrder(found)
 }
 
 // cover gives the part of a text from one place to another without what is not told.
