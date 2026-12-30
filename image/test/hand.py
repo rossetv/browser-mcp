@@ -6,7 +6,7 @@ import websocket
 
 CHROME = ["/chrome/current/opt/google/chrome/chrome", "--remote-debugging-port=9222", "--user-data-dir=/profile/p",
           "--password-store=basic", "--force-device-scale-factor=2", "--no-first-run", "--no-default-browser-check",
-          "--hide-crash-restore-bubble"]
+          "--hide-crash-restore-bubble", "--disable-gpu"]
 SITE = "http://page.example/"
 
 

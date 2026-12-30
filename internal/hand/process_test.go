@@ -224,7 +224,7 @@ func TestRunKeepsChromeAndEndsItCleanly(t *testing.T) {
 	args, _, _ = strings.Cut(args, "\n")
 	_, port, _ := net.SplitHostPort(o.CDPAddr)
 	want := "started-" + v1 + " --remote-debugging-port=" + port + " --user-data-dir=" + profile +
-		" --password-store=basic --force-device-scale-factor=2 --no-first-run --no-default-browser-check --hide-crash-restore-bubble"
+		" --password-store=basic --force-device-scale-factor=2 --no-first-run --no-default-browser-check --hide-crash-restore-bubble --disable-gpu"
 	// Any other flag, such as one that marks Chrome as automated, has to be argued for here.
 	if args != want {
 		t.Errorf("Chrome started with %q, want %q", args, want)

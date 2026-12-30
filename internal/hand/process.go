@@ -163,7 +163,10 @@ func (h *hand) chromeProcess() process {
 				"--force-device-scale-factor=2",
 				"--no-first-run",
 				"--no-default-browser-check",
-				"--hide-crash-restore-bubble")
+				"--hide-crash-restore-bubble",
+				// With no graphics card there is nothing to gain, and only without its GPU
+				// mode does the process that draws get a sandbox of its own.
+				"--disable-gpu")
 		},
 		started: func(ctx context.Context) {
 			for ctx.Err() == nil {
