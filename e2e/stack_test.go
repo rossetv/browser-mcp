@@ -200,14 +200,9 @@ func restartGate(t *testing.T) *claude {
 	t.Helper()
 	mustCompose(t, "restart", "-t", "5", "gate")
 	c := newClaude(t)
-	until(t, "a gate that answers", func() bool {
-		text, failed := c.try("open_page", args{"url": ferry})
-		if failed {
-			return strings.Contains(text, "locked") || strings.Contains(text, "person has control")
-		}
-		c.finish(t, taskOf(text))
-		return true
-	})
+	if task, _ := c.openOnceUp(t, ferry, "locked", "person has control"); task != "" {
+		c.finish(t, task)
+	}
 	return c
 }
 

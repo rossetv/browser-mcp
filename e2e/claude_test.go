@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -131,6 +132,38 @@ func (c *claude) open(t *testing.T, address string) (task, page string) {
 	t.Helper()
 	page = c.call(t, "open_page", args{"url": address})
 	return taskOf(page), page
+}
+
+// openOnceUp is open for a browser that may still be starting. A refusal that holds one of these words
+// ends the wait too, with no task.
+func (c *claude) openOnceUp(t *testing.T, address string, refusals ...string) (task, answer string) {
+	t.Helper()
+	defer func() {
+		if t.Failed() {
+			t.Logf("the last answer: %s", answer)
+		}
+	}()
+	until(t, "a browser that takes a page", func() bool {
+		a := args{"url": address}
+		if task != "" {
+			a["task"] = task
+		}
+		var failed bool
+		answer, failed = c.try("open_page", a)
+		// A call that fails can have begun the task all the same: without its word the next is told it is busy.
+		if word := taskOf(answer); word != "" {
+			task = word
+		}
+		if !failed {
+			return true
+		}
+		if slices.ContainsFunc(refusals, func(s string) bool { return strings.Contains(answer, s) }) {
+			task = ""
+			return true
+		}
+		return false
+	})
+	return task, answer
 }
 
 func (c *claude) finish(t *testing.T, task string) {

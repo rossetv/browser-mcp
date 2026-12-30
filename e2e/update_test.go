@@ -54,10 +54,6 @@ func TestAnUpdateWaitsForTheBrowserToBeFreeAndKeepsTheLogin(t *testing.T) {
 			t.Fatalf("Chrome %s still runs", running(t))
 		}
 	}
-	until(t, "the new Chrome to take a page", func() bool {
-		text, failed := c.try("open_page", args{"url": harbour + "/"})
-		page = text
-		return !failed
-	})
+	_, page = c.openOnceUp(t, harbour+"/")
 	wants(t, page, "Window: signed-in", account)
 }
