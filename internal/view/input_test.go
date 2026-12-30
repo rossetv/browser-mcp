@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/coder/websocket"
@@ -309,4 +310,25 @@ func TestRestoreAsksForTheScreenTheBrowserStartsWith(t *testing.T) {
 		251, 0, 3, 232, 7, 8, 1, 0,
 		0, 0, 0, 0, 0, 0, 0, 0, 3, 232, 7, 8, 0, 0, 0, 0,
 	})
+}
+
+func TestTheScreensHandLeadsNowhereElseAndFillsNoMemory(t *testing.T) {
+	var followed atomic.Bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("/state", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"chrome":"`+strings.Repeat("a", wire.MaxState)+`","bars":87}`)
+	})
+	mux.HandleFunc("/elsewhere", func(http.ResponseWriter, *http.Request) { followed.Store(true) })
+	mux.Handle("/", http.RedirectHandler("/elsewhere", http.StatusTemporaryRedirect))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	in := &Input{hand: srv.URL}
+	if _, err := in.bars(t.Context()); err == nil {
+		t.Error("a state of any length is read")
+	}
+	_, err := Dial(t.Context(), srv.URL)
+	if err == nil || in.insert(t.Context(), "a") == nil || followed.Load() {
+		t.Error("an answer that leads elsewhere was followed")
+	}
 }

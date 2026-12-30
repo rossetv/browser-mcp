@@ -82,7 +82,7 @@ type Input struct {
 
 // Dial connects to the screen through hand, whose address is such as "http://browser:7000".
 func Dial(ctx context.Context, hand string) (*Input, error) {
-	ws, res, err := websocket.Dial(ctx, hand+"/rfb", nil)
+	ws, res, err := websocket.Dial(ctx, hand+"/rfb", &websocket.DialOptions{HTTPClient: wire.ToHand})
 	if res != nil && res.Body != nil {
 		_ = res.Body.Close()
 	}
@@ -382,7 +382,7 @@ func (in *Input) bars(ctx context.Context) (int, error) {
 	if res.StatusCode != http.StatusOK {
 		return 0, fmt.Errorf("view: state: status %d", res.StatusCode)
 	}
-	if err := json.NewDecoder(res.Body).Decode(&state); err != nil {
+	if err := json.NewDecoder(io.LimitReader(res.Body, wire.MaxState)).Decode(&state); err != nil {
 		return 0, fmt.Errorf("view: state: %w", err)
 	}
 	if state.Page == nil && state.Bars == 0 {
@@ -412,7 +412,7 @@ func (in *Input) call(ctx context.Context, method, path string, body io.Reader) 
 	if err != nil {
 		return nil, fmt.Errorf("view: %w", err)
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := wire.ToHand.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("view: %w", err)
 	}

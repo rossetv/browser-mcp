@@ -104,7 +104,7 @@ func (c *Client) State(ctx context.Context) (s wire.State, err error) {
 	if res.StatusCode != http.StatusOK {
 		return s, fmt.Errorf("hand /state: status %d", res.StatusCode)
 	}
-	if err := json.NewDecoder(res.Body).Decode(&s); err != nil {
+	if err := json.NewDecoder(io.LimitReader(res.Body, wire.MaxState)).Decode(&s); err != nil {
 		return s, fmt.Errorf("hand /state: %w", err)
 	}
 	return s, nil
@@ -118,7 +118,7 @@ func (c *Client) Events(ctx context.Context, f func(wire.State)) error {
 		return err
 	}
 	defer func() { _ = ws.CloseNow() }()
-	ws.SetReadLimit(4 << 20)
+	ws.SetReadLimit(wire.MaxState)
 	for {
 		_, b, err := ws.Read(ctx)
 		if err != nil {
@@ -143,7 +143,7 @@ func (c *Client) Screen(ctx context.Context) (io.ReadWriteCloser, error) {
 }
 
 func (c *Client) dial(ctx context.Context, path string) (*websocket.Conn, error) {
-	ws, res, err := websocket.Dial(ctx, c.base+path, nil)
+	ws, res, err := websocket.Dial(ctx, c.base+path, &websocket.DialOptions{HTTPClient: wire.ToHand})
 	if res != nil && res.Body != nil {
 		_ = res.Body.Close()
 	}
@@ -158,7 +158,7 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) (*htt
 	if err != nil {
 		return nil, fmt.Errorf("hand %s: %w", path, err)
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := wire.ToHand.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("hand %s: %w", path, err)
 	}

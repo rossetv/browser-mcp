@@ -126,6 +126,18 @@ func TestDialSendsNoOrigin(t *testing.T) {
 	}
 }
 
+func TestDialFollowsNoRedirect(t *testing.T) {
+	var followed atomic.Bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("/elsewhere", func(http.ResponseWriter, *http.Request) { followed.Store(true) })
+	mux.Handle("/", http.RedirectHandler("/elsewhere", http.StatusTemporaryRedirect))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	if _, err := cdp.Dial(t.Context(), srv.URL, cdp.Options{}); err == nil || followed.Load() {
+		t.Errorf("err %v, followed %v", err, followed.Load())
+	}
+}
+
 func TestDialDoesNotWaitForAFrame(t *testing.T) {
 	f := newFake(t)
 	f.on = func(m sent) {

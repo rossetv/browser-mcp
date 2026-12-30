@@ -122,3 +122,25 @@ func TestEventsGivesEachStateAndSaysWhenItIsLost(t *testing.T) {
 		t.Errorf("got %v, %v", got, err)
 	}
 }
+
+func TestHandLeadsTheGateNowhereElseAndFillsNoMemory(t *testing.T) {
+	c, calls := server(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/elsewhere" {
+			http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
+		}
+	})
+	_, err := c.State(t.Context())
+	_, screen := c.Screen(t.Context())
+	if err == nil || screen == nil || c.Claude(t.Context(), true) == nil {
+		t.Error("an answer that leads elsewhere was taken")
+	}
+	if got := calls(); slices.ContainsFunc(got, func(call string) bool { return strings.Contains(call, "/elsewhere") }) {
+		t.Errorf("calls %q", got)
+	}
+
+	long := `{"chrome":"` + strings.Repeat("a", wire.MaxState) + `"}`
+	c, _ = server(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, long) })
+	if _, err := c.State(t.Context()); err == nil {
+		t.Error("a state of any length is read")
+	}
+}

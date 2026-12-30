@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"browser-mcp/internal/wire"
 )
 
 var (
@@ -168,7 +170,7 @@ const (
 // every one to come. It returns once those there are have been set up, but does
 // not wait for frames, as a stranger's may never answer. It sends no Origin header.
 func Dial(ctx context.Context, url string, opts Options) (*Conn, error) {
-	ws, _, err := websocket.Dial(ctx, url, nil) //nolint:bodyclose // the library closes it
+	ws, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{HTTPClient: wire.ToHand}) //nolint:bodyclose // the library closes it
 	if err != nil {
 		return nil, fmt.Errorf("cdp: %w", err)
 	}
