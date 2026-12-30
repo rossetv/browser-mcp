@@ -26,8 +26,7 @@ import (
 
 // Options names what hand runs and where. An empty field takes its default.
 type Options struct {
-	// Addr is where the HTTP server listens; empty: port 7000, on loopback and the gate's network.
-	Addr    string
+	Addr    string // where the HTTP server listens
 	Xvnc    string
 	Openbox string
 	// ChromeBin is Chrome's program inside a version folder.
@@ -45,6 +44,8 @@ type Options struct {
 	// tabsWait is how long a new Chrome has to show its page before it counts as up all the same.
 	tabsWait  time.Duration
 	listening func(net.Addr) // tests learn the port from it
+	// lookup finds a neighbour's addresses; tests name their own.
+	lookup func(ctx context.Context, network, host string) ([]net.IP, error)
 }
 
 func (o Options) withDefaults() Options {
@@ -52,6 +53,7 @@ func (o Options) withDefaults() Options {
 		field *string
 		value string
 	}{
+		{&o.Addr, ":7000"},
 		{&o.Xvnc, "Xvnc"},
 		{&o.Openbox, "openbox"},
 		{&o.ChromeBin, "opt/google/chrome/chrome"},
@@ -80,6 +82,9 @@ func (o Options) withDefaults() Options {
 		if *d.field == 0 {
 			*d.field = d.value
 		}
+	}
+	if o.lookup == nil {
+		o.lookup = net.DefaultResolver.LookupIP
 	}
 	if o.Log == nil {
 		o.Log = slog.Default()
@@ -148,11 +153,7 @@ func Run(ctx context.Context, o Options) error {
 		return fmt.Errorf("listening for the extension: %w", err)
 	}
 	defer func() { _ = native.Close() }()
-	addr := h.Addr
-	if addr == "" {
-		addr = loopback
-	}
-	listener, err := net.Listen("tcp", addr)
+	listener, err := net.Listen("tcp", h.Addr)
 	if err != nil {
 		return err
 	}
@@ -165,9 +166,6 @@ func Run(ctx context.Context, o Options) error {
 	server := h.server(base)
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
-	if h.Addr == "" {
-		go h.serveGate(ctx, server, served)
-	}
 	go h.acceptExtension(native)
 
 	slept := make(chan struct{})
@@ -208,6 +206,11 @@ func (h *hand) server(base context.Context) *http.Server {
 	mux.HandleFunc("POST /sleep", h.postSleep)
 	return &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := h.admit(r.Context(), r.RemoteAddr); err != nil {
+				h.Log.Warn("refused", "reason", err)
+				http.Error(w, "refused", http.StatusForbidden)
+				return
+			}
 			// A web page always sends an Origin or names another Host.
 			if _, ok := r.Header["Origin"]; ok || r.Host != wire.HandHost {
 				http.Error(w, "refused", http.StatusForbidden)
