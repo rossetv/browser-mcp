@@ -241,6 +241,7 @@ type page struct {
 	s           *cdp.Session
 	url         string // of the committed document, "" until there is one
 	failed      string // the address that Chrome shows an error page of its own for
+	unkept      bool   // that page is for a sent form's answer, which Chrome did not keep
 	loaded      bool   // the document was seen to load, and is no error page
 	loading     bool
 	dialog      *dialog
@@ -441,6 +442,9 @@ func (d *Driver) setup(ctx context.Context, l *link, s *cdp.Session) error {
 		return err
 	}
 	if ok, err := answered(2 * time.Second); ok {
+		if err == nil {
+			_, _ = d.document(ctx, p) // no event tells that it had failed before
+		}
 		return err
 	}
 	short, cancel := context.WithTimeout(ctx, time.Second)
@@ -538,7 +542,7 @@ func (d *Driver) event(l *link, e cdp.Event) {
 		if m.Frame.ID == id && m.Frame.ParentID == "" {
 			before := p.url
 			p.url = m.Frame.URL + m.Frame.Fragment
-			p.failed, p.loaded = m.Frame.Failed, m.Frame.Failed == ""
+			p.failed, p.unkept, p.loaded = m.Frame.Failed, false, m.Frame.Failed == ""
 			d.left(id, m.Frame.Loader)
 			d.passed(p, p.url) // the site's own worker may have answered it
 			// A load that began before this connection is the person's.
@@ -1156,6 +1160,7 @@ type frame struct {
 	Origin   string `json:"securityOrigin"`
 	// Failed is the address that did not load, where another page is shown for it.
 	Failed string `json:"unreachableUrl"`
+	unkept bool   // as in page
 }
 
 type frameTree struct {
@@ -1201,15 +1206,54 @@ func (d *Driver) frames(ctx context.Context, p *page, s *cdp.Session) (frameTree
 }
 
 // notLoaded is for a page of Chrome's own in place of the one asked for.
-type notLoaded struct{ address string }
+type notLoaded struct {
+	address string
+	unkept  bool
+}
 
 func (n *notLoaded) Error() string {
+	if n.unkept {
+		return "this page was the answer to a form, at " + quote(n.address) + ", and Chrome did not keep it: the form was sent, " +
+			"and only its answer is gone. Before you send anything again, look what came of it, as in the site's own list " +
+			"of orders, bookings or messages."
+	}
 	if n.address == "" {
 		return "this page did not load"
 	}
 	return "this page did not load: " + quote(n.address) + " could not be reached, or gave no page. The address may be wrong, " +
 		"its site may be down, or it is inside a private network, which this browser does not open."
 }
+
+// document is the top document of a page, and notes of one that did not load why.
+func (d *Driver) document(ctx context.Context, p *page) (f frame, err error) {
+	for range 3 { // it may leave while it is asked
+		var t frameTree
+		if t, err = d.frames(ctx, p, p.s); err != nil {
+			return frame{}, err
+		}
+		f = t.Frame
+		f.URL += f.Fragment
+		if f.Failed == "" {
+			return f, nil
+		}
+		if err = d.onDocument(ctx, p, isUnkept, &f.unkept); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return frame{}, err
+	}
+	d.mu.Lock()
+	p.failed, p.unkept, p.loaded = f.Failed, f.unkept, false
+	d.mu.Unlock()
+	return f, nil
+}
+
+// isUnkept looks for the error's code, which Chrome's page says in every language.
+const isUnkept = `async function() {
+	if (this.readyState !== 'complete') await new Promise(done => this.defaultView.addEventListener('load', done))
+	return this.body.innerText.includes('ERR_CACHE_MISS')
+}`
 
 // check is the second lock: before anything of a signed-in page is given or
 // touched, its top document must be of an added site. It returns that document.
@@ -1221,19 +1265,12 @@ func (d *Driver) check(ctx context.Context, p *page) (frame, error) {
 	d.mu.Unlock()
 	var f frame
 	if !open {
-		t, err := d.frames(ctx, p, p.s)
-		if err != nil && !errors.Is(err, cdp.ErrCrashed) {
+		var err error
+		if f, err = d.document(ctx, p); err != nil && !errors.Is(err, cdp.ErrCrashed) {
 			return f, err
 		}
-		f = t.Frame
-		f.URL += f.Fragment
 	}
 	crash := p.s.Crashed()
-	if f.Failed != "" {
-		d.mu.Lock()
-		p.failed, p.loaded = f.Failed, false
-		d.mu.Unlock()
-	}
 	if open || crash {
 		// The page answers nothing then.
 		f = frame{URL: known}
@@ -1252,9 +1289,9 @@ func (d *Driver) allowed(f frame, clean bool) error {
 	switch {
 	case f.Failed != "" || strings.HasPrefix(f.URL, "chrome-error:"):
 		if clean || d.added(f.Failed) {
-			return &notLoaded{d.veil().address(f.Failed)}
+			return &notLoaded{d.veil().address(f.Failed), f.unkept}
 		}
-		return &notLoaded{siteOf(f.Failed)}
+		return &notLoaded{siteOf(f.Failed), f.unkept}
 	case clean, strings.HasPrefix(f.URL, "chrome://new"):
 		return nil
 	case f.URL == "about:blank" || strings.HasPrefix(f.URL, "blob:"):

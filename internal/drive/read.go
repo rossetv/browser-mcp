@@ -180,6 +180,15 @@ func (d *Driver) read(ctx context.Context, l *link, p *page, part int) (string, 
 	}
 	d.notes = nil
 	d.mu.Unlock()
+	for _, t := range web {
+		d.mu.Lock()
+		other := l.pages[t.TargetID]
+		failed := other != nil && other != p && other.failed != ""
+		d.mu.Unlock()
+		if failed {
+			_, _ = d.document(ctx, other) // for the list to say why
+		}
+	}
 	head.WriteString(d.list(l, web, p.id))
 
 	text, given, parts, boxes := cut(v.render(lines), max(part, 1))
@@ -327,7 +336,7 @@ func (d *Driver) named(l *link, t cdp.TargetInfo, note string) string {
 		window = "clean"
 	}
 	p := l.pages[t.TargetID]
-	failed := p != nil && p.failed != ""
+	failed, unkept := p != nil && p.failed != "", p != nil && p.unkept
 	d.mu.Unlock()
 	if known.earlier {
 		window += ", left from before"
@@ -340,7 +349,10 @@ func (d *Driver) named(l *link, t cdp.TargetInfo, note string) string {
 	case known.pressed:
 		window += ", pressed"
 	}
-	if failed {
+	switch {
+	case unkept:
+		window += ", a sent form's answer that is gone"
+	case failed:
 		window += ", did not load"
 	}
 	name := "a site not added, " + quote(siteOf(t.URL))

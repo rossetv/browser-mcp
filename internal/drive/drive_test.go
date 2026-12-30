@@ -85,6 +85,7 @@ type rig struct {
 	said        chan string
 	when        chan struct{} // a send answers one page that asks /when
 	elsewhere   atomic.Bool   // the other site was asked for a page
+	booked      atomic.Int32  // forms sent to /book
 
 	mu    sync.Mutex
 	added []string
@@ -121,6 +122,16 @@ func newRig(t *testing.T) *rig {
 			return
 		case "/refused":
 			w.WriteHeader(http.StatusForbidden) // as the proxy does
+			return
+		case "/book":
+			w.Header().Set("Content-Type", "text/html")
+			if req.Method != http.MethodPost {
+				_, _ = io.WriteString(w, `<title>Book</title><form method="post"><button>Book it</button></form>`)
+				return
+			}
+			r.booked.Add(1)
+			w.Header().Set("Cache-Control", "no-store") // or Chrome may keep it, to go back to
+			_, _ = io.WriteString(w, `<title>Taken</title><p>Payment taken</p><a href="/next">Next</a>`)
 			return
 		case "/nothing":
 			w.WriteHeader(http.StatusNoContent)
@@ -835,6 +846,7 @@ func TestOpeningWaitsForAPageThatIsNotFinished(t *testing.T) {
 		r.lacks(got, unfinished)
 	}
 	r.has(r.ok(r.Open(r.ctx, r.here+"/endless")), "Harbour Stays", unfinished)
+	r.SetClock(func() time.Time { return time.Now().Add(time.Minute) }, nil)
 	r.has(r.ok(r.Read(r.ctx, 1)), "Harbour Stays", unfinished, "nothing on it has changed")
 }
 

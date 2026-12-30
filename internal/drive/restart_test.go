@@ -158,7 +158,7 @@ func TestATabThatCameBackIsGoneOnIn(t *testing.T) {
 	r.ok(r.Fill(r.ctx, fields, false))
 	r.restart(d, r.here+"/opens", form, r.here+"/next")
 	got := r.ok(r.Read(r.ctx, 1))
-	r.has(got, "started again", "came back", "may be gone", "Address: "+strconv.Quote(form), "(shown), signed-in, filled in")
+	r.has(got, "started again", "came back", "may be gone", "look what came of that", "Address: "+strconv.Quote(form), "(shown), signed-in, filled in")
 	r.lacks(got, "clean window")
 	var seen string
 	r.onPage(r.tab(form), `function() { return this.visibilityState }`, &seen)
@@ -173,13 +173,13 @@ func TestATabThatCameBackIsGoneOnIn(t *testing.T) {
 	if err == nil {
 		t.Fatal("a field of the page that is gone was filled")
 	}
-	r.has(err.Error(), "started again", "came back", "read_page")
+	r.has(err.Error(), "started again", "came back", "look what came of that", "read_page")
 
 	r.restart(d, r.here+"/next")
 	if _, err = r.Read(r.ctx, 1); err == nil {
 		t.Fatal("another tab was given as the page")
 	}
-	r.has(err.Error(), "started again", "did not come back", form)
+	r.has(err.Error(), "started again", "did not come back", "look what came of that", form)
 }
 
 func TestANewTaskLostNothing(t *testing.T) {
@@ -306,7 +306,7 @@ func TestALinkAfterANewStartLeadsToThePageClaudeWasOn(t *testing.T) {
 	if err := r.Resume(r.ctx); !errors.As(err, &restarted) {
 		t.Fatalf("Resume: %v", err)
 	}
-	r.has(restarted.ForLink(), "clean window is gone", "The link opens the page you were on")
+	r.has(restarted.ForLink(), "clean window is gone", "look what came of that", "The link opens the page you were on")
 	r.lacks(restarted.ForLink(), "Nothing was done", "hunter3")
 	if err := r.Resume(r.ctx); err != nil {
 		t.Errorf("said again: %v", err)
@@ -320,7 +320,7 @@ func TestALinkAfterANewStartLeadsToThePageClaudeWasOn(t *testing.T) {
 	if err := r.Resume(r.ctx); !errors.As(err, &restarted) {
 		t.Fatalf("Resume: %v", err)
 	}
-	r.has(restarted.ForLink(), "came back")
+	r.has(restarted.ForLink(), "came back", "look what came of that")
 	leads(r.here+"/next", r.tab(r.here+"/next"))
 }
 

@@ -139,11 +139,12 @@ func (d *Driver) resume(ctx context.Context) (*link, error) {
 			said += " The tab you were in did not come back."
 		}
 	}
+	// Always, as the tab may have come back to a form that was sent already.
+	said += " If something was sent from the page you were on, look what came of that before you send it again."
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	gone.said, d.current = true, back
-	return l, &Restarted{back: back != "", Gone: said, linked: gone.address != "", again: openAgain(gone.told) + " with open_page. " +
-		"If something was sent from the page you were on, look what came of that before you send it again."}
+	return l, &Restarted{back: back != "", Gone: said, linked: gone.address != "", again: openAgain(gone.told) + " with open_page."}
 }
 
 // cameBack finds the tab that Chrome brought back for the one at an address, of

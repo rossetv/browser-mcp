@@ -743,6 +743,45 @@ func TestAnAddressThatTheProxyRefusesDidNotLoad(t *testing.T) {
 	}
 }
 
+func TestAFormsAnswerThatChromeDidNotKeepIsNotSaidToBeOutOfReach(t *testing.T) {
+	r := newRig(t)
+	page := r.ok(r.Open(r.ctx, r.here+"/book"))
+	taken := r.ok(r.Click(r.ctx, r.ref(page, `button "Book it"`)))
+	r.has(taken, "Payment taken")
+	r.ok(r.Click(r.ctx, r.ref(taken, `link "Next"`)))
+	is := func(got string) {
+		t.Helper()
+		r.has(got, "the form was sent", "look what came of it", strconv.Quote(r.here+"/book"), "(shown), signed-in, pressed, a sent form's answer that is gone")
+		r.lacks(got, "could not be reached", "may be down", "did not load")
+	}
+	is(r.ok(r.Back(r.ctx)))
+	if _, err := r.Press(r.ctx, "Enter"); err == nil || !strings.Contains(err.Error(), "the form was sent") {
+		t.Errorf("pressed there: %v", err)
+	}
+
+	// Told so on a connection that did not see it go, and in the list from another tab.
+	lost := r.tab(r.here + "/book")
+	r.visits(r.here + "/next")
+	r.attach(r.tab(r.here + "/next"))
+	got := r.ok(r.Read(r.ctx, 1))
+	r.has(got, "The next page", "a sent form's answer that is gone: \"127.0.0.1\"")
+	r.lacks(got, "did not load")
+	r.Detach()
+	r.attach(lost)
+	got = r.ok(r.Read(r.ctx, 1))
+	r.has(got, "the form was sent", "look what came of it")
+	r.lacks(got, "could not be reached")
+
+	// Nor is more told of it on a site not added.
+	r.allow()
+	got = r.ok(r.Read(r.ctx, 1))
+	r.has(got, "the form was sent", "look what came of it")
+	r.lacks(got, "/book")
+	if n := r.booked.Load(); n != 1 {
+		t.Errorf("the form was sent %d times", n)
+	}
+}
+
 func TestAPageThatDidNotLoadIsToldByWhereItWasToGo(t *testing.T) {
 	r := newRig(t)
 	r.ok(r.Open(r.ctx, r.here+"/next"))
