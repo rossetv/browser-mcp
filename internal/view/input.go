@@ -407,7 +407,8 @@ func clicks(owed *float64, delta float64) int {
 // text types s and presses neither Enter nor Tab: those are keys. A text with a
 // line break or a tab goes whole into the focused field instead, as does one with a
 // character that has no key. The key of a single letter stays down until its lift, if
-// press numbers it.
+// press numbers it. Other text is typed too, however long: put in whole, it loses all but
+// one letter in a row of one-letter boxes, and nothing tells.
 func (in *Input) text(ctx context.Context, s string, press int) error {
 	if strings.ContainsAny(s, "\r\n\t") ||
 		strings.ContainsFunc(s, func(r rune) bool { return r >= utf8.RuneSelf && !isAccented(uint32(r)) }) {
