@@ -16,7 +16,8 @@ Do the steps in this order: what closes a door comes before what opens one. The 
   Tabs you open yourself are not limited.
   Chrome runs only while it is used, and stops about 5 minutes after: the program then takes about 100 MB in all. Claude's
   next call or your page starts it again, signed in as before and with its tabs, but not with what was typed on a page.
-  A form that Claude filled in for you stays for an hour.
+  Your page keeps it running while you look at it, and lets go after 5 minutes hidden. A form that Claude filled in
+  for you stays for an hour, and so does a browser you have control of and leave untouched.
 - A domain on Cloudflare, with [Zero Trust](https://developers.cloudflare.com/cloudflare-one/setup/) set up and a way
   to sign in to it. Cloudflare's [one-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/)
   by email needs no other account.

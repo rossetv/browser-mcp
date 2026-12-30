@@ -31,9 +31,9 @@ too, and you may be signed in there. One conversation uses the browser at a time
   no confirmation step, and nothing enforces it.
 - **What a page says can steer Claude.** So can anything else it reads. See [what you accept](SECURITY.md#what-you-accept),
   including what Cloudflare and whoever runs the machine can read.
-- **Not proven yet:** it has not been run behind a real Cloudflare, added to a real Claude account or tried on a real
-  phone; no sign-in at Google, Apple or Airbnb has been tried with it. A site may refuse the
-  browser or ask for a CAPTCHA: it has no graphics card, which a site can notice.
+- **Not proven yet:** it runs on an arm64 Mac behind a real Cloudflare, with a real Claude account and phone, but no
+  sign-in at Google, Apple or Airbnb has gone through yet, and Airbnb's own security check stayed blank on the first
+  try. A site may refuse the browser or ask for a CAPTCHA: it has no graphics card, which a site can notice.
 - **It does not** store passkeys (sign in another way), solve CAPTCHAs, fake a fingerprint, upload files to a site or
   hand Claude downloads.
 - A payment or sign-in that leaves a signed-in site for another, such as PayPal or your bank, stops Claude. You finish
