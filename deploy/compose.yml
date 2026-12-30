@@ -20,7 +20,7 @@ x-confined: &confined
 x-health: &health
   interval: 2m
   timeout: 10s
-  retries: 1
+  retries: 2
   start_period: 60s
   start_interval: 2s
 

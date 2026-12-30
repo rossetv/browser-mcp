@@ -45,6 +45,7 @@ failed=$(printf '%s\n' "$config" | jq -r '
           must(mounts == $w.mounts; "\($name): volumes are not \($w.mounts)"),
           must(.healthcheck.test == ["CMD", "/usr/local/bin/browser-mcp", "health", $w.health]
             and .healthcheck.disable != true; "\($name): healthcheck"),
+          must(.healthcheck.retries == 2; "\($name): unhealthy after another number of checks than 2"),
           must(.init == true; "\($name): no init"),
           must(.logging == {driver: "local", options: {"max-size": "10m", "max-file": "3"}}; "\($name): logs are not bounded"),
           must(.restart == "unless-stopped"; "\($name): restart policy"),
