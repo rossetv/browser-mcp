@@ -777,7 +777,7 @@ func (d *Driver) SwitchTab(ctx context.Context, n int) (string, error) {
 	if err := d.activate(ctx, l, p); err != nil {
 		return "", err
 	}
-	return d.after(ctx, l, 0)
+	return d.after(ctx, l, fill) // it may load only now
 }
 
 // CloseTab closes the tab of a number in the list that Read gives, but not the

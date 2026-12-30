@@ -451,6 +451,7 @@ func (d *Driver) setup(ctx context.Context, l *link, s *cdp.Session) error {
 	defer cancel()
 	_ = s.Navigate(short, dismissal) // it never loads
 	if ok, err := answered(time.Second); ok {
+		d.reviveEmpty(ctx, p)
 		return err
 	}
 	d.unanswered(ctx, p, enabled)
@@ -477,11 +478,25 @@ func (d *Driver) unanswered(ctx context.Context, p *page, enabled <-chan error) 
 			return
 		}
 		d.mu.Lock()
-		defer d.mu.Unlock()
 		if p.dialog == stuck {
 			p.dialog, p.opening = nil, make(chan struct{})
 		}
+		d.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+		defer cancel()
+		d.reviveEmpty(ctx, p)
 	}()
+}
+
+// reviveEmpty loads a tab that Chrome had brought back and not loaded yet, which does not
+// answer either and lost its load to the dismissal. From its history no form is sent again.
+func (d *Driver) reviveEmpty(ctx context.Context, p *page) {
+	if f, err := d.document(ctx, p); err != nil || f.URL != "" || f.Failed != "" {
+		return
+	}
+	if at, entries, err := p.s.GetNavigationHistory(ctx); err == nil && at >= 0 && at < len(entries) {
+		_ = p.s.NavigateToHistoryEntry(ctx, entries[at].ID)
+	}
 }
 
 // ownPage says the target is one of Chrome's own, such as a list of suggestions.
@@ -1290,6 +1305,9 @@ func (d *Driver) check(ctx context.Context, p *page) (frame, error) {
 		var err error
 		if f, err = d.document(ctx, p); err != nil && !errors.Is(err, cdp.ErrCrashed) {
 			return f, err
+		}
+		if f.URL == "" && f.Failed == "" {
+			f.URL = known // Chrome loads a tab that it brought back only once it is shown
 		}
 	}
 	crash := p.s.Crashed()

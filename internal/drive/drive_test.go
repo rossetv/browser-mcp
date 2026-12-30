@@ -105,9 +105,12 @@ func newRig(t *testing.T) *rig {
 			r.elsewhere.Store(true)
 		}
 		switch req.URL.Path {
-		case "/when", "/hold":
+		case "/when", "/hold", "/late":
 			select {
 			case <-r.when:
+				if req.URL.Path == "/late" {
+					_, _ = io.WriteString(w, "It came late, with all that it has to say.")
+				}
 			case <-req.Context().Done():
 			case <-release:
 			}

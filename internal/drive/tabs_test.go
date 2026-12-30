@@ -386,6 +386,25 @@ func TestWhereTheTabLeftIsNotKnownTheOneOnTheScreenIsRead(t *testing.T) {
 	r.has(got, "could not be told")
 }
 
+func TestATabThatHasNotLoadedYetIsGoneToAndWaitedFor(t *testing.T) {
+	r := newRig(t)
+	next, late := r.here+"/next", r.here+"/late"
+	r.ok(r.Open(r.ctx, next))
+	r.Detach()
+	p := r.person()
+	defer p.Close()
+	if _, err := p.Browser().CreateTarget(r.ctx, late, "", false); err != nil {
+		t.Fatal(err)
+	}
+	r.attach(r.tab(next))
+	list := numbered(r.ok(r.Read(r.ctx, 1)))
+	n, _ := strconv.Atoi(list[strings.LastIndex(list, " ")+1:])
+	r.mu.Lock()
+	r.asked = func() { go func() { r.when <- struct{}{} }() }
+	r.mu.Unlock()
+	r.has(r.ok(r.SwitchTab(r.ctx, n)), "Address: "+strconv.Quote(late), "It came late", fmt.Sprintf("Tab %d (shown)", n))
+}
+
 func TestTheBrowserIsNeverFullForANewTask(t *testing.T) {
 	r := newRig(t)
 	opens := func(after string) {
