@@ -19,8 +19,9 @@ Your page at the site's own address also lets you watch, take control, sign in t
 the browser until you unlock it.
 
 Giving back is what lets Claude use a site signed in from then on, and your page names what will be added before you
-press: the site Claude says it needs you on, and the one you leave it on. A sign-in provider such as Google or Apple that
-a site only leads you to is not added, unless Claude names it or you type it. Every other site opens in a clean window
+press: the site Claude says it needs you on, or the one whose address you typed last, and the one you leave it on. A
+sign-in provider such as Google or Apple that a site only leads you to is not added, unless Claude names it or you type
+it. Every other site opens in a clean window
 with none of your logins. One conversation uses the browser at a time.
 
 ## Before you install
