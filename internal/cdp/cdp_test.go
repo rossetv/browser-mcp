@@ -248,20 +248,20 @@ func TestFrameThatComesBackIsSetUpAfresh(t *testing.T) {
 	for name, gone := range map[string]bool{"after a failed setup": false, "having left during its setup": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake(t)
-			fail := make(chan struct{})
+			began, fail := make(chan struct{}), make(chan struct{})
 			var tries atomic.Int32
 			c, ctx := dial(t, f.url, cdp.Options{Setup: func(context.Context, *cdp.Session) error {
 				if tries.Add(1) > 1 {
 					return nil
 				}
+				close(began)
 				<-fail
 				return errors.New("broken")
 			}})
 			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
 			f.attach("S1", "T1", "iframe", true)
-			f.next(t, "Target.setAutoAttach") // of the browser
-			f.next(t, "Target.setAutoAttach") // of the frame
+			<-began
 			if gone {
 				// The frame is back before the setup that it left has failed.
 				f.send(map[string]any{"method": "Target.detachedFromTarget", "params": map[string]any{"sessionId": "S1"}})
