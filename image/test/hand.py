@@ -480,8 +480,7 @@ def main():
 
     def restart():
         nonlocal chrome, extension, devtools
-        time.sleep(3)  # Chrome writes the session down a little after the page
-        chrome.terminate()
+        devtools.call("Browser.close")
         chrome.wait(30)
         chrome = subprocess.Popen(CHROME, stdout=log, stderr=log)
         extension = Extension(listener)
