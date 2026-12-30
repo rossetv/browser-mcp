@@ -125,6 +125,10 @@ wait
 		retry:     50 * time.Millisecond,
 		listening: func(a net.Addr) { addr <- a.String() },
 	}
+	limit := syscall.Rlimit{Max: 1}
+	if err := syscall.Setrlimit(syscall.RLIMIT_CORE, &limit); err != nil {
+		t.Fatal(err)
+	}
 	ctx, end := context.WithCancel(context.Background())
 	ran := make(chan error, 1)
 	go func() {
@@ -165,6 +169,10 @@ wait
 	// Any other flag, such as one that marks Chrome as automated, has to be argued for here.
 	if args != want {
 		t.Errorf("Chrome started with %q, want %q", args, want)
+	}
+	// What Chrome inherits: with any other, a crash may copy the person's pages to the machine's disk.
+	if err := syscall.Getrlimit(syscall.RLIMIT_CORE, &limit); err != nil || limit.Cur != 1 {
+		t.Errorf("Chrome started with a limit of %d on core dumps, want 1: %v", limit.Cur, err)
 	}
 
 	if err := os.Remove(current); err != nil {

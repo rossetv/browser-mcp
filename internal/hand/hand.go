@@ -20,6 +20,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"browser-mcp/internal/nodump"
 	"browser-mcp/internal/wire"
 )
 
@@ -125,6 +126,10 @@ func Run(ctx context.Context, o Options) error {
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	h := newHand(o)
+	// A core dump of Chrome, the person's pages in it, could land on the machine's own disk.
+	if err := nodump.Set(); err != nil {
+		h.Log.Warn("a crash of Chrome may be copied to the disk", "error", err)
+	}
 
 	for _, dir := range []string{filepath.Dir(h.RFBSocket), filepath.Dir(h.NativeSocket), h.Profile} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {

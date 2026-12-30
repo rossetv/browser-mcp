@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"browser-mcp/internal/nodump"
 )
 
 // ErrNone says there is no Chrome on this machine.
@@ -52,6 +54,9 @@ func find() (string, error) {
 func Start(flags ...string) (url string, stop func(), err error) {
 	bin, err := find()
 	if err != nil {
+		return "", nil, err
+	}
+	if err := nodump.Set(); err != nil {
 		return "", nil, err
 	}
 	dir, err := os.MkdirTemp("", "test-chrome-")

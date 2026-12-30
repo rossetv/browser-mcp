@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -199,7 +200,9 @@ func (r *rig) crash(address string) {
 		case <-r.ctx.Done():
 		}
 	}
-	r.t.Fatal("no page crashed")
+	// Linux ends no process before its core dump is taken, where one is.
+	dumps, _ := os.ReadFile("/proc/sys/kernel/core_pattern")
+	r.t.Fatalf("no page crashed, where core dumps go to %q", dumps)
 }
 
 func TestANinthTabTakesTheOldestThatNobodyUsed(t *testing.T) {
