@@ -290,12 +290,16 @@ func (h *hand) getEvents(w http.ResponseWriter, r *http.Request) {
 	changed, unwatch := h.watchState()
 	defer unwatch()
 
-	// The files under ChromeDir are written by another program, so they are polled.
-	tick := time.NewTicker(h.poll)
-	defer tick.Stop()
 	var last string
 	for {
-		b, err := json.Marshal(h.state())
+		s := h.state()
+		// The files under ChromeDir are written by another program, so they are polled. Asleep, the
+		// wake is soon enough to read them.
+		var poll <-chan time.Time
+		if s.Chrome != wire.ChromeAsleep {
+			poll = time.After(h.poll)
+		}
+		b, err := json.Marshal(s)
 		if err != nil {
 			return
 		}
@@ -312,7 +316,7 @@ func (h *hand) getEvents(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case <-changed:
-		case <-tick.C:
+		case <-poll:
 		}
 	}
 }

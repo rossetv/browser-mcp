@@ -16,9 +16,11 @@ x-confined: &confined
     options: {max-size: 10m, max-file: "3"}
   tmpfs: [/tmp]
 
+# A check costs more than all else that a sleeping program does. While it starts it is looked at often.
 x-health: &health
-  interval: 30s
+  interval: 2m
   timeout: 10s
+  retries: 1
   start_period: 60s
   start_interval: 2s
 
