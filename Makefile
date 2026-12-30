@@ -30,7 +30,7 @@ dev:
 	sh e2e/dev.sh
 
 e2e:
-	go test -count=1 -timeout 30m -tags e2e ./e2e/
+	go test -count=1 -timeout 25m -tags e2e ./e2e/
 
 # Installs the pre-push hook in this clone, unless a hook of that name is already there.
 hooks:
