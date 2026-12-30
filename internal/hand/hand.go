@@ -26,7 +26,8 @@ import (
 
 // Options names what hand runs and where. An empty field takes its default.
 type Options struct {
-	Addr    string // where the HTTP server listens
+	// Addr is where the HTTP server listens; empty: port 7000, on loopback and the gate's network.
+	Addr    string
 	Xvnc    string
 	Openbox string
 	// ChromeBin is Chrome's program inside a version folder.
@@ -51,7 +52,6 @@ func (o Options) withDefaults() Options {
 		field *string
 		value string
 	}{
-		{&o.Addr, ":7000"},
 		{&o.Xvnc, "Xvnc"},
 		{&o.Openbox, "openbox"},
 		{&o.ChromeBin, "opt/google/chrome/chrome"},
@@ -148,7 +148,11 @@ func Run(ctx context.Context, o Options) error {
 		return fmt.Errorf("listening for the extension: %w", err)
 	}
 	defer func() { _ = native.Close() }()
-	listener, err := net.Listen("tcp", h.Addr)
+	addr := h.Addr
+	if addr == "" {
+		addr = loopback
+	}
+	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
@@ -161,6 +165,9 @@ func Run(ctx context.Context, o Options) error {
 	server := h.server(base)
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
+	if h.Addr == "" {
+		go h.serveGate(ctx, server, served)
+	}
 	go h.acceptExtension(native)
 
 	slept := make(chan struct{})

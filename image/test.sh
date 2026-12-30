@@ -9,10 +9,14 @@ volume=browser-mcp-test-chrome
 net=browser-mcp-image-test-$$
 egress=$net-egress
 browser=$net-browser
+wheel=$net-wheel
+out=$net-out
+hand=$net-hand
+proxy=$net-proxy
 
 cleanup() {
-    docker rm -f -v "$egress" "$browser" >/dev/null 2>&1 || true
-    docker network rm "$net" >/dev/null 2>&1 || true
+    docker rm -f -v "$egress" "$browser" "$hand" "$proxy" >/dev/null 2>&1 || true
+    docker network rm "$net" "$wheel" "$out" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
@@ -48,6 +52,39 @@ docker run --rm $confined --network none -v "$volume:/chrome:ro" --entrypoint sh
     done
 '
 echo "ok   every library Chrome needs is there"
+
+# What a neighbour on a network gets from hand when it asks as the gate does.
+asked() {
+    docker run --rm --network "$1" --entrypoint python3 "$tested" -I -c '
+import urllib.request
+try:
+    urllib.request.urlopen("http://browser:7000/state", timeout=3)
+    print("answered")
+except OSError:
+    print("nothing")'
+}
+docker network create --internal "$wheel" >/dev/null
+docker network create --internal "$out" >/dev/null
+# shellcheck disable=SC2086
+docker create --name "$hand" --hostname browser --network "$wheel" $confined -v /profile "$released" hand >/dev/null
+docker network connect "$out" "$hand"
+docker start "$hand" >/dev/null
+sleep 2
+[ "$(asked "$wheel")$(asked "$out")" = nothingnothing ] || { echo "hand serves with no egress to tell its networks apart"; exit 1; }
+docker logs "$hand" 2>&1 | grep -q egress || { echo "hand does not say why it serves nobody"; exit 1; }
+docker exec "$hand" /usr/local/bin/browser-mcp health hand
+docker run -d --name "$proxy" --network "$out" --network-alias egress --entrypoint sleep "$released" infinity >/dev/null
+for again in start restart; do
+    tries=0
+    until [ "$(asked "$wheel")" = answered ]; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 15 ] || { echo "no answer to the gate's network after a $again"; docker logs "$hand"; exit 1; }
+    done
+    [ "$(asked "$out")" = nothing ] || { echo "hand answers the network out after a $again"; exit 1; }
+    docker exec "$hand" /usr/local/bin/browser-mcp health hand
+    [ "$again" = restart ] || docker restart "$hand" >/dev/null
+done
+echo "ok   hand answers the gate's network and this machine alone"
 
 docker network create --internal "$net" >/dev/null
 docker run -d --name "$egress" --network "$net" --network-alias egress --entrypoint python3 "$tested" -I /opt/test/egress.py >/dev/null
