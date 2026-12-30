@@ -439,6 +439,15 @@ func TestTextThatTheKeyboardHasNoKeyForGoesWholeIntoTheField(t *testing.T) {
 	}
 }
 
+func TestTextPutInWaitsForTheKeysBeforeIt(t *testing.T) {
+	h := newHand(t)
+	began := time.Now()
+	h.do(t, wire.PageMessage{T: wire.Text, S: "a"}, wire.PageMessage{T: wire.Text, S: "ł"})
+	if took := time.Since(began); took < settle || len(h.inserted) != 1 {
+		t.Errorf("%q was put in after %v", h.inserted, took)
+	}
+}
+
 func TestAFailureDoesNotRepeatWhatWasTyped(t *testing.T) {
 	h := newHand(t)
 	h.refuse = true

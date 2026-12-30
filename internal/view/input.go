@@ -37,6 +37,9 @@ const (
 	// maxPress is the longest that a finger or a key is waited for, in ms: after as long,
 	// the page takes a finger that is still for a drag.
 	maxPress = 500
+	// settle is how long what was sent to the screen may take to the page: up to 92 ms was seen on
+	// a machine with no processor to spare.
+	settle = 150 * time.Millisecond
 )
 
 // The pointer's buttons as RFB's mask has them.
@@ -88,6 +91,8 @@ type Input struct {
 	// keys are the keys that are down, and shift says that Shift is.
 	keys  []*key
 	shift bool
+	// sent is when the screen was last sent something.
+	sent time.Time
 	// owedX and owedY are what has been scrolled that does not yet make a click.
 	owedX, owedY float64
 }
@@ -485,6 +490,7 @@ func appendKey(msg []byte, sym uint32, down bool) []byte {
 }
 
 func (in *Input) send(msg []byte) error {
+	in.sent = time.Now()
 	if _, err := in.conn.Write(msg); err != nil {
 		return fmt.Errorf("view: screen: %w", err)
 	}
@@ -512,7 +518,14 @@ func (in *Input) bars(ctx context.Context) (int, error) {
 	return state.Bars, nil
 }
 
+// insert puts s into the focused field. It goes another way than keys and taps do, so
+// that without a wait it could overtake them.
 func (in *Input) insert(ctx context.Context, s string) error {
+	select {
+	case <-time.After(settle - time.Since(in.sent)):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	body, err := json.Marshal(wire.InsertRequest{S: s})
 	if err != nil {
 		return errors.New("view: insert: cannot encode")
