@@ -35,6 +35,8 @@ word. All worktrees share the list, and git never commits it. GitHub's checks do
 - Add a test that fails without your change.
 - Use made-up names, `example.com` addresses and documentation IPs such as `192.0.2.1`, in tests and pictures too.
 - Comment only a why that the code cannot show.
+- The README's picture is drawn with a drawing kit that is not part of the repository, so change its words by hand in
+  both `docs/pictures/source/how-it-works.html` and `docs/images/how-it-works.svg`.
 
 ## Keep the weekly rebuild on
 

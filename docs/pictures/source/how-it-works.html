@@ -37,7 +37,7 @@ node(out, { icon: 'switches', color: 'yellow', title: 'The only way out', text: 
 const a4 = [[L, 622], [L, 674]], b4 = [[R, 622], [R, 674]]
 arrow(a4); arrow(b4)
 const web = [44, 796, 310, 66], home = [476, 796, 310, 66]
-node(web, { icon: 'globe', color: 'grey', title: 'Websites', text: 'they see an ordinary Chrome, at your home address' })
+node(web, { icon: 'globe', color: 'grey', title: 'Websites', text: 'they see an ordinary Chrome, at your server’s address' })
 node(home, { icon: 'blocks', color: 'grey', title: 'Home network and other apps', text: 'out of reach, and so are the apps’ public addresses where you list them' })
 const a5 = [[L, 730], [L, 796]]
 arrow(a5)
@@ -47,5 +47,5 @@ const b = (box) => ({ box, time: 0.24 }), p = (path) => ({ path, time: 0.16 })
 story('You ask, and Claude does it.', 'orange', [b(app), p(a1), b(doorA), p(a2), b(keeper), p(a3), b(signed), p(a4), b(out), p(a5), b(web)])
 story('When a site wants a sign-in, you do it.', 'blue', [b(app), p(link), b(page), p(b1), b(doorB), p(b2), b(keeper), p(a3), b(signed), p(back), b(app)])
 story('Any other site gets no logins.', 'green', [b(keeper), p(b3), b(clean), p(b4), b(out), p(a5), b(web)])
-finish(882, 'Claude on your phone asks for something, and Chrome on your server does it. When a site wants a sign-in, Claude sends you a link: you sign in on the site’s own page from your phone while Claude is cut off, then give it back. You can also lock the browser, and Claude is out until you unlock it. Only you get in, checked at Cloudflare and again by a gatekeeper on your server. One Chrome has two windows: one signed in, for the sites you added, and a clean one for every other site. Websites see an ordinary Chrome at your home address. The browser reaches the public web only: not your home network, and not your other apps at their public addresses where you list them.')
+finish(882, 'Claude on your phone asks for something, and Chrome on your server does it. When a site wants a sign-in, Claude sends you a link: you sign in on the site’s own page from your phone while Claude is cut off, then give it back. You can also lock the browser, and Claude is out until you unlock it. Only you get in, checked at Cloudflare and again by a gatekeeper on your server. One Chrome has two windows: one signed in, for the sites you added, and a clean one for every other site. Websites see an ordinary Chrome at your server’s address. The browser reaches the public web only: not your home network, and not your other apps at their public addresses where you list them.')
 }</script></body>

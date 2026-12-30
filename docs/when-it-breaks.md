@@ -38,7 +38,7 @@ Run `docker compose` commands in `deploy/`. `docker compose ps` shows which serv
 
 | You see | Do this |
 |---|---|
-| Chrome's own page says that the site cannot be reached or is not working | It is down, or it is your home network, the machine, this site, a listed app, an IPv6-only site, or a port other than 80 and 443: those are meant not to open |
+| Chrome's own page says that the site cannot be reached, is not working or denied access (HTTP ERROR 403) | It is down, or it is your home network, the machine, this site, a listed app, an IPv6-only site, or a port other than 80 and 443: those are meant not to open |
 | A passkey is asked for | Choose a password or a code |
 | A site refuses the browser, or shows CAPTCHA after CAPTCHA | Solve it through the link. Some sites may not let this browser in |
 | A site signed you out | Sign in again through your page |

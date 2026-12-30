@@ -73,9 +73,9 @@ cd browser-mcp/deploy
 cp .env.example .env
 ```
 
-`OWNER` is the account this repository is under, here and in `.env`. Set the values in `.env`: each is explained
-[there](../deploy/.env.example). An example address, team, tag or email left in place stops the program, and its log
-names it.
+`OWNER` is the account this repository is under, here and in `.env`; in `.env` write it in lower case, as Docker takes
+no capital in an image's name. Set the values in `.env`: each is explained [there](../deploy/.env.example). An example
+address, team, tag or email left in place stops the program, and its log names it.
 
 Two settings guard your own things, so set them before you start. Set the second whenever the server is at home.
 
