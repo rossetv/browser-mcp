@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"browser-mcp/cmd/dev/samplesite"
 )
@@ -61,6 +62,38 @@ func TestASignInThroughTheLinkLetsClaudeGoOnSignedIn(t *testing.T) {
 
 	wants(t, c.call(t, "wait_for_person", args{"task": task}), "Window: signed-in", account, "84 a night")
 	c.finish(t, task)
+}
+
+func TestASiteSeesHowLongThePersonPressed(t *testing.T) {
+	c := fresh(t)
+	task, _ := c.open(t, signInPage)
+	p := openPhone(t, c.ask(t, task))
+	p.inControl()
+	p.hold = 200 * time.Millisecond
+
+	p.tap(samplesite.Host, "email")
+	p.see("the keyboard", "d.activeElement.type === 'email'")
+	began := time.Now()
+	p.key("ArrowLeft", 37)
+	// A key whose end is never told comes up by itself, but only after 500 ms.
+	longest := float64(time.Since(began).Milliseconds()) + 150
+
+	for _, code := range []string{"", "ArrowLeft"} {
+		var got float64
+		until(t, "the press of "+code, func() bool {
+			i := slices.IndexFunc(sampled(t, samplesite.Host).Layout.Presses, func(p samplesite.Press) bool { return p.Code == code })
+			if i >= 0 {
+				got = sampled(t, samplesite.Host).Layout.Presses[i].MS
+			}
+			return i >= 0
+		})
+		if got < 190 {
+			t.Errorf("the press of %q lasted %v ms, want the 200 of the person's", code, got)
+		}
+		if code != "" && got > longest {
+			t.Errorf("the press of %q lasted %v ms, want at most %v", code, got, longest)
+		}
+	}
 }
 
 func TestTheNextTaskNeedsNoLink(t *testing.T) {

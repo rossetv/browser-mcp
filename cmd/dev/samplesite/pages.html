@@ -18,6 +18,12 @@ iframe { width: 100%; height: 33rem; border: 1px solid #789; border-radius: .6re
 
 {{define "bottom"}}</main>
 <script>
+// How long each press of the pointer or of a key was, oldest first.
+const presses = [], began = {}
+for (const [start, end] of [['pointerdown', 'pointerup'], ['keydown', 'keyup']]) {
+	addEventListener(start, e => { began[e.code] = e.timeStamp }, true)
+	addEventListener(end, e => { presses.push({ code: e.code ?? '', ms: e.timeStamp - began[e.code] }) }, true)
+}
 // Tells the tests where things are, since what they see is only a picture.
 function report() {
 	if (document.visibilityState !== 'visible') return
@@ -26,7 +32,7 @@ function report() {
 		const r = el.getBoundingClientRect()
 		boxes[el.id] = [r.x, r.y, r.width, r.height]
 	}
-	navigator.sendBeacon('/_layout', JSON.stringify({ path: location.pathname, width: innerWidth, boxes, code: document.getElementById('code')?.value }))
+	navigator.sendBeacon('/_layout', JSON.stringify({ path: location.pathname, width: innerWidth, boxes, presses: presses.slice(-20), code: document.getElementById('code')?.value }))
 }
 // Over and over, so that a test can wait for what is on the screen now.
 setInterval(report, 200)

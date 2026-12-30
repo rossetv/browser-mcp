@@ -105,8 +105,8 @@ func (h *hand) supervise(ctx context.Context, p process) {
 }
 
 func (h *hand) xvnc() process {
-	return process{name: "Xvnc", command: func(ctx context.Context) *exec.Cmd {
-		// A socket left behind would look like a screen that is ready.
+	return process{name: "Xvnc", started: h.setKeys, ended: h.screenGone, command: func(ctx context.Context) *exec.Cmd {
+		// A socket left behind would look like a screen that is there.
 		_ = os.Remove(h.RFBSocket)
 		return exec.CommandContext(ctx, h.Xvnc, h.Display,
 			// The picture is for a finger: with a pointer on the screen, a viewer that is not moving it
@@ -117,9 +117,42 @@ func (h *hand) xvnc() process {
 	}}
 }
 
+// setKeys gives the screen a keyboard that also has the accented letters of Western Europe,
+// its other keys as on an American one. Only then is the screen ready.
+func (h *hand) setKeys(ctx context.Context) {
+	for ctx.Err() == nil {
+		wait := h.retry / 5
+		if _, err := os.Stat(h.RFBSocket); err == nil {
+			err = exec.CommandContext(ctx, h.Setxkbmap, "-display", h.Display, "eu").Run()
+			if err == nil {
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				// ctx ends before the screen is marked as gone.
+				if ctx.Err() == nil {
+					h.screen = true
+				}
+				return
+			}
+			h.Log.Warn("the keyboard is not set", "error", err)
+			wait = h.retry
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
+		}
+	}
+}
+
+func (h *hand) screenGone() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.screen = false
+}
+
 func (h *hand) screenReady() bool {
-	_, err := os.Stat(h.RFBSocket)
-	return err == nil
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.screen
 }
 
 func (h *hand) openbox() process {

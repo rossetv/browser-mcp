@@ -10,8 +10,10 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/coder/websocket"
@@ -32,6 +34,12 @@ const (
 	notch = 120
 	// maxScroll bounds what one message can ask for.
 	maxScroll = 50 * notch
+	// maxPress is the longest that a finger or a key is waited for, in ms: after as long,
+	// the page takes a finger that is still for a drag.
+	maxPress = 500
+	// settle is how long what was sent to the screen may take to the page: up to 92 ms was seen on
+	// a machine with no processor to spare.
+	settle = 150 * time.Millisecond
 )
 
 // The pointer's buttons as RFB's mask has them.
@@ -59,6 +67,9 @@ var keys = map[string]uint32{
 // shifted are the signs that need Shift: without it Xvnc leaves Caps Lock on.
 const shifted = "ABCDEFGHIJKLMNOPQRSTUVWXYZ~!@#$%^&*()_+{}|:\"<>?"
 
+// plain are the signs of the same keys without it.
+const plain = "abcdefghijklmnopqrstuvwxyz`1234567890-=[]\\;',./"
+
 var errOutside = errors.New("view: outside the page")
 
 // ErrNotReady says that it is not yet known how high Chrome's bars are.
@@ -73,11 +84,29 @@ type Input struct {
 	conn io.ReadWriteCloser
 	// w and h are the screen's size in its own pixels.
 	w, h int
-	// held says the left button is down, at x and y.
-	held bool
-	x, y int
+	// held says the left button is down, at x and y, and since when.
+	held  bool
+	x, y  int
+	since time.Time
+	// keys are the keys that are down, and shift says that Shift is.
+	keys  []*key
+	shift bool
+	// sent is when the screen was last sent something.
+	sent time.Time
 	// owedX and owedY are what has been scrolled that does not yet make a click.
 	owedX, owedY float64
+}
+
+// accented are the letters and signs beyond ASCII that the keyboard has a key for. For any
+// other Xvnc changes its keyboard as it goes, and what is typed meanwhile is lost or swapped.
+const accented = "áàäåæçéèëíìïñóòöøßúùüýÿÁÀÄÅÆÇÉÈËÍÌÏÑÓÒÖØÚÙÜÝ£¿¡"
+
+// key is a key that is down until its lift comes, or maxPress has passed.
+type key struct {
+	press int
+	sym   uint32
+	since time.Time
+	end   *time.Timer
 }
 
 // Dial connects to the screen through hand, whose address is such as "http://browser:7000".
@@ -194,7 +223,7 @@ func (in *Input) resize(width, height int) error {
 	return nil
 }
 
-// Do carries out one tap, scroll, down, move, up, text or key of the page, and for
+// Do carries out one tap, scroll, down, move, up, text, key or lift of the page, and for
 // Back puts the pointer out of the way. No error holds what was typed. While the
 // bars are unknown, what needs a place on the page gives ErrNotReady.
 func (in *Input) Do(ctx context.Context, m wire.PageMessage) error {
@@ -211,7 +240,10 @@ func (in *Input) Do(ctx context.Context, m wire.PageMessage) error {
 		if err != nil {
 			return err
 		}
-		return in.pointer(x, y, 0, buttonLeft, 0)
+		if err := in.pointer(x, y, 0, buttonLeft); err != nil {
+			return err
+		}
+		return in.release(ctx, x, y, m.MS)
 	case wire.Down:
 		x, y, err := in.point(ctx, m)
 		if err != nil {
@@ -236,28 +268,46 @@ func (in *Input) Do(ctx context.Context, m wire.PageMessage) error {
 		if err != nil {
 			x, y = in.x, in.y
 		}
-		return in.pointer(x, y, 0)
+		return in.release(ctx, x, y, m.MS)
 	case wire.Scroll:
 		return in.scroll(ctx, m)
 	case wire.Text:
-		return in.text(ctx, m.S)
+		return in.text(ctx, m.S, m.Press)
 	case wire.Key:
 		sym, ok := keys[m.K]
 		if !ok {
 			return errors.New("view: unknown key")
 		}
-		return in.send(appendPress(nil, sym))
+		return in.send(in.stroke(nil, sym, m.Press))
+	case wire.Lift:
+		up := in.lift(nil, func(k *key) bool {
+			if k.press != m.Press {
+				return false
+			}
+			wait := left(k.since, m.MS)
+			if wait > 0 {
+				k.end.Reset(wait)
+			}
+			return wait <= 0
+		})
+		if len(up) == 0 {
+			return nil
+		}
+		return in.send(up)
 	}
 	return errors.New("view: not a touch or a key")
 }
 
-// Close lets go of the button, if it is down, and closes the connection.
+// Close lets go of the button and the keys that are down, and closes the connection.
 func (in *Input) Close() error {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	var err error
 	if in.held {
 		err = in.pointer(in.x, in.y, 0)
+	}
+	if up := in.lift(nil, func(*key) bool { return true }); len(up) > 0 {
+		err = errors.Join(err, in.send(up))
 	}
 	return errors.Join(err, in.conn.Close())
 }
@@ -284,10 +334,36 @@ func (in *Input) pointer(x, y int, masks ...byte) error {
 		msg = append(msg, msgPointer, mask)
 		msg = binary.BigEndian.AppendUint16(msg, uint16(x))
 		msg = binary.BigEndian.AppendUint16(msg, uint16(y))
-		in.held = mask&buttonLeft != 0
+		held := mask&buttonLeft != 0
+		if held && !in.held {
+			in.since = time.Now()
+		}
+		in.held = held
 	}
 	in.x, in.y = x, y
 	return in.send(msg)
+}
+
+// left is how long a press that began at since still lasts, if it is to last ms in all.
+func left(since time.Time, ms int) time.Duration {
+	return time.Duration(min(max(ms, 0), maxPress))*time.Millisecond - time.Since(since)
+}
+
+// release lets go of the button at x and y once it was down as long as the finger, or
+// at once if ctx ends.
+func (in *Input) release(ctx context.Context, x, y, ms int) error {
+	if wait := left(in.since, ms); wait > 0 {
+		if x != in.x || y != in.y {
+			if err := in.pointer(x, y, buttonLeft); err != nil {
+				return err
+			}
+		}
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+		}
+	}
+	return in.pointer(x, y, 0)
 }
 
 func (in *Input) scroll(ctx context.Context, m wire.PageMessage) error {
@@ -329,26 +405,81 @@ func clicks(owed *float64, delta float64) int {
 }
 
 // text types s and presses neither Enter nor Tab: those are keys. A text with a
-// line break or a tab goes whole into the focused field instead, as does one with
-// a character outside ASCII, which Xvnc drops or swaps.
-func (in *Input) text(ctx context.Context, s string) error {
+// line break or a tab goes whole into the focused field instead, as does one with a
+// character that has no key. The key of a single letter stays down until its lift, if
+// press numbers it. Other text is typed too, however long: put in whole, it loses all but
+// one letter in a row of one-letter boxes, and nothing tells.
+func (in *Input) text(ctx context.Context, s string, press int) error {
 	if strings.ContainsAny(s, "\r\n\t") ||
-		strings.IndexFunc(s, func(r rune) bool { return r >= utf8.RuneSelf }) >= 0 {
+		strings.ContainsFunc(s, func(r rune) bool { return r >= utf8.RuneSelf && !isAccented(uint32(r)) }) {
 		return in.insert(ctx, s)
+	}
+	if utf8.RuneCountInString(s) != 1 {
+		press = 0
 	}
 	var msg []byte
 	for _, r := range s {
-		switch {
-		case r < ' ' || r == 0x7f:
-		case strings.ContainsRune(shifted, r):
-			msg = appendKey(msg, keyShift, true)
-			msg = appendPress(msg, uint32(r))
-			msg = appendKey(msg, keyShift, false)
-		default:
-			msg = appendPress(msg, uint32(r))
+		if r >= ' ' && r != 0x7f {
+			msg = in.stroke(msg, uint32(r), press)
 		}
 	}
 	return in.send(msg)
+}
+
+// stroke presses the key of sym, with Shift where it needs it, and lets it go too
+// unless press numbers it.
+func (in *Input) stroke(msg []byte, sym uint32, press int) []byte {
+	// Pressed anew, or for another of its signs, a key must first come up. Which key an
+	// accented letter shares is the layout's affair.
+	msg = in.lift(msg, func(k *key) bool {
+		return unshifted(k.sym) == unshifted(sym) || isAccented(k.sym) || isAccented(sym)
+	})
+	if needs := unshifted(sym) != sym; needs != in.shift {
+		msg = appendKey(msg, keyShift, needs)
+		in.shift = needs
+	}
+	msg = appendKey(msg, sym, true)
+	k := &key{press: press, sym: sym, since: time.Now()}
+	is := func(other *key) bool { return other == k }
+	k.end = time.AfterFunc(maxPress*time.Millisecond, func() {
+		in.mu.Lock()
+		defer in.mu.Unlock()
+		if up := in.lift(nil, is); len(up) > 0 {
+			_ = in.send(up) // a dead connection shows at the next message
+		}
+	})
+	in.keys = append(in.keys, k)
+	if press == 0 {
+		msg = in.lift(msg, is)
+	}
+	return msg
+}
+
+// lift lets go of the keys that are meant, and of Shift once none that needs it is down.
+func (in *Input) lift(msg []byte, meant func(*key) bool) []byte {
+	in.keys = slices.DeleteFunc(in.keys, func(k *key) bool {
+		if !meant(k) {
+			return false
+		}
+		k.end.Stop()
+		msg = appendKey(msg, k.sym, false)
+		return true
+	})
+	if in.shift && !slices.ContainsFunc(in.keys, func(k *key) bool { return unshifted(k.sym) != k.sym }) {
+		msg = appendKey(msg, keyShift, false)
+		in.shift = false
+	}
+	return msg
+}
+
+func isAccented(sym uint32) bool { return strings.ContainsRune(accented, rune(sym)) }
+
+// unshifted is the sign that the key of sym has without Shift.
+func unshifted(sym uint32) uint32 {
+	if i := strings.IndexRune(shifted, rune(sym)); i >= 0 {
+		return uint32(plain[i])
+	}
+	return sym
 }
 
 func appendKey(msg []byte, sym uint32, down bool) []byte {
@@ -359,11 +490,8 @@ func appendKey(msg []byte, sym uint32, down bool) []byte {
 	return binary.BigEndian.AppendUint32(append(msg, msgKey, d, 0, 0), sym)
 }
 
-func appendPress(msg []byte, sym uint32) []byte {
-	return appendKey(appendKey(msg, sym, true), sym, false)
-}
-
 func (in *Input) send(msg []byte) error {
+	in.sent = time.Now()
 	if _, err := in.conn.Write(msg); err != nil {
 		return fmt.Errorf("view: screen: %w", err)
 	}
@@ -391,7 +519,14 @@ func (in *Input) bars(ctx context.Context) (int, error) {
 	return state.Bars, nil
 }
 
+// insert puts s into the focused field. It goes another way than keys and taps do, so
+// that without a wait it could overtake them.
 func (in *Input) insert(ctx context.Context, s string) error {
+	select {
+	case <-time.After(settle - time.Since(in.sent)):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	body, err := json.Marshal(wire.InsertRequest{S: s})
 	if err != nil {
 		return errors.New("view: insert: cannot encode")

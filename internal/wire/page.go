@@ -16,6 +16,8 @@ const (
 	Up     = "up"
 	Text   = "text"
 	Key    = "key"
+	// Lift ends the press that a text or a key began.
+	Lift = "lift"
 )
 
 // The k of a key message.
@@ -50,6 +52,12 @@ type PageMessage struct {
 
 	S string `json:"s,omitempty"` // text
 	K string `json:"k,omitempty"` // key
+
+	// Press numbers the key that is down on the keyboard while a text of one letter
+	// or a key is sent; the lift that follows names it. 0 when no key is known.
+	Press int `json:"press,omitempty"`
+	// MS goes with tap, up and lift: how many ms the finger or the key was down.
+	MS int `json:"ms,omitempty"`
 
 	// N is the message's running number, which the gate answers once it has read it.
 	N int `json:"n,omitempty"`

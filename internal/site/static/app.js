@@ -3,7 +3,7 @@ import RFB from './novnc/core/rfb.js'
 import { cutStart, shiftFor } from './fit.js'
 import { createLink } from './link.js'
 import { createTouch } from './touch.js'
-import { edits, keyboardFor } from './typing.js'
+import { createKeys, edits, keyboardFor } from './typing.js'
 import { joined, view } from './view.js'
 
 const $ = id => document.getElementById(id)
@@ -115,6 +115,7 @@ function place() {
 
 /* Typing. */
 
+const keys = createKeys({ lift: message => link.send(message) })
 let input = field('input'), typed = ''
 let composing = false      // an input method is in the middle of a word
 
@@ -133,18 +134,23 @@ function field(tag) {
   el.addEventListener('compositionstart', () => { composing = true })
   el.addEventListener('compositionend', () => { composing = false })
   el.addEventListener('input', () => {
-    for (const edit of edits(typed, el.value)) act(edit)
+    const all = edits(typed, el.value)
+    // One key types one letter. A word put right or pasted has none.
+    const press = all.length === 1 && (all[0].s?.length ?? 1) === 1 ? keys.press() : undefined
+    for (const edit of all) act({ ...edit, press })
     typed = el.value
     if (el.classList.contains('hold')) release()
   })
   const press = (e, k) => {
     e.preventDefault()
-    act({ t: 'key', k })
+    act({ t: 'key', k, press: keys.press() })
     forget()
   }
   // Some phones' Enter has no name as a key, only 229, and shows itself as this alone.
   el.addEventListener('beforeinput', e => { if (e.inputType === 'insertLineBreak') press(e, 'Enter') })
+  el.addEventListener('keyup', keys.up)
   el.addEventListener('keydown', e => {
+    keys.down(e)
     // Safari's Enter that confirms an input method's candidate says only 229.
     if (e.isComposing || e.keyCode === 229) return
     const k = e.key

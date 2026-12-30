@@ -301,6 +301,9 @@ for (const event of [
   chrome.tabs.onReplaced, chrome.tabs.onAttached
 ]) event.addListener(() => { report() })
 
+// Chrome can tell that a window lost the focus, call it focused for a moment longer, and tell nothing after that.
+chrome.windows.onFocusChanged.addListener(() => { setTimeout(report, 500) })
+
 chrome.webNavigation.onErrorOccurred.addListener(details => {
   if (details.frameId === 0 && details.error === 'net::ERR_CACHE_MISS') missed(details)
   report()

@@ -41,6 +41,8 @@ type phone struct {
 	s *cdp.Session
 	// id is the tab's target.
 	id string
+	// hold is how long a finger or a key stays down.
+	hold time.Duration
 }
 
 func ctx(t *testing.T) context.Context {
@@ -67,7 +69,7 @@ func openPhoneIn(t *testing.T, browserContext, address string) *phone {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &phone{t, s, id}
+	p := &phone{t: t, s: s, id: id}
 	t.Cleanup(p.close)
 	p.check(s.PageEnable(ctx(t)))
 	p.check(s.Call(ctx(t), "Emulation.setDeviceMetricsOverride",
@@ -149,7 +151,10 @@ func (p *phone) shows(selector string) {
 
 func (p *phone) press(x, y float64) {
 	p.t.Helper()
-	for _, kind := range []string{"mousePressed", "mouseReleased"} {
+	for i, kind := range []string{"mousePressed", "mouseReleased"} {
+		if i > 0 {
+			time.Sleep(p.hold)
+		}
 		p.check(p.s.DispatchMouseEvent(ctx(p.t), cdp.MouseEvent{Type: kind, X: x, Y: y, Button: "left", ClickCount: 1}))
 	}
 }
@@ -198,7 +203,10 @@ func (p *phone) types(kind, value string) {
 
 func (p *phone) key(name string, code int) {
 	p.t.Helper()
-	for _, kind := range []string{"keyDown", "keyUp"} {
+	for i, kind := range []string{"keyDown", "keyUp"} {
+		if i > 0 {
+			time.Sleep(p.hold)
+		}
 		p.check(p.s.DispatchKeyEvent(ctx(p.t), cdp.KeyEvent{Type: kind, Key: name, Code: name, KeyCode: code}))
 	}
 }

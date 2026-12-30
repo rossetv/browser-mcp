@@ -133,6 +133,7 @@ async function open(t, search = '') {
   const type = value => { input().value = value; input().fire('input') }
   const add = value => type(input().value + value)
   const key = (k, more) => input().fire('keydown', { key: k, ...more })
+  const lift = code => input().fire('keyup', { code })
   const sent = () => sockets.flatMap(s => s.sent).filter(m => m.t !== 'hello').map(({ n, ...m }) => m)
   const hide = hidden => { document.hidden = hidden; seen.forEach(run => run()) }
   const resize = height => { el('stream').clientHeight = height; resized.forEach(run => run()) }
@@ -159,7 +160,7 @@ async function open(t, search = '') {
   }
   connect()
   const submit = () => el('entry').fire('submit')
-  return { el, sockets, socket, connect, submit, state, input, type, add, key, sent, resize, turn, press, scroll, pass, hide }
+  return { el, sockets, socket, connect, submit, state, input, type, add, key, lift, sent, resize, turn, press, scroll, pass, hide }
 }
 
 const field = (more = {}) => ({ kind: 'text', code: false, id: 1, x: 40, y: 200, w: 200, h: 40, ...more })
@@ -308,9 +309,55 @@ test('an Enter the phone reports only as a line break is sent as the key, once',
   let stopped = false
   app.key('Unidentified', { keyCode: 229 })
   app.input().fire('beforeinput', { inputType: 'insertLineBreak', preventDefault() { stopped = true } })
-  assert.deepEqual(app.sent(), [{ t: 'text', s: 'hi' }, { t: 'key', k: 'Enter' }])
+  assert.deepEqual(app.sent(), [{ t: 'text', s: 'hi' }, { t: 'key', k: 'Enter', press: 1 }])
   assert.ok(stopped)
   assert.equal(app.input().value, '')
+})
+
+test('each letter tells at once that it is typed, and then how long its key was down', async t => {
+  const app = await open(t)
+  app.state({ focused: field() })
+  app.key('a', { code: 'KeyA' })
+  app.add('a')
+  app.pass(60)
+  app.key('b', { code: 'KeyB' })
+  app.add('b')
+  app.pass(30)
+  app.lift('KeyA')
+  app.pass(20)
+  app.lift('KeyB')
+  // A phone's keys have no name.
+  app.key('Unidentified', { code: '', keyCode: 229 })
+  app.add('c')
+  app.pass(4)
+  app.lift('')
+  assert.deepEqual(app.sent(), [
+    { t: 'text', s: 'a', press: 1 }, { t: 'text', s: 'b', press: 2 },
+    { t: 'lift', press: 1, ms: 90 }, { t: 'lift', press: 2, ms: 50 },
+    { t: 'text', s: 'c', press: 3 }, { t: 'lift', press: 3, ms: 4 },
+  ])
+})
+
+test('the end of a key is told after the site moved on to another field', async t => {
+  const app = await open(t)
+  app.state({ focused: field() })
+  app.key('Tab', { code: 'Tab' })
+  app.state({ focused: field({ kind: 'password', id: 2 }) })
+  app.pass(80)
+  app.lift('Tab')
+  assert.deepEqual(app.sent(), [{ t: 'key', k: 'Tab', press: 1 }, { t: 'lift', press: 1, ms: 80 }])
+})
+
+test('what no single key typed is sent with no key', async t => {
+  const app = await open(t)
+  app.state({ focused: field() })
+  app.add('o')
+  app.key('Unidentified', { code: '', keyCode: 229 })
+  app.type('of course')
+  app.type('on')
+  app.lift('')
+  app.add('e')
+  assert.ok(app.sent().every(m => m.t !== 'lift' && !m.press))
 })
 
 test('what is typed once the connection is lost is never sent', async t => {

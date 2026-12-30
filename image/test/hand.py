@@ -135,6 +135,22 @@ def click(state, x, y):
     subprocess.run(["xdotool", "mousemove", str(2 * x), str(2 * (state["bars"] + y)), "click", "1"], check=True)
 
 
+def type_over_rfb(text):
+    """Types as the gate does: as keys, all at once."""
+    with socket.socket(socket.AF_UNIX) as screen:
+        screen.connect("/run/x/rfb.sock")
+        stream = screen.makefile("rb")
+        stream.read(12)
+        screen.sendall(b"RFB 003.008\n")
+        stream.read(stream.read(1)[0])
+        screen.sendall(b"\1")
+        stream.read(4)
+        screen.sendall(b"\1")
+        stream.read(struct.unpack(">20xI", stream.read(24))[0])
+        for letter in text:
+            screen.sendall(b"".join(struct.pack(">BBxxI", 4, down, ord(letter)) for down in (1, 0)))
+
+
 def command_lines():
     for path in pathlib.Path("/proc").glob("[0-9]*/cmdline"):
         try:
@@ -184,6 +200,7 @@ def main():
         chrome = subprocess.Popen(command, stdout=log, stderr=log)
         if command[0] == "Xvnc":
             until("the screen", lambda: os.path.exists("/run/x/rfb.sock"))
+            subprocess.run(["setxkbmap", "eu"], check=True)
 
     extension = Extension(listener)
     extension.wait("the extension answers", lambda s: True)
@@ -228,6 +245,20 @@ def main():
     pages = [t for t in devtools.call("Target.getTargets")["targetInfos"] if t["type"] == "page" and t["url"].startswith("http")]
     check("one page is left", len(pages) == 1, pages)
     check("navigator.webdriver is false", devtools.evaluate(pages[0]["targetId"], "navigator.webdriver") is False)
+    mouse = devtools.evaluate(pages[0]["targetId"], """['pointer: fine', 'hover: hover', 'any-pointer: fine', 'any-hover: hover',
+        'any-pointer: coarse', 'any-hover: none'].filter(query => matchMedia(`(${query})`).matches)""")
+    check("a page is told of a mouse, and of no touch screen",
+          mouse == ["pointer: fine", "hover: hover", "any-pointer: fine", "any-hover: hover"], mouse)
+
+    accented = "áàäåæçéèëíìïñóòöøßúùüýÿÁÀÄÅÆÇÉÈËÍÌÏÑÓÒÖØÚÙÜÝ£¿¡"  # as in internal/view
+    devtools.evaluate(pages[0]["targetId"], """window.unnamed = 0
+        addEventListener('keydown', e => { unnamed += !e.code })
+        document.querySelector('[type=password]').focus()""")
+    type_over_rfb(accented)
+    typed = "[document.querySelector('[type=password]').value, unnamed]"
+    until("every accented letter", lambda: len(devtools.evaluate(pages[0]["targetId"], typed)[0]) >= len(accented))
+    got = devtools.evaluate(pages[0]["targetId"], typed)
+    check("accented letters are typed right, each with a key of its own", got == [accented, 0], got)
 
     def go(url):
         devtools.evaluate(pages[0]["targetId"], f"location.href = {url}")
@@ -538,11 +569,24 @@ def main():
     check("and Back is off there from the start", not any(s["page"] and s["page"]["url"] == sent and s["page"]["back"]
                                                           for s in extension.states), extension.states)
 
-    clean = devtools.call("Target.createBrowserContext")["browserContextId"]
-    devtools.call("Target.createTarget", url=SITE, browserContextId=clean, newWindow=True)
-    extension.wait("no page while a clean window is in front", lambda s: s["page"] is None and s["focused"] is None)
-    devtools.call("Target.disposeBrowserContext", browserContextId=clean)
-    extension.wait("the page again once it is gone", lambda s: s["page"] is not None)
+    def beside_clean_window(what):
+        clean = devtools.call("Target.createBrowserContext")["browserContextId"]
+        devtools.call("Target.createTarget", url=SITE, browserContextId=clean, newWindow=True)
+        extension.wait(what, lambda s: s["page"] is None and s["focused"] is None)
+        devtools.call("Target.disposeBrowserContext", browserContextId=clean)
+        extension.wait("the page again once it is gone", lambda s: s["page"] is not None)
+
+    beside_clean_window("no page while a clean window is in front")
+    worker = next(t for t in devtools.call("Target.getTargets")["targetInfos"] if t["type"] == "service_worker")["targetId"]
+    devtools.evaluate(worker, """(ask => {
+        let late = false
+        chrome.windows.onFocusChanged.addListener(() => { late = true; setTimeout(() => { late = false }, 100) })
+        chrome.windows.getLastFocused = async wanted => {
+            const window = await ask(wanted)
+            return { ...window, focused: window.focused || late }
+        }
+    })(chrome.windows.getLastFocused)""")
+    beside_clean_window("nor when Chrome calls the window behind focused for a moment longer")
 
     text = devtools.read("http://127.0.0.1:9222/json/version", ["refused", "Browser"])
     check("loopback goes to the proxy too", "refused by the stand-in" in text, text)

@@ -11,7 +11,7 @@ export function createTouch({ send, toPage, scale, now = () => performance.now()
   let finger = null, holding = null, batch = null, coast = null
   let owed = { x: 0, y: 0 }, at = null
 
-  const point = (t, p) => send({ t, ...toPage(p) })
+  const point = (t, p, more) => send({ t, ...toPage(p), ...more })
   const flush = () => {
     stop(batch)
     batch = null
@@ -50,7 +50,7 @@ export function createTouch({ send, toPage, scale, now = () => performance.now()
       halt()
       owed = { x: 0, y: 0 }
       at = toPage(p)
-      finger = { id: p.id, start: p, last: p, mode: 'still', trail: [{ ...p, at: now() }] }
+      finger = { id: p.id, start: p, last: p, since: now(), mode: 'still', trail: [{ ...p, at: now() }] }
       holding = later(() => {
         finger.mode = 'press'
         point('down', finger.start)
@@ -72,10 +72,11 @@ export function createTouch({ send, toPage, scale, now = () => performance.now()
     },
     up(p) {
       if (!finger || p.id !== finger.id) return
-      const { mode, start, trail } = finger
+      const { mode, start, since, trail } = finger
+      const ms = Math.round(now() - since)
       end()
-      if (mode === 'still') return point('tap', start)
-      if (mode === 'press') return point('up', p)
+      if (mode === 'still') return point('tap', start, { ms })
+      if (mode === 'press') return point('up', p, { ms })
       const from = trail[0], to = trail[trail.length - 1]
       const span = to.at - from.at
       // A finger that stopped before lifting does not fling.
