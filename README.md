@@ -52,4 +52,6 @@ You need a machine with Docker (Engine 28.0 or later), 2 or more CPU cores, and 
 | change the code | [Contributing](CONTRIBUTING.md) |
 
 [GPL-3.0](LICENSE). The page shows the browser with [noVNC](internal/site/static/novnc/LICENSE.txt), under its own
-licence. Not made or endorsed by Anthropic, Google or Cloudflare.
+licence. The image also holds TigerVNC's Xvnc (GPL-2.0 or later), built from Debian's source with
+[one patch](image/xvnc-mouse.patch); the `xvnc` stage of the [Dockerfile](Dockerfile) fetches that source and builds it.
+Not made or endorsed by Anthropic, Google or Cloudflare.
