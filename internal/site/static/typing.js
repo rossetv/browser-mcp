@@ -16,6 +16,30 @@ export function edits(was, now) {
   return out
 }
 
+// Which keys of the person's keyboard are down, and for how long. A phone's keys have no name, but
+// come one at a time. `lift` tells the end of each key that `press` gave a number.
+export function createKeys({ lift, now = () => performance.now() }) {
+  const down = new Map()
+  let count = 0, last = null
+  const up = code => {
+    const key = down.get(code)
+    down.delete(code)
+    if (key === last) last = null
+    if (key?.press) lift({ t: 'lift', press: key.press, ms: Math.round(now() - key.since) })
+  }
+  return {
+    down({ code, repeat }) {
+      // The end of a key can be missed, as when the window is left with it down.
+      if (!repeat) up(code)
+      last = { since: now() }
+      down.set(code, last)
+    },
+    up: ({ code }) => up(code),
+    // The number of the key that has just brought something, or undefined if none has.
+    press: () => last && (last.press = ++count) || undefined,
+  }
+}
+
 // The attributes of our field for the one in the browser.
 export function keyboardFor({ kind, code }) {
   const autocomplete = code ? 'one-time-code' : { password: 'current-password', email: 'username' }[kind] || 'off'

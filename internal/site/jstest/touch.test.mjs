@@ -29,12 +29,13 @@ function rig(scale = 1) {
 }
 const total = (sent, key) => sent.filter(m => m.t === 'scroll').reduce((n, m) => n + m[key], 0)
 
-test('a touch that barely moves is a tap where it began', () => {
-  const { touch, sent, at } = rig(0.5)
+test('a touch that barely moves is a tap where it began, as long as the finger was down', () => {
+  const { touch, sent, pass, at } = rig(0.5)
   touch.down(at(100, 200))
   touch.move(at(103, 202))
+  pass(70)
   touch.up(at(103, 202))
-  assert.deepEqual(sent, [{ t: 'tap', x: 200, y: 400 }])
+  assert.deepEqual(sent, [{ t: 'tap', x: 200, y: 400, ms: 70 }])
 })
 
 test('a finger scrolls both ways, in the page\'s own pixels, losing nothing', () => {
@@ -86,7 +87,7 @@ test('a long press then a move is a drag', () => {
   pass(600)
   touch.move(at(90, 30))
   touch.up(at(90, 30))
-  assert.deepEqual(sent, [{ t: 'down', x: 20, y: 30 }, { t: 'move', x: 90, y: 30 }, { t: 'up', x: 90, y: 30 }])
+  assert.deepEqual(sent, [{ t: 'down', x: 20, y: 30 }, { t: 'move', x: 90, y: 30 }, { t: 'up', x: 90, y: 30, ms: 600 }])
 })
 
 test('a second finger lets go of a drag and does nothing of its own', () => {

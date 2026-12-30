@@ -118,7 +118,7 @@ func read(ctx context.Context, ws *websocket.Conn, m *message) bool {
 
 func needsControl(t string) bool {
 	switch t {
-	case wire.Give, wire.Close, wire.Back, wire.Tap, wire.Scroll, wire.Down, wire.Move, wire.Up, wire.Text, wire.Key:
+	case wire.Give, wire.Close, wire.Back, wire.Tap, wire.Scroll, wire.Down, wire.Move, wire.Up, wire.Text, wire.Key, wire.Lift:
 		return true
 	}
 	return false
@@ -276,7 +276,7 @@ func (s *Site) carryOut(c *client, m message) {
 		c.box = [2]int{m.W, m.H}
 		s.reshape(c)
 		s.send(c, false)
-	case wire.Close, wire.Back, wire.Tap, wire.Scroll, wire.Down, wire.Move, wire.Up, wire.Text, wire.Key:
+	case wire.Close, wire.Back, wire.Tap, wire.Scroll, wire.Down, wire.Move, wire.Up, wire.Text, wire.Key, wire.Lift:
 		s.touch(c, m.PageMessage)
 	}
 }

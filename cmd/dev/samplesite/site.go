@@ -92,6 +92,14 @@ type Layout struct {
 	Width int                   `json:"width"` // of the window
 	Boxes map[string][4]float64 `json:"boxes"`
 	Code  string                `json:"code"` // what the field for the emailed code holds
+	// Presses are the last of the pointer, with no Code, and of the keys.
+	Presses []Press `json:"presses"`
+}
+
+// Press is how long the pointer's button or a key was down.
+type Press struct {
+	Code string  `json:"code"`
+	MS   float64 `json:"ms"`
 }
 
 // New gives a site where nobody is signed in and nothing is booked.

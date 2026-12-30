@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -134,6 +136,171 @@ func TestTapClicksBelowChromesBarsAtTwiceTheScale(t *testing.T) {
 	h := newHand(t)
 	h.do(t, wire.PageMessage{T: wire.Tap, X: 100, Y: 200})
 	check(t, h.sent(t), pointer(0, 200, 574), pointer(1, 200, 574), pointer(0, 200, 574))
+}
+
+// between is how long after its first byte pattern the screen got the second.
+func (s *screen) between(t *testing.T, first, second []byte) time.Duration {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i, j := bytes.Index(s.got, first), bytes.LastIndex(s.got, second)
+	if i < 0 || j < i {
+		t.Fatalf("screen got %v; want %v and then %v", s.got, first, second)
+	}
+	return s.at[j].Sub(s.at[i])
+}
+
+// screen keeps what it is sent, and when each byte came.
+type screen struct {
+	mu  sync.Mutex
+	got []byte
+	at  []time.Time
+}
+
+func (s *screen) Write(b []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.got = append(s.got, b...)
+	for range b {
+		s.at = append(s.at, time.Now())
+	}
+	return len(b), nil
+}
+func (*screen) Read([]byte) (int, error) { return 0, io.EOF }
+func (*screen) Close() error             { return nil }
+
+// typed is an input that types on a screen, on a clock that only waiting moves.
+func typed(t *testing.T, test func(*Input, *screen, func(...wire.PageMessage))) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &screen{}
+		in := &Input{conn: s}
+		defer func() { _ = in.Close() }()
+		test(in, s, func(messages ...wire.PageMessage) {
+			for _, m := range messages {
+				if err := in.Do(t.Context(), m); err != nil {
+					t.Fatalf("Do(%s) = %v", m.T, err)
+				}
+			}
+		})
+	})
+}
+
+func letter(s string, press int) wire.PageMessage {
+	return wire.PageMessage{T: wire.Text, S: s, Press: press}
+}
+func lift(press, ms int) wire.PageMessage {
+	return wire.PageMessage{T: wire.Lift, Press: press, MS: ms}
+}
+
+func TestAKeyIsDownAsLongAsThePersonsAndHoldsUpNoOther(t *testing.T) {
+	typed(t, func(_ *Input, s *screen, do func(...wire.PageMessage)) {
+		// The message of its end comes at once, as on a phone's keyboard or after a slow line.
+		do(letter("a", 1), lift(1, 80))
+		time.Sleep(30 * time.Millisecond)
+		do(letter("b", 2))
+		time.Sleep(120 * time.Millisecond)
+		do(lift(2, 100), wire.PageMessage{T: wire.Key, K: wire.KeyEnter, Press: 3}, lift(3, 60))
+		time.Sleep(time.Second)
+		check(t, s.got, down('a'), down('b'), up('a'), up('b'), press(0xff0d))
+		for sym, want := range map[uint32]time.Duration{'a': 80, 'b': 120, 0xff0d: 60} {
+			if got := s.between(t, down(sym), up(sym)); got != want*time.Millisecond {
+				t.Errorf("key %x was down for %v, want %v ms", sym, got, int(want))
+			}
+		}
+	})
+}
+
+func TestAKeyWhoseEndIsMissingOrBadComesUp(t *testing.T) {
+	for name, end := range map[string]struct {
+		lift []wire.PageMessage
+		want time.Duration
+	}{
+		"none":     {nil, 500 * time.Millisecond},
+		"another":  {[]wire.PageMessage{lift(7, 10)}, 500 * time.Millisecond},
+		"too long": {[]wire.PageMessage{lift(1, 1<<62)}, 500 * time.Millisecond},
+		"negative": {[]wire.PageMessage{lift(1, -1<<62)}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			typed(t, func(_ *Input, s *screen, do func(...wire.PageMessage)) {
+				do(letter("a", 1))
+				do(end.lift...)
+				time.Sleep(time.Minute)
+				check(t, s.got, press('a'))
+				if got := s.between(t, down('a'), up('a')); got != end.want {
+					t.Errorf("down for %v, want %v", got, end.want)
+				}
+			})
+		})
+	}
+}
+
+func TestShiftIsDownWithTheKeysThatNeedItAlone(t *testing.T) {
+	typed(t, func(_ *Input, s *screen, do func(...wire.PageMessage)) {
+		do(letter("A", 1), letter("B", 2), letter("c", 3), lift(1, 0), lift(2, 0), lift(3, 0), letter("D", 4), lift(4, 0))
+		synctest.Wait()
+		check(t, s.got, down(0xffe1), down('A'), down('B'), up(0xffe1), down('c'), up('A'), up('B'), up('c'), shift('D'))
+	})
+}
+
+func TestAKeyPressedAnewOrForItsOtherSignComesUpFirst(t *testing.T) {
+	typed(t, func(_ *Input, s *screen, do func(...wire.PageMessage)) {
+		do(letter("1", 1), letter("1", 2), letter("!", 3))
+		check(t, s.got, press('1'), press('1'), down(0xffe1), down('!'))
+	})
+}
+
+func TestClosingLetsGoOfTheKeysThatAreDown(t *testing.T) {
+	typed(t, func(in *Input, s *screen, do func(...wire.PageMessage)) {
+		do(letter("A", 1), wire.PageMessage{T: wire.Key, K: wire.KeyTab, Press: 2})
+		_ = in.Close()
+		check(t, s.got, down(0xffe1), down('A'), up(0xffe1), down(0xff09), up('A'), up(0xff09))
+	})
+}
+
+func TestATapLastsAsLongAsTheFingerWasDown(t *testing.T) {
+	h := newHand(t)
+	began := time.Now()
+	h.do(t, wire.PageMessage{T: wire.Tap, X: 100, Y: 200, MS: 60})
+	if took := time.Since(began); took < 60*time.Millisecond {
+		t.Errorf("the tap was over after %v", took)
+	}
+	h.do(t, wire.PageMessage{T: wire.Tap, X: 100, Y: 200, MS: -1 << 62})
+	at := pointer(0, 200, 574)
+	check(t, h.sent(t), at, pointer(1, 200, 574), at, at, pointer(1, 200, 574), at)
+}
+
+func TestATapThatIsCutShortLetsTheButtonGo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for name, end := range map[string]struct{ ms, gone, want time.Duration }{
+			"by the page's end":  {400, 100, 100},
+			"by the longest one": {1 << 62, 9000, 500},
+		} {
+			s := &screen{}
+			in := &Input{conn: s, w: 1000, h: 1974}
+			ctx, cancel := context.WithTimeout(t.Context(), end.gone*time.Millisecond)
+			if err := errors.Join(in.pointer(20, 20, buttonLeft), in.release(ctx, 20, 20, int(end.ms))); err != nil {
+				t.Fatal(err)
+			}
+			cancel()
+			if got := s.between(t, pointer(1, 20, 20), pointer(0, 20, 20)); got != end.want*time.Millisecond {
+				t.Errorf("%s: down for %v", name, got)
+			}
+		}
+	})
+}
+
+func TestALongPressEndsNoSoonerThanTheFingersAndWhereItEnded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &screen{}
+		in := &Input{conn: s, w: 1000, h: 1974}
+		if err := errors.Join(in.pointer(20, 20, buttonLeft), in.release(t.Context(), 60, 20, 505)); err != nil {
+			t.Fatal(err)
+		}
+		check(t, s.got, pointer(1, 20, 20), pointer(1, 60, 20), pointer(0, 60, 20))
+		if got := s.between(t, pointer(1, 20, 20), pointer(0, 60, 20)); got != 500*time.Millisecond {
+			t.Errorf("down for %v", got)
+		}
+	})
 }
 
 func TestNothingOutsideThePageIsTouched(t *testing.T) {
