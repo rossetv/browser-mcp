@@ -174,6 +174,16 @@ func forgetLayouts(t *testing.T) {
 	_ = res.Body.Close()
 }
 
+// cutOff breaks off every request of the person's page for a path that ends so, until it is given "".
+func cutOff(t *testing.T, path string) {
+	t.Helper()
+	res, err := http.Post("http://127.0.0.1:"+controlPort+"/cut?path="+path, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+}
+
 // until polls for a state, never for a time.
 func until(t *testing.T, what string, ok func() bool) {
 	t.Helper()

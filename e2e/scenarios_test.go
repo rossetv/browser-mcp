@@ -256,6 +256,29 @@ func TestClosingThePageGivesNothingBack(t *testing.T) {
 	wants(t, c.call(t, "read_page", args{"task": task}), "Sign in to Harbour Stays")
 }
 
+// A phone that changes network while the page loads loses some of its files.
+func TestThePageComesBackByItselfWhenAFileOfItWasLost(t *testing.T) {
+	for _, file := range []string{"/websock.js", "/app.js", "/app.css"} {
+		t.Run(file, func(t *testing.T) {
+			c := fresh(t)
+			task, _ := c.open(t, signInPage)
+			link := c.ask(t, task)
+			cutOff(t, file)
+			t.Cleanup(func() { cutOff(t, "") })
+			p := openPhone(t, link)
+			p.see("the page to have loaded what it could", "d.readyState === 'complete'")
+
+			cutOff(t, "")
+
+			p.inControl()
+			p.see("the page's looks", "getComputedStyle(d.getElementById('stream')).position === 'relative'")
+			p.typeIn(samplesite.Host, "email", "email", samplesite.Email)
+			p.enter()
+			onPage(t, samplesite.Host, "/signin", "emailcode")
+		})
+	}
+}
+
 func TestLockHoldsThroughARestartUntilThePersonUnlocks(t *testing.T) {
 	c := fresh(t)
 	task, _ := c.open(t, ferry)

@@ -4,6 +4,8 @@ package site
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -109,12 +111,8 @@ type untilKey struct{}
 func (s *Site) routes() http.Handler {
 	mux := http.NewServeMux()
 	files := http.FileServerFS(static.Files)
+	page, _ := fs.ReadFile(static.Files, "index.html") // embedded, so it is there
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
-		page, err := fs.ReadFile(static.Files, "index.html")
-		if err != nil {
-			http.Error(w, "no page", http.StatusInternalServerError)
-			return
-		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(page)
 	})
@@ -126,8 +124,12 @@ func (s *Site) routes() http.Handler {
 	if strings.HasPrefix(s.origin, "http://") {
 		socket = "ws://"
 	}
+	_, script, _ := strings.Cut(string(page), "<script>")
+	script, _, _ = strings.Cut(script, "</script>")
+	sum := sha256.Sum256([]byte(script))
 	// The picture is drawn from data: and blob: images.
-	policy := "default-src 'self'; img-src 'self' data: blob:; connect-src 'self' " + socket + s.host +
+	policy := "default-src 'self'; script-src 'self' 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) +
+		"'; img-src 'self' data: blob:; connect-src 'self' " + socket + s.host +
 		"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

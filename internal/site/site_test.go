@@ -2,9 +2,11 @@ package site
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -102,8 +104,16 @@ func TestThePageIsServedToTheOwnerWithItsWalls(t *testing.T) {
 	if status != http.StatusOK || !strings.Contains(body, "/static/app.js") {
 		t.Fatalf("got %d", status)
 	}
+	inline := regexp.MustCompile(`(?s)<script>(.*?)</script>`).FindAllStringSubmatch(body, -1)
+	if len(inline) != 1 {
+		t.Fatalf("%d scripts in the page itself", len(inline))
+	}
+	sum := sha256.Sum256([]byte(inline[0][1]))
 	policy := header.Get("Content-Security-Policy")
-	for _, want := range []string{"default-src 'self';", "frame-ancestors 'none'", "form-action 'none'"} {
+	for _, want := range []string{
+		"default-src 'self';", "script-src 'self' 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "';",
+		"frame-ancestors 'none'", "form-action 'none'",
+	} {
 		if !strings.Contains(policy, want) {
 			t.Errorf("the policy %q lacks %q", policy, want)
 		}

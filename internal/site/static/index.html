@@ -5,6 +5,48 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Your browser</title>
+<script>
+// A browser does not ask again for a file it lost, as when a phone changes network while the page
+// loads. This stands in the page itself, as a file of its own could be lost too.
+{
+  const wait = tries => new Promise(done => setTimeout(done, Math.min(1000 * 2 ** tries, 8000)))
+
+  // The page works without its looks, so somebody may be in control by then: no reload.
+  const restyle = async (link, tries) => {
+    await wait(tries)
+    const next = link.cloneNode()
+    next.onerror = () => restyle(next, tries + 1)
+    link.replaceWith(next)
+  }
+
+  // Without its script nothing of the page runs, so nobody is in control through it.
+  const reload = async () => {
+    for (let tries = history.state?.tries ?? 0; ; tries++) {
+      await wait(tries)
+      try {
+        // A sign-in that has run out answers with a redirect, which only a reload can follow.
+        const { status } = await fetch(location.href, { redirect: 'manual', signal: AbortSignal.timeout(10000) })
+        if (status >= 500) continue
+        history.replaceState({ tries: tries + 1 }, '')
+        return location.reload()
+      } catch {}
+    }
+  }
+
+  let dead = false
+  const lost = ({ target }) => {
+    if (target.tagName === 'LINK' && target.rel === 'stylesheet') restyle(target, 0)
+    if (target.tagName !== 'SCRIPT' || dead) return
+    dead = true
+    reload()
+  }
+  addEventListener('error', lost, true)
+  addEventListener('load', () => {
+    removeEventListener('error', lost, true)
+    if (!dead && history.state) history.replaceState(null, '')
+  })
+}
+</script>
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>

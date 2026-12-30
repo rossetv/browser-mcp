@@ -13,8 +13,13 @@ test('our scripts have no way to log, keep or report what is typed', () => {
   for (const name of scripts) assert.doesNotMatch(readFileSync(new URL(name, dir), 'utf8').replace(dropsLink, ''), ways, name)
 })
 
-test('the page asks nothing of anywhere else, and holds no inline script or style', () => {
+test('the page asks nothing of anywhere else, and its one inline script only for itself', () => {
   const html = readFileSync(new URL('index.html', dir), 'utf8')
   assert.doesNotMatch(html, /(src|href)="(https?:)?\/\/(?!claude\.ai\/")/)
-  assert.doesNotMatch(html, /<style|\sstyle=|\son\w+=|<script(?![^>]*\ssrc=)/)
+  assert.doesNotMatch(html, /<style|\sstyle=|\son\w+=/)
+  const inline = [...html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>(.*?)<\/script>/gs)]
+  assert.equal(inline.length, 1)
+  assert.match(inline[0][1], /fetch\(location\.href, \{ redirect: 'manual'/)
+  assert.doesNotMatch(inline[0][1].replace('fetch(', ''), /\bfetch\(|XMLHttpRequest|sendBeacon|WebSocket|Storage|cookie/)
+  assert.deepEqual(Array.from(inline[0][1].matchAll(/addEventListener\('(\w+)'/g), m => m[1]), ['error', 'load'])
 })

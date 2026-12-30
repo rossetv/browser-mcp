@@ -15,6 +15,8 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -85,6 +87,14 @@ func runFront(ctx context.Context) error {
 		r.Out.Host = r.In.Host
 	}}
 	sample := samplesite.New()
+	var cut atomic.Value // the end of the paths on the person's site whose requests break off
+	cut.Store("")
+	site := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if path := cut.Load(); path != "" && strings.HasSuffix(r.URL.Path, path.(string)) {
+			panic(http.ErrAbortHandler)
+		}
+		proxy.ServeHTTP(w, r)
+	})
 
 	served := make(chan error, 3)
 	servers := []struct {
@@ -93,8 +103,8 @@ func runFront(ctx context.Context) error {
 		tls     bool
 	}{
 		{":443", web(cfg.Team, pretend, sample), true},
-		{":8443", pretend.Front(proxy, cfg.Owner), true},
-		{":8444", control(sample), false},
+		{":8443", pretend.Front(site, cfg.Owner), true},
+		{":8444", control(sample, &cut), false},
 	}
 	for _, s := range servers {
 		server := &http.Server{Addr: s.addr, Handler: s.handler, ReadHeaderTimeout: 10 * time.Second}
@@ -140,8 +150,9 @@ func web(team string, pretend *devaccess.Access, sample http.Handler) http.Handl
 	})
 }
 
-// control tells the tests what happened on the sample sites, which no page of theirs does.
-func control(sample *samplesite.Site) http.Handler {
+// control tells the tests what happened on the sample sites, which no page of theirs does, and
+// cuts the person's site off from a path until it is given another.
+func control(sample *samplesite.Site, cut *atomic.Value) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /state", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -150,6 +161,7 @@ func control(sample *samplesite.Site) http.Handler {
 		})
 	})
 	mux.HandleFunc("POST /unseen", func(http.ResponseWriter, *http.Request) { sample.ForgetLayouts() })
+	mux.HandleFunc("POST /cut", func(_ http.ResponseWriter, r *http.Request) { cut.Store(r.URL.Query().Get("path")) })
 	mux.HandleFunc("POST /reset", func(http.ResponseWriter, *http.Request) { sample.Reset() })
 	return mux
 }
