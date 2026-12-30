@@ -20,7 +20,7 @@ Every Claude user shares Anthropic's addresses, so it is the sign-in that keeps 
 
 Behind the doors, Chrome reaches the public web only, through a proxy that refuses your home network, the machine and
 the addresses you list. While you have control, Claude is cut off from the browser. Claude has no tool that reads
-cookies, runs scripts or opens files.
+cookies, runs scripts or opens files. The browser's container takes orders from the gatekeeper alone.
 
 ## What you accept
 
@@ -30,6 +30,11 @@ cookies, runs scripts or opens files.
 - **Claude acts on what pages say.** Whatever Claude reads anywhere, in a page, or in a mail or file through another
   connector, can steer it: into using your signed-in sites, and into booking or paying. This project adds no
   confirmation step. Claude is told that such text is data, which lowers the risk and does not remove it.
+- **Claude may read something that signs you in.** A code or password that a page shows in its text, such as a sign-in
+  code in a mail, can be read. Passwords and sign-in codes in a field, and what signs in within an address or a page's
+  data, reach it as `[hidden]`. Of a page stopped because you have not added its site, it is told that site's name
+  alone, unless it pressed that very link. This is a guard with limits, not a promise: it goes by the names and shapes
+  such things usually have.
 - **Whoever can use your Claude account** can use every site you signed in to here.
 
 | In scope | Out of scope |

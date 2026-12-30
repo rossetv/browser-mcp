@@ -49,8 +49,8 @@ var (
 // Blocked is the refusal of a site the owner has not added, in the signed-in window.
 type Blocked struct {
 	Site string
-	// Address is where a load that was stopped was going. It is "" for a page
-	// that is there, of which only the site is told.
+	// Address is that of the link that Claude pressed, where a load of just that was
+	// stopped. It is "" for any other, of which only the site is told.
 	Address string
 	by      cause
 }
@@ -82,7 +82,13 @@ func (b *Blocked) Error() string {
 		said += "If it is a step of signing in or paying at the site you pressed it on, do not open it: call ask_person with " +
 			"that site, and the person presses it again themselves. If not: "
 	}
-	return said + openAgain(b.Address) + " with open_page to see it in a clean window without any logins. " +
+	if b.Address == "" {
+		said += "Its address is not told, as it may hold a sign-in: to see that site, open a page of it that you know, " +
+			"or look for one with a search, with open_page, which shows it in a clean window without any logins. "
+	} else {
+		said += openAgain(b.Address) + " with open_page to see it in a clean window without any logins. "
+	}
+	return said +
 		"If the request needs the person's login at " + quote(b.Site) + ", call ask_person from its page with that as the site."
 }
 
@@ -133,7 +139,7 @@ const (
 type Driver struct {
 	o Options
 
-	ops sync.Mutex // held over one operation, never by the event handler
+	turn chan struct{} // full over one operation, never by the event handler
 
 	mu      sync.Mutex
 	link    *link
@@ -144,8 +150,9 @@ type Driver struct {
 	opened  string // a pop-up the current operation brought
 	top     string // the target last brought to the front, or come there by itself
 	doing   cause  // what a load in current comes of now
-	// following says the last act was to press a link, which a tab it opens is for.
-	following bool
+	// following is the address of the link that the last act pressed, which a tab it
+	// opens is for, "" if it was another thing.
+	following string
 	grew      bool // a page opened a tab since makeRoom last looked
 	lost      *lost
 	went      map[string]tab // the tabs of a Chrome that is gone, by address
@@ -154,6 +161,7 @@ type Driver struct {
 	lastRef   int         // never goes back, so that no number comes to mean another thing
 	tabs      map[string]*tab
 	lastTab   int      // nor does this
+	closes    int      // how many times Close has run
 	notes     []string // for the next Read
 
 	// Variables for the tests alone.
@@ -174,6 +182,10 @@ type tab struct {
 	// filled says Claude typed or chose something in it, and pressed that it
 	// pressed more than a link there, or that such a press opened it.
 	filled, pressed bool
+	// typed is the document Claude last typed or chose something in, typedAt its
+	// address then, and typedIn how many times Close had run.
+	typed, typedAt string
+	typedIn        int
 	// unsure says these are of one of several at its address before Chrome was
 	// started again, and maybe not of this one.
 	unsure bool
@@ -229,6 +241,9 @@ func (d *Driver) use(p *page, fills bool) {
 	defer d.mu.Unlock()
 	t := d.tabOf(p.id)
 	t.pressed, t.filled = true, t.filled || fills
+	if fills {
+		t.typed, t.typedAt, t.typedIn = t.loader, p.url, d.closes
+	}
 }
 
 // link is one connection to Chrome.
@@ -251,6 +266,8 @@ type page struct {
 	opening     chan struct{} // closed while a dialog is open
 	closing     bool          // shown to nobody, until Chrome says it is gone
 	dead        bool          // it had crashed before this connection
+	empty       bool          // it has no process, as one that Chrome brought back and did not load
+	enabled     chan error    // what turning on its events came to
 	refused     bool          // the first lock stopped a load since Open began
 	calls       int
 	idle        chan struct{} // closed when calls is 0 again
@@ -265,7 +282,7 @@ type dialog struct {
 
 // New makes a Driver. It connects at the first use.
 func New(o Options) *Driver {
-	d := &Driver{o: o, refs: map[refKey]int{}, byRef: map[int]ref{}, tabs: map[string]*tab{},
+	d := &Driver{o: o, turn: make(chan struct{}, 1), refs: map[refKey]int{}, byRef: map[int]ref{}, tabs: map[string]*tab{},
 		frameTimeout: 5 * time.Second, maxSize: 32 << 20, now: time.Now, wait: wait}
 	d.stop, d.cancel = context.WithCancel(context.Background())
 	return d
@@ -280,22 +297,29 @@ func wait(ctx context.Context, long time.Duration) error {
 	}
 }
 
-// begin takes the turn for one operation, which Stop cancels.
-func (d *Driver) begin(ctx context.Context) (context.Context, func()) {
+// begin takes the turn for one operation, which Stop cancels. It waits for it no
+// longer than ctx allows.
+func (d *Driver) begin(ctx context.Context) (_ context.Context, done func(), err error) {
 	d.mu.Lock()
 	stop := d.stop
 	d.mu.Unlock()
 	ctx, cancel := context.WithCancel(ctx)
 	unhook := context.AfterFunc(stop, cancel)
-	d.ops.Lock()
+	select {
+	case d.turn <- struct{}{}:
+	case <-ctx.Done():
+		unhook()
+		cancel()
+		return nil, nil, ctx.Err()
+	}
 	return ctx, func() {
 		d.mu.Lock()
 		d.doing = itself
 		d.mu.Unlock()
-		d.ops.Unlock()
+		<-d.turn
 		unhook()
 		cancel()
-	}
+	}, nil
 }
 
 // Stop cancels the operations under way and waiting.
@@ -399,7 +423,8 @@ func (d *Driver) setup(ctx context.Context, l *link, s *cdp.Session) error {
 	if t.Type != "page" || ownPage(t.URL) {
 		return nil
 	}
-	p := &page{id: t.TargetID, context: t.BrowserContextID, opener: t.OpenerID, s: s, opening: make(chan struct{})}
+	p := &page{id: t.TargetID, context: t.BrowserContextID, opener: t.OpenerID, s: s, opening: make(chan struct{}),
+		empty: s.Empty, enabled: make(chan error, 1)}
 	if t.URL != "about:blank" {
 		p.url = t.URL
 	}
@@ -407,7 +432,7 @@ func (d *Driver) setup(ctx context.Context, l *link, s *cdp.Session) error {
 	l.pages[p.id] = p
 	if p.opener != "" && s.Waiting {
 		t := d.tabOf(p.id)
-		t.earlier, t.pressed, d.grew = false, !d.following, true
+		t.earlier, t.pressed, d.grew = false, d.following == "", true
 	}
 	if p.opener != "" && p.opener == d.current {
 		d.opened = p.id
@@ -420,12 +445,41 @@ func (d *Driver) setup(ctx context.Context, l *link, s *cdp.Session) error {
 	if err := s.FetchEnable(ctx, cdp.FetchPattern{URLPattern: "*", ResourceType: "Document"}); err != nil {
 		return err
 	}
-	enabled := make(chan error, 1)
-	go func() { enabled <- s.PageEnable(context.Background()) }()
+	go func() {
+		err := s.PageEnable(context.Background())
+		d.mu.Lock()
+		p.empty = false
+		d.mu.Unlock()
+		p.enabled <- err
+	}()
+	if s.Empty {
+		return nil // until Claude goes to it, as that would load it
+	}
+	return d.enable(ctx, p)
+}
+
+// load has Chrome load a page that it brought back, which showing it does.
+func (d *Driver) load(ctx context.Context, l *link, p *page) error {
+	d.mu.Lock()
+	empty := p.empty
+	p.empty = false
+	d.mu.Unlock()
+	if !empty {
+		return nil
+	}
+	if err := d.raise(ctx, l, p.id); err != nil {
+		return err
+	}
+	return d.enable(ctx, p)
+}
+
+// enable waits until a page's events are on, and clears a dialog that is in the way.
+func (d *Driver) enable(ctx context.Context, p *page) error {
+	s := p.s
 	// answered gives what enabling said, if it does in time.
 	answered := func(wait time.Duration) (bool, error) {
 		select {
-		case err := <-enabled:
+		case err := <-p.enabled:
 			if errors.Is(err, cdp.ErrCrashed) {
 				// It is there to be told of, but none of its events would be heard.
 				d.mu.Lock()
@@ -457,13 +511,13 @@ func (d *Driver) setup(ctx context.Context, l *link, s *cdp.Session) error {
 		d.reviveEmpty(ctx, p)
 		return err
 	}
-	d.unanswered(ctx, p, enabled)
+	d.unanswered(ctx, p)
 	return nil
 }
 
 // unanswered keeps a page that does not answer, and shows it as one with a
 // dialog until it does.
-func (d *Driver) unanswered(ctx context.Context, p *page, enabled <-chan error) {
+func (d *Driver) unanswered(ctx context.Context, p *page) {
 	// Chrome itself knows where the page is, so this is answered.
 	current, entries, err := p.s.GetNavigationHistory(ctx)
 	stuck := &dialog{unseen: true}
@@ -477,7 +531,7 @@ func (d *Driver) unanswered(ctx context.Context, p *page, enabled <-chan error) 
 	}
 	d.mu.Unlock()
 	go func() {
-		if <-enabled != nil {
+		if <-p.enabled != nil {
 			return
 		}
 		d.mu.Lock()
@@ -1126,6 +1180,9 @@ func (d *Driver) shown(ctx context.Context, l *link) (p *page, err error) {
 			break
 		}
 	}
+	if err == nil {
+		err = d.load(ctx, l, p)
+	}
 	return p, err
 }
 
@@ -1173,8 +1230,9 @@ func (d *Driver) front(ctx context.Context, l *link, web []cdp.TargetInfo) strin
 	for _, t := range web {
 		d.mu.Lock()
 		p, clean := l.pages[t.TargetID], d.isClean(t.BrowserContextID)
+		skip := p == nil || clean || p.empty
 		d.mu.Unlock()
-		if p == nil || clean {
+		if skip {
 			continue
 		}
 		var visible bool
@@ -1309,10 +1367,10 @@ func (d *Driver) check(ctx context.Context, p *page) (frame, error) {
 	d.mu.Lock()
 	clean := d.isClean(p.context)
 	open := p.dialog != nil
-	known := p.url
+	known, empty := p.url, p.empty
 	d.mu.Unlock()
 	var f frame
-	if !open {
+	if !open && !empty {
 		var err error
 		if f, err = d.document(ctx, p); err != nil && !errors.Is(err, cdp.ErrCrashed) {
 			return f, err
@@ -1322,7 +1380,7 @@ func (d *Driver) check(ctx context.Context, p *page) (frame, error) {
 		}
 	}
 	crash := p.s.Crashed()
-	if open || crash {
+	if open || empty || crash {
 		// The page answers nothing then.
 		f = frame{URL: known}
 		if known == "" {
@@ -1340,7 +1398,7 @@ func (d *Driver) allowed(f frame, clean bool) error {
 	switch {
 	case f.Failed != "" || strings.HasPrefix(f.URL, "chrome-error:"):
 		if clean || d.added(f.Failed) {
-			return &notLoaded{d.veil().address(f.Failed), f.unkept}
+			return &notLoaded{d.veil().mask(f.Failed), f.unkept}
 		}
 		return &notLoaded{siteOf(f.Failed), f.unkept}
 	case clean, strings.HasPrefix(f.URL, "chrome://new"):
@@ -1429,7 +1487,10 @@ func (d *Driver) Tab(ctx context.Context) (address, target string, err error) {
 	cut := (d.current != "" || d.lost != nil) && d.live() == nil
 	d.mu.Unlock()
 	if cut {
-		ctx, done := d.begin(ctx)
+		ctx, done, err := d.begin(ctx)
+		if err != nil {
+			return "", "", err
+		}
 		defer done()
 		if _, err := d.connected(ctx); err != nil {
 			return "", "", err
@@ -1460,7 +1521,10 @@ func (d *Driver) Tab(ctx context.Context) (address, target string, err error) {
 // An address would not do for an id: several tabs may be at one. Claude is told
 // when the tab is not known.
 func (d *Driver) Attach(ctx context.Context, target string) error {
-	ctx, done := d.begin(ctx)
+	ctx, done, err := d.begin(ctx)
+	if err != nil {
+		return err
+	}
 	defer done()
 	d.Detach()
 	before := map[string]bool{}
@@ -1527,7 +1591,10 @@ func (d *Driver) Attach(ctx context.Context, target string) error {
 
 // DisposeClean ends the clean window, and all it remembers.
 func (d *Driver) DisposeClean(ctx context.Context) error {
-	ctx, done := d.begin(ctx)
+	ctx, done, err := d.begin(ctx)
+	if err != nil {
+		return err
+	}
 	defer done()
 	return d.disposeClean(ctx)
 }
@@ -1593,12 +1660,15 @@ func (d *Driver) endClean(ctx context.Context) error {
 // free. It lists the tabs that stay. They are there for the person to go on with,
 // until a later task needs the room.
 func (d *Driver) Close(ctx context.Context) (kept string, err error) {
-	ctx, done := d.begin(ctx)
-	defer done()
+	ctx, done, err := d.begin(ctx)
+	if err == nil {
+		defer done()
+	}
 	defer func() {
 		// Also where something above failed, or they would fill the browser for good.
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		d.closes++
 		for _, t := range d.tabs {
 			t.earlier = true
 		}
@@ -1612,14 +1682,13 @@ func (d *Driver) Close(ctx context.Context) (kept string, err error) {
 			d.current = ""
 		}
 	}()
+	if err != nil {
+		return "", err
+	}
 	if err := d.disposeClean(ctx); err != nil {
 		return "", err
 	}
 	l, err := d.connected(ctx)
-	if err != nil {
-		return "", err
-	}
-	shown, err := d.shown(ctx, l)
 	if err != nil {
 		return "", err
 	}
@@ -1636,12 +1705,19 @@ func (d *Driver) Close(ctx context.Context) (kept string, err error) {
 			stay = append(stay, t)
 		}
 	}
-	d.current = ""
+	d.mu.Unlock()
+	last := ""
 	if len(stay) == 0 {
 		// Chrome ends with its last tab.
-		d.current = shown.id
-		free = slices.DeleteFunc(free, func(t cdp.TargetInfo) bool { return t.TargetID == shown.id })
+		shown, err := d.shown(ctx, l)
+		if err != nil {
+			return "", err
+		}
+		last = shown.id
+		free = slices.DeleteFunc(free, func(t cdp.TargetInfo) bool { return t.TargetID == last })
 	}
+	d.mu.Lock()
+	d.current = last
 	d.mu.Unlock()
 	kept = d.list(ctx, l, stay, "")
 	if err := d.closeTabs(ctx, l, free); err != nil {

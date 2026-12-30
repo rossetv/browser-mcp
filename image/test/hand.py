@@ -6,7 +6,7 @@ import websocket
 
 CHROME = ["/chrome/current/opt/google/chrome/chrome", "--remote-debugging-port=9222", "--user-data-dir=/profile/p",
           "--password-store=basic", "--force-device-scale-factor=2", "--no-first-run", "--no-default-browser-check",
-          "--hide-crash-restore-bubble"]
+          "--hide-crash-restore-bubble", "--disable-gpu"]
 SITE = "http://page.example/"
 
 
@@ -145,7 +145,30 @@ def command_lines():
             yield words
 
 
+def filters(kind):
+    """How many system call filters each process of Chrome's of this kind is under; the container's is one."""
+    found = []
+    for path in pathlib.Path("/proc").glob("[0-9]*"):
+        try:
+            if kind in (path / "cmdline").read_bytes():
+                found.append(int(re.search(r"Seccomp_filters:\s+(\d+)", (path / "status").read_text())[1]))
+        except OSError:
+            continue
+    return found
+
+
+def opens(family, kind):
+    try:
+        socket.socket(family, kind).close()
+        return True
+    except PermissionError:
+        return False
+
+
 def main():
+    check("sockets are for unix, IPv4 and IPv6 alone",
+          all(opens(family, socket.SOCK_STREAM) for family in (socket.AF_UNIX, socket.AF_INET, socket.AF_INET6))
+          and not opens(socket.AF_NETLINK, socket.SOCK_RAW) and not opens(socket.AF_NETLINK, socket.SOCK_DGRAM))
     pathlib.Path("/run/x").mkdir()
     pathlib.Path("/run/browser-mcp").mkdir()
     listener = socket.socket(socket.AF_UNIX)
@@ -529,12 +552,22 @@ def main():
     shipped = json.loads(pathlib.Path("/etc/opt/chrome/policies/managed/browser-mcp.json").read_text())
     taken = re.findall(r"(\w+) \S+ Platform Machine Mandatory OK ", text)
     check("Chrome took every policy", set(shipped) == set(taken), set(shipped) ^ set(taken))
+    # Pages have the models in a secure context alone, and the extension's own files are the only one here.
+    target = devtools.call("Target.createTarget", url=f"chrome-extension://{shipped['ExtensionInstallAllowlist'][0]}/manifest.json")["targetId"]
+    model = until("an answer about the model", lambda: devtools.evaluate(
+        target, """self.isSecureContext && Promise.race([LanguageModel.availability(),
+            new Promise(done => setTimeout(done, 5000, 'no answer'))])""", awaitPromise=True))
+    check("no page has Chrome fetch a model to run here", model == "unavailable", model)
+    devtools.call("Target.closeTarget", targetId=target)
     text = devtools.read("chrome://sandbox", ["sandboxed"])
     check("Chrome's sandbox is on", "You are adequately sandboxed" in text, text)
 
     lines = list(command_lines())
     weak = [w for line in lines for w in line if w in (b"--no-sandbox", b"--enable-automation")]
     check("no process of Chrome's is unsandboxed or marked automated", lines and not weak, weak)
+    for name, kind in ("draws", b"--type=gpu-process"), ("talks to the network", b"utility-sub-type=network."):
+        got = filters(kind)
+        check(f"the process that {name} has a filter of its own", got and min(got) > 1, got)
 
 
 signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(SystemExit("FAIL the test took too long")))

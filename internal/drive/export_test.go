@@ -39,3 +39,13 @@ func (d *Driver) Forget() {
 		t.theirs, t.filled, t.pressed = false, false, false
 	}
 }
+
+// Hide gives a text as Claude is told it, on a page where these secrets are known.
+func Hide(s string, known ...string) string {
+	d := New(Options{})
+	d.learn(d.knownOf("tab", "page"), known...)
+	return d.veil().mask(s)
+}
+
+// Hold takes the turn, as an answer that is slow does.
+func (d *Driver) Hold() { d.turn <- struct{}{} }

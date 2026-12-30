@@ -8,6 +8,8 @@ import { joined, view } from './view.js'
 
 const $ = id => document.getElementById(id)
 const TURNED = 300         // ms for a turned phone or a dragged window to come to rest
+const AWAY = 5 * 60_000    // ms hidden until the page lets go, so that Chrome can stop
+const AWAY_MINE = 3600_000 // and in control, as in the mail app for a code: the hour the gate gives it
 const LOW = 300            // px: what a keyboard leaves of a phone held sideways is below this
 const app = $('app'), live = $('live'), stream = $('stream'), picture = $('picture')
 
@@ -430,6 +432,8 @@ $('paste').addEventListener('click', async () => {
 $('ask').addEventListener('click', wake)
 
 function handedBack(address) {
+  document.removeEventListener('visibilitychange', away)
+  clearTimeout(leaving)
   link.end()
   unwatch()
   touch.cancel()
@@ -525,6 +529,7 @@ const link = createLink({
     if (state.holder === 'locked') unwatch()
     draw()
     watch()
+    away()
   },
   lost(unanswered) {
     connected = false
@@ -536,3 +541,21 @@ const link = createLink({
     draw()
   },
 })
+
+let left = null            // when the page was last hidden, null while it is seen
+let leaving = null
+
+function away() {
+  clearTimeout(leaving)
+  left = document.hidden ? left ?? performance.now() : null
+  if (left === null) return link.resume()
+  if (!connected) return
+  leaving = setTimeout(() => {
+    connected = false
+    pending = null
+    drop()
+    link.pause()
+    draw()
+  }, left + (state.holder === 'person' && state.mine ? AWAY_MINE : AWAY) - performance.now())
+}
+document.addEventListener('visibilitychange', away)

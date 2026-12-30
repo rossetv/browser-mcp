@@ -41,6 +41,7 @@ var idleMethods = map[string]bool{
 	"DOM.getNodeForLocation":          true,
 	"DOM.resolveNode":                 true,
 	"Fetch.enable":                    true,
+	"Inspector.enable":                true,
 	"Page.enable":                     true,
 	"Page.getFrameTree":               true,
 	"Page.getLayoutMetrics":           true,

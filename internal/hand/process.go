@@ -163,11 +163,15 @@ func (h *hand) chromeProcess() process {
 				"--force-device-scale-factor=2",
 				"--no-first-run",
 				"--no-default-browser-check",
-				"--hide-crash-restore-bubble")
+				"--hide-crash-restore-bubble",
+				// With no graphics card there is nothing to gain, and only without its GPU
+				// mode does the process that draws get a sandbox of its own.
+				"--disable-gpu")
 		},
 		started: func(ctx context.Context) {
 			for ctx.Err() == nil {
 				if _, err := h.debuggerURL(ctx); err == nil {
+					h.awaitPage(ctx)
 					h.mu.Lock()
 					defer h.mu.Unlock()
 					// ctx ends before the run is marked as down.
@@ -187,6 +191,28 @@ func (h *hand) chromeProcess() process {
 			h.chromeGone()
 			h.setChrome(wire.ChromeDown, "")
 		},
+	}
+}
+
+// awaitPage waits until the extension tells of a page. By then Chrome has brought its
+// tabs back: one that comes while Claude connects would hold that up.
+func (h *hand) awaitPage(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, h.tabsWait)
+	defer cancel()
+	changed, unwatch := h.watchState()
+	defer unwatch()
+	for {
+		h.mu.Lock()
+		there := h.page != nil
+		h.mu.Unlock()
+		if there {
+			return
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return
+		}
 	}
 }
 

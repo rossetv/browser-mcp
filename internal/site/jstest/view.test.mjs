@@ -39,6 +39,7 @@ test('a lost connection is told before a lock, and a lock before Chrome starting
   assert.ok(view(all, false).lost)
   assert.equal(view(all, true).screen, 'locked')
   assert.equal(view(state({ chrome: 'down' }), true).screen, 'starting')
+  assert.equal(view(state({ chrome: 'asleep' }), true).screen, 'starting')
 })
 
 test('nothing is said to be open only over an empty tab while Claude has control', () => {

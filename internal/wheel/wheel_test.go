@@ -43,6 +43,7 @@ type fake struct {
 	target string // and its tab
 	screen string // the page in front
 	broken bool   // which did not load
+	typed  bool   // whether a tab shows what Claude typed
 }
 
 func (f *fake) do(name, what string) error {
@@ -70,6 +71,8 @@ func (f *fake) Claude(_ context.Context, in bool) error {
 	return err
 }
 func (f *fake) Restart(context.Context) error { return f.do("restart", "restart") }
+func (f *fake) Wake(context.Context) error    { return f.do("wake", "wake") }
+func (f *fake) Sleep(context.Context) error   { return f.do("sleep", "sleep") }
 func (f *fake) Up(context.Context) error      { return f.do("up", "up") }
 func (f *fake) Open(_ context.Context, o wire.OpenRequest) error {
 	if o.Target != "" {
@@ -93,6 +96,12 @@ func (f *fake) Page(context.Context) (string, string, error) {
 }
 func (f *fake) DismissDialog(context.Context) error { return f.do("dismiss", "dismiss") }
 func (f *fake) CloseClean(context.Context) error    { return f.do("closeClean", "closeClean") }
+func (f *fake) Rest(context.Context)                { _ = f.do("rest", "rest") }
+func (f *fake) Holds(context.Context) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.typed
+}
 func (f *fake) Attach(_ context.Context, target string) error {
 	return f.do("attach", "attach "+target)
 }
@@ -309,7 +318,7 @@ func TestTakeStopsClaudeBeforeThePersonHasControl(t *testing.T) {
 	if err := <-stopped; !errors.Is(err, ErrPerson) {
 		t.Errorf("the call in flight ended with %v", err)
 	}
-	want := []string{"call stopped", "dismiss", "closeClean", "cut", "up", "open https://harbourstays.example/sign-in"}
+	want := []string{"call stopped", "dismiss", "closeClean", "cut", "wake", "up", "open https://harbourstays.example/sign-in"}
 	if got := r.f.took(); !slices.Equal(got, want) {
 		t.Errorf("steps = %q, want %q", got, want)
 	}
@@ -371,9 +380,9 @@ func TestNobodyIsLedToThePageOfATaskThatEnded(t *testing.T) {
 	r.begin()
 	r.f.url = "https://asked.example/"
 	r.k.pass(taskIdle)
-	r.f.fails["closeClean"], r.f.fails["restart"] = errNot, errNot
+	r.f.fails["sleep"] = errNot
 	if err := r.Sweep(ctx); err == nil {
-		t.Fatal("the clean window was closed")
+		t.Fatal("Chrome was put to sleep")
 	}
 	clear(r.f.fails)
 	r.f.took()
@@ -675,13 +684,23 @@ func TestATaskEndsWhenLeftAlone(t *testing.T) {
 		t.Fatalf("Use after 20 minutes = %v", err)
 	}
 	r.must(r.Sweep(ctx))
+	if got := r.f.took(); !slices.Equal(got, []string{"rest", "sleep"}) {
+		t.Errorf("steps = %q, want Chrome put to sleep", got)
+	}
+
+	// Under the eyes of the person Chrome stays, and the clean window goes.
+	r.begin()
+	r.must(r.Hello(ctx, "p1", ""))
+	r.f.took()
+	r.k.pass(20 * time.Minute)
+	r.must(r.Sweep(ctx))
 	if got := r.f.took(); !slices.Equal(got, []string{"closeClean"}) {
 		t.Errorf("steps = %q, want the clean window closed", got)
 	}
 }
 
 func TestACleanWindowEndsAtTheUnlockWhereItsTaskEndedUnderTheLock(t *testing.T) {
-	for locked, want := range map[time.Duration][]string{19 * time.Minute: {"letIn"}, 21 * time.Minute: {"letIn", "closeClean"}} {
+	for locked, want := range map[time.Duration][]string{19 * time.Minute: {"letIn", "wake"}, 21 * time.Minute: {"letIn", "closeClean", "wake"}} {
 		r := newRig(t)
 		r.begin()
 		r.must(r.Lock(ctx))

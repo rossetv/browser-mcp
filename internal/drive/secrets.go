@@ -3,7 +3,6 @@ package drive
 import (
 	"cmp"
 	"iter"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -28,7 +27,7 @@ type secretKey struct {
 }
 
 const (
-	maxValues = 1000 // for one page, which may be hostile
+	maxValues = 100 // for one page, which may be hostile
 	hidden    = "[hidden]"
 	// masked is what Chrome gives for each letter of a field that shows none.
 	masked = "•"
@@ -207,111 +206,212 @@ const (
 	sure = 8
 )
 
-// veil hides the secrets that are known, wherever they stand. Nothing of a page
-// goes into an answer but through it.
-type veil []secretValue
+// veil hides the secrets that are known, and what signs in, wherever they stand.
+// Nothing of a page goes into an answer but through it.
+type veil map[secretValue]bool
 
 type secretValue struct {
-	probe string // is in every text that holds the value, lower-cased
-	re    *regexp.Regexp
-	word  bool
+	text  string // as flat gives it
+	word  bool   // it is hidden only where it stands as a word of its own
+	exact string // how it is written, where other capitals make another word of it
 }
 
 // veil is of all tabs together, as the title of one stands beside the text of another.
 func (d *Driver) veil() veil {
 	d.mu.Lock()
-	all := map[string]bool{}
+	defer d.mu.Unlock()
+	v := veil{}
 	for _, k := range d.tabs {
-		for v := range k.values {
-			all[v] = true
-			all[url.QueryEscape(v)] = true
-			all[url.PathEscape(v)] = true
+		for value := range k.values {
+			text, _ := flat(value)
+			long := utf8.RuneCountInString(text)
+			if long < shortest {
+				continue
+			}
+			is := secretValue{text: text, word: long < sure}
+			// A page may show it in capitals. A short word is left alone there: "Book" is not "book".
+			if is.word && !strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) }) {
+				is.exact = value
+			}
+			v[is] = true
+			is.text = strings.ReplaceAll(text, " ", "+")
+			v[is] = true // as a form writes it in an address
 		}
-	}
-	d.mu.Unlock()
-	var values []string
-	for v := range all {
-		if utf8.RuneCountInString(v) >= shortest {
-			values = append(values, v)
-		}
-	}
-	// The longest first, or what is left of it would show.
-	slices.SortFunc(values, func(a, b string) int { return cmp.Or(len(b)-len(a), strings.Compare(a, b)) })
-	var v veil
-	for _, value := range values {
-		words := strings.Fields(value)
-		word := utf8.RuneCountInString(value) < sure
-		// A page may show it in capitals. A short word is left alone there: "Book" is not "book".
-		fold := "(?i)"
-		if word && !strings.ContainsFunc(value, func(r rune) bool { return !unicode.IsLetter(r) }) {
-			fold = ""
-		}
-		quoted := make([]string, len(words))
-		for i, w := range words {
-			quoted[i] = regexp.QuoteMeta(w)
-		}
-		v = append(v, secretValue{strings.ToLower(words[0]), regexp.MustCompile(fold + strings.Join(quoted, `[\s\pZ]+`)), word})
 	}
 	return v
 }
 
-// mask gives a text without the secrets in it.
-func (v veil) mask(s string) string {
-	if len(v) == 0 {
-		return s
-	}
-	lower := strings.ToLower(s)
-	for _, known := range v {
-		if !strings.Contains(lower, known.probe) {
-			continue
-		}
-		var b strings.Builder
-		from := 0
-		for _, at := range known.re.FindAllStringIndex(s, -1) {
-			before, _ := utf8.DecodeLastRuneInString(s[:at[0]])
-			after, _ := utf8.DecodeRuneInString(s[at[1]:])
-			if known.word && (inWord(before) || inWord(after)) {
+// flat gives a text in small letters, decoded where it is encoded as in an address and
+// with one space for several, and where each byte of it stands, with the end behind them.
+func flat(s string) (text string, from []int) {
+	whole, starts := decoded(s)
+	b := make([]byte, 0, len(whole))
+	for i, r := range whole {
+		if unicode.IsSpace(r) || unicode.Is(unicode.Z, r) {
+			if r = ' '; len(b) > 0 && b[len(b)-1] == ' ' {
 				continue
 			}
-			b.WriteString(s[from:at[0]] + hidden)
-			from = at[1]
 		}
-		if from > 0 {
-			s = b.String() + s[from:]
+		b = utf8.AppendRune(b, unicode.ToLower(r))
+		for len(from) < len(b) {
+			from = append(from, starts[i])
 		}
 	}
-	return s
+	return string(b), append(from, len(s))
+}
+
+// secrets finds all in a text that is not told, in order. It goes through a long one
+// in parts, as what it keeps of each letter meanwhile takes many times its size.
+func (v veil) secrets(s string) (found []span) {
+	const (
+		most  = 1 << 20
+		twice = 1 << 16 // of the end of a part, as a secret may go on in the next
+	)
+	for from, last := 0, 0; last < len(s); {
+		end := min(from+most, len(s))
+		if end < len(s) {
+			end = from + strings.LastIndexFunc(s[from:end], parts) + 1
+		}
+		switch {
+		case end > last:
+			for _, at := range v.find(s[from:end]) {
+				found = append(found, span{from + at.from, from + at.to})
+			}
+			last = end
+			// It begins with a whole word too.
+			from = max(from, end-twice)
+			from += max(strings.IndexFunc(s[from:end], parts), 0)
+		case from < last:
+			from = last
+		default: // unbroken, and too long to be anything that a page needs
+			end = len(s)
+			if i := strings.IndexFunc(s[from:], parts); i >= 0 {
+				end = from + i
+			}
+			found = append(found, span{from, end})
+			from, last = end, end
+		}
+	}
+	return inOrder(found)
+}
+
+// inOrder makes one of those that overlap.
+func inOrder(found []span) (one []span) {
+	slices.SortFunc(found, func(a, b span) int { return a.from - b.from })
+	for _, at := range found {
+		if last := len(one) - 1; last >= 0 && at.from <= one[last].to {
+			one[last].to = max(one[last].to, at.to)
+		} else {
+			one = append(one, at)
+		}
+	}
+	return one
+}
+
+// find is secrets for a text that is not long.
+func (v veil) find(s string) []span {
+	found := signIns(s)
+	if len(v) > 0 {
+		text, from := flat(s)
+		ends := make([]int, len(text)) // of the longest value that begins there
+		for is := range v {
+			for at := 0; ; {
+				i := strings.Index(text[at:], is.text)
+				if i < 0 {
+					break
+				}
+				i, at = at+i, at+i+len(is.text)
+				before, _ := utf8.DecodeLastRuneInString(text[:i])
+				after, _ := utf8.DecodeRuneInString(text[at:])
+				if is.word && (inWord(before) || inWord(after)) || is.exact != "" && unescape(s[from[i]:from[at]]) != is.exact {
+					continue
+				}
+				ends[i] = max(ends[i], at)
+			}
+		}
+		for i, end := range ends {
+			if end > 0 {
+				found = append(found, span{from[i], from[end]})
+			}
+		}
+	}
+	return inOrder(found)
+}
+
+// cover gives the part of a text from one place to another without what is not told.
+func cover(s string, not []span, from, to int) string {
+	var b strings.Builder
+	for _, n := range not {
+		if n.to <= from {
+			continue
+		}
+		if n.from >= to {
+			break
+		}
+		b.WriteString(s[from:max(from, n.from)] + hidden)
+		from = min(n.to, to)
+	}
+	return b.String() + s[from:to]
+}
+
+// mask gives a text without the secrets in it, nor what signs in.
+func (v veil) mask(s string) string { return cover(s, v.secrets(s), 0, len(s)) }
+
+// texts gives the names and the values of lines as they are told. They are looked
+// at as one text, as the page may break a secret off and go on with it in another line.
+func (v veil) texts(lines []line) (names, values []string) {
+	var b strings.Builder
+	var parts []span
+	add := func(s string) {
+		from := b.Len()
+		b.WriteString(s)
+		parts = append(parts, span{from, b.Len()})
+	}
+	for _, l := range lines {
+		b.WriteString(l.gap.String())
+		add(cmp.Or(l.words, l.name))
+		if l.value != "" {
+			b.WriteString(apart.String())
+		}
+		add(l.value)
+	}
+	all := b.String()
+	not := v.secrets(all)
+	told := func(part span) string {
+		for len(not) > 0 && not[0].to <= part.from {
+			not = not[1:]
+		}
+		return cover(all, not, part.from, part.to)
+	}
+	for i, l := range lines {
+		name := told(parts[2*i])
+		if name == l.words {
+			name = v.mask(l.name)
+		}
+		names, values = append(names, name), append(values, told(parts[2*i+1]))
+	}
+	return names, values
 }
 
 func inWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
-var paramRe = regexp.MustCompile(`([?&;#])([^=?&;#]+)=[^&;#]+`)
-
-// address gives an address without the secrets in it, and without what a form
-// sent in it under a secret's name.
-func (v veil) address(s string) string {
-	return v.mask(paramRe.ReplaceAllStringFunc(s, func(param string) string {
-		m := paramRe.FindStringSubmatch(param)
-		if name, err := url.QueryUnescape(m[2]); err != nil || namesSecret(name) {
-			return m[1] + m[2] + "=" + hidden
-		}
-		return param
-	}))
-}
-
-// blocked is the refusal of a load. Where another tab was going is told by the
-// site alone, as it may be the person's.
+// blocked is the refusal of a load. Only the address of the very link that Claude
+// pressed is told: any other may hold what one site sent the browser to another with.
 func (d *Driver) blocked(address string, by cause) *Blocked {
 	b := &Blocked{Site: siteOf(address), by: by}
-	if by != elsewhere {
-		b.Address = d.veil().whole(address)
+	d.mu.Lock()
+	link := d.following
+	d.mu.Unlock()
+	// Chrome gives where a load goes without what follows the #.
+	if page, _, _ := strings.Cut(link, "#"); by == pressed && link != "" && page == strings.Split(address, "#")[0] && harmless(link) {
+		b.Address = d.veil().whole(link)
 	}
 	return b
 }
 
 // whole is an address as it can be told and opened again, "" for one with a secret in it.
 func (v veil) whole(address string) string {
-	if v.address(address) != address {
+	if v.mask(address) != address {
 		return ""
 	}
 	return address
@@ -321,23 +421,24 @@ func (v veil) whole(address string) string {
 // beside the elements it numbers. The texts and links of a sentence stay on one.
 func (v veil) render(lines []line) iter.Seq2[string, []*numbered] {
 	const longest = 2000 // where a sentence is broken off
+	names, values := v.texts(lines)
 	return func(yield func(string, []*numbered) bool) {
 		var s string // not given yet, as more may follow on it
 		var gives []*numbered
 		for i, l := range lines {
 			indent := strings.Repeat("  ", min(l.depth, 12))
-			what, long := l.what, l.value
+			what, long := l.what, values[i]
 			if l.what == "text" {
-				long = l.name
+				long = names[i]
 			} else if l.name != "" || l.what == "frame" {
-				what += " " + quote(v.mask(l.name))
+				what += " " + quote(names[i])
 			}
 			if l.value != "" {
 				what += " value"
 			}
 			p := []string{""}
 			if long != "" {
-				p = pieces(v.mask(long))
+				p = pieces(long)
 			}
 			for j, piece := range p {
 				if long != "" {

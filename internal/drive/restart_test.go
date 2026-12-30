@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"browser-mcp/internal/cdp"
 	"browser-mcp/internal/drive"
 )
 
@@ -376,4 +377,90 @@ func TestTheTabThatIsReadIsInFront(t *testing.T) {
 	if seen != "visible" {
 		t.Errorf("the page that was read is %s", seen)
 	}
+}
+
+func TestASleepIsNoNewStartThatATaskIsToldOf(t *testing.T) {
+	r := newRig(t)
+	d := r.throughDoor()
+	form, next := r.here+"/form", r.here+"/next"
+	page := r.ok(r.Open(r.ctx, form))
+	r.ok(r.Fill(r.ctx, []drive.Field{{Ref: r.ref(page, `textbox "Name"`), Value: "Sam"}}, false))
+	r.ends()
+	r.ok(r.Open(r.ctx, next)) // by a task that never calls finish
+
+	r.Rest(r.ctx)
+	p := r.person()
+	targets, err := p.Browser().GetTargets(r.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Close()
+	if slices.ContainsFunc(targets, func(t cdp.TargetInfo) bool { return t.URL == next }) {
+		t.Error("asleep with a tab that nobody did anything in")
+	}
+	r.restart(d, form)
+
+	r.ends() // what the first page of a task begins with
+	got := r.ok(r.Open(r.ctx, r.here+"/home"))
+	r.lacks(got, "started again")
+	r.has(got, `left from before, pressed: "Form"`)
+
+	r.allow()
+	r.has(r.ok(r.Open(r.ctx, next)), "Window: clean")
+	r.Rest(r.ctx)
+	r.restart(d)
+	r.ends()
+	r.has(r.ok(r.Open(r.ctx, next)), "Window: clean", "The next page")
+
+	// As under a lock, when Chrome is out of reach already.
+	d.close()
+	r.gone()
+	r.Rest(r.ctx)
+	if err := r.DisposeClean(r.ctx); err != nil {
+		t.Errorf("a clean window is looked for in a Chrome that sleeps: %v", err)
+	}
+}
+
+func TestWhatClaudeTypedIsHeldUntilItsPageIsLeft(t *testing.T) {
+	r := newRig(t)
+	form := r.here + "/form"
+	holds := func(want bool, when string) {
+		t.Helper()
+		if got := r.Holds(r.ctx); got != want {
+			t.Errorf("%s: Holds = %v", when, got)
+		}
+	}
+	page := r.ok(r.Open(r.ctx, form))
+	holds(false, "a page only read")
+	r.ok(r.Fill(r.ctx, []drive.Field{{Ref: r.ref(page, `textbox "Name"`), Value: "Sam"}}, false))
+	r.ends()
+	holds(true, "a form left for the person")
+	r.Detach()
+	holds(true, "with Claude cut off")
+
+	r.ok(r.Open(r.ctx, r.here+"/next"))
+	holds(true, "another page beside it")
+	r.ok(r.CloseTab(r.ctx, 1))
+	holds(false, "its tab closed")
+
+	fill := func() {
+		t.Helper()
+		page := r.ok(r.Open(r.ctx, form))
+		r.ok(r.Fill(r.ctx, []drive.Field{{Ref: r.ref(page, `textbox "Name"`), Value: "Sam"}}, false))
+		holds(true, "a form filled in")
+	}
+	fill()
+	r.ok(r.Open(r.ctx, r.here+"/next"))
+	holds(false, "its page left for another")
+	fill()
+	r.onPage(r.tab(form), `function() { history.pushState(null, '', '/found?q=Sam') }`, nil)
+	holds(false, "what was searched for shown in the same page")
+
+	fill()
+	r.ends()
+	holds(true, "as its task ends")
+	r.ends() // the next begins
+	r.ok(r.Open(r.ctx, r.here+"/next"))
+	r.ends()
+	holds(false, "as a later task ends that typed nothing")
 }

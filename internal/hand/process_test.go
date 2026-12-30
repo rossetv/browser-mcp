@@ -64,19 +64,42 @@ func getState(t *testing.T, addr string) wire.State {
 	return s
 }
 
-func TestRunKeepsChromeAndEndsItCleanly(t *testing.T) {
+// Version folders are named as Debian names the package.
+const v1, v2 = "159.0.8154.112-1", "159.0.8154.113-1"
+
+// running is Run with a stand-in for each program, which writes to events what it does.
+type running struct {
+	o      Options
+	at     string // where it listens
+	events string
+	log    *syncBuffer
+	end    context.CancelFunc
+	ran    chan error
+	chrome *fakeChrome
+}
+
+// duringSave does something as Chrome is told to close, and before it does.
+func (r running) duringSave(do func()) {
+	r.chrome.mu.Lock()
+	defer r.chrome.mu.Unlock()
+	ends := r.chrome.close
+	r.chrome.close = func() {
+		do()
+		ends()
+	}
+}
+
+func startRun(t *testing.T) running {
 	dir := shortDir(t)
 	events := filepath.Join(dir, "events")
 	chromeDir := filepath.Join(dir, "chrome")
 	profile := filepath.Join(dir, "profile")
 	pid := filepath.Join(dir, "pid")
-	// Version folders are named as Debian names the package.
-	const v1, v2 = "159.0.8154.112-1", "159.0.8154.113-1"
 
 	// Each fake says when it is ready, and what it saw.
 	xvnc := script(t, filepath.Join(dir, "xvnc"), `
 sock=$(echo "$*" | sed 's/.*-rfbunixpath \([^ ]*\).*/\1/')
-trap 'kill $!; if grep -q saved-`+v2+` `+events+`; then echo screen-ended-after; else echo screen-ended-first; fi >>`+events+`; exit 0' TERM
+trap 'kill $!; if kill -0 $(cat `+pid+`); then echo screen-ended-first; else echo screen-ended-after; fi >>`+events+`; exit 0' TERM
 sleep 1000 &
 touch "$sock"
 wait
@@ -123,15 +146,8 @@ wait
 		CDPAddr: chrome.addr, Profile: profile, ChromeDir: chromeDir,
 		Log:       slog.New(slog.NewTextHandler(log, nil)),
 		retry:     50 * time.Millisecond,
+		tabsWait:  time.Millisecond,
 		listening: func(a net.Addr) { addr <- a.String() },
-	}
-	var limit syscall.Rlimit
-	if err := syscall.Getrlimit(syscall.RLIMIT_CORE, &limit); err != nil {
-		t.Fatal(err)
-	}
-	limit.Cur = 0
-	if err := syscall.Setrlimit(syscall.RLIMIT_CORE, &limit); err != nil {
-		t.Fatal(err)
 	}
 	ctx, end := context.WithCancel(context.Background())
 	ran := make(chan error, 1)
@@ -150,7 +166,46 @@ wait
 	case err := <-ran:
 		t.Fatal(err)
 	}
+	return running{o, at, events, log, end, ran, chrome}
+}
 
+// awaits returns once the state says so of Chrome.
+func (r running) awaits(t *testing.T, want wire.Chrome) wire.State {
+	t.Helper()
+	for end := time.Now().Add(patience); ; time.Sleep(10 * time.Millisecond) {
+		s := getState(t, r.at)
+		if s.Chrome == want {
+			return s
+		}
+		if time.Now().After(end) {
+			t.Fatalf("never %s: %+v", want, s)
+		}
+	}
+}
+
+func (r running) orders(t *testing.T, path string) {
+	t.Helper()
+	if status := call(t, r.at, "POST", path, ""); status != http.StatusNoContent {
+		t.Fatalf("%s = %d", path, status)
+	}
+}
+
+func TestRunKeepsChromeAndEndsItCleanly(t *testing.T) {
+	var limit syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_CORE, &limit); err != nil {
+		t.Fatal(err)
+	}
+	limit.Cur = 0
+	if err := syscall.Setrlimit(syscall.RLIMIT_CORE, &limit); err != nil {
+		t.Fatal(err)
+	}
+	h := startRun(t)
+	o, at, events, log, end, ran, chromeDir, profile := h.o, h.at, h.events, h.log, h.end, h.ran, h.o.ChromeDir, h.o.Profile
+
+	if s := getState(t, at); s.Chrome != wire.ChromeAsleep {
+		t.Fatalf("before anybody needs it: %+v", s)
+	}
+	h.orders(t, "/wake")
 	// openbox exits at once here: what dies is started again.
 	waitFor(t, events, "openbox-:1\nopenbox-:1\n")
 	if s := getState(t, at); s.Chrome != wire.ChromeGetting || s.Newest != "" || !s.Checked.IsZero() {
@@ -169,7 +224,7 @@ wait
 	args, _, _ = strings.Cut(args, "\n")
 	_, port, _ := net.SplitHostPort(o.CDPAddr)
 	want := "started-" + v1 + " --remote-debugging-port=" + port + " --user-data-dir=" + profile +
-		" --password-store=basic --force-device-scale-factor=2 --no-first-run --no-default-browser-check --hide-crash-restore-bubble"
+		" --password-store=basic --force-device-scale-factor=2 --no-first-run --no-default-browser-check --hide-crash-restore-bubble --disable-gpu"
 	// Any other flag, such as one that marks Chrome as automated, has to be argued for here.
 	if args != want {
 		t.Errorf("Chrome started with %q, want %q", args, want)
@@ -197,19 +252,12 @@ wait
 	if s.Version != v1 || s.Newest != v2 || !s.Checked.Equal(time.Date(2026, 3, 1, 2, 3, 4, 0, time.UTC)) {
 		t.Errorf("after an update: %+v", s)
 	}
-	if status := call(t, at, "POST", "/restart", ""); status != http.StatusNoContent {
-		t.Fatalf("restart = %d", status)
-	}
+	h.orders(t, "/restart")
 	if b, _ := os.ReadFile(events); !strings.Contains(string(b), "saved-"+v1) {
 		t.Fatal("restart answered before the old Chrome had saved")
 	}
 	waitFor(t, events, "started-"+v2+" ")
-	for end := time.Now().Add(patience); s.Chrome != wire.ChromeUp || s.Version != v2; s = getState(t, at) {
-		if time.Now().After(end) {
-			t.Fatalf("never up: %+v", s)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	s = h.awaits(t, wire.ChromeUp)
 	// Were the two ever to differ on the newest Chrome, it would be restarted for ever.
 	if s.Version != s.Newest {
 		t.Errorf("running the newest, yet version %q and newest %q", s.Version, s.Newest)
@@ -224,7 +272,8 @@ wait
 	case <-time.After(patience):
 		t.Fatal("Run did not return")
 	}
-	if b, _ := os.ReadFile(events); !strings.Contains(string(b), "saved-"+v2+"\nscreen-ended-after") {
+	if h.said(t, "saved-"+v2) != 1 || h.said(t, "screen-ended-after") != 1 {
+		b, _ := os.ReadFile(events)
 		t.Errorf("Chrome was not ended cleanly before the screen:\n%s", b)
 	}
 	if strings.Contains(log.String(), "secret.example") {
@@ -255,4 +304,71 @@ wait
 	end()
 	<-done
 	waitFor(t, events, "ended")
+}
+
+func (r running) said(t *testing.T, what string) int {
+	t.Helper()
+	b, err := os.ReadFile(r.events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Count(string(b), what)
+}
+
+func (r running) startedAgain(t *testing.T) {
+	t.Helper()
+	for end := time.Now().Add(patience); r.said(t, "started-") != 2; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("Chrome was not started again")
+		}
+	}
+}
+
+func TestASleepEndsChromeCleanlyAndItsScreenUntilAWake(t *testing.T) {
+	h := startRun(t)
+	if err := os.Symlink(v1, filepath.Join(h.o.ChromeDir, "current")); err != nil {
+		t.Fatal(err)
+	}
+	h.orders(t, "/wake")
+	h.orders(t, "/wake")
+	waitFor(t, h.events, "started-")
+	h.awaits(t, wire.ChromeUp)
+
+	h.orders(t, "/sleep")
+	if s := getState(t, h.at); s.Chrome != wire.ChromeAsleep || s.Version != "" {
+		t.Errorf("asleep: %+v", s)
+	}
+	if h.said(t, "saved-") != 1 || h.said(t, "screen-ended-after") != 1 {
+		t.Error("asleep before Chrome had saved and its screen had gone")
+	}
+	// What asks a sleeping Chrome to go is answered, and wakes nothing.
+	h.orders(t, "/sleep")
+	h.orders(t, "/restart")
+	if s := getState(t, h.at); s.Chrome != wire.ChromeAsleep || h.said(t, "started-") != 1 {
+		t.Errorf("woken by a restart: %+v", s)
+	}
+
+	h.orders(t, "/wake")
+	h.awaits(t, wire.ChromeUp)
+	h.startedAgain(t)
+}
+
+func TestAWakeWhileChromeEndsStartsItOnceItHasSaved(t *testing.T) {
+	h := startRun(t)
+	if err := os.Symlink(v1, filepath.Join(h.o.ChromeDir, "current")); err != nil {
+		t.Fatal(err)
+	}
+	h.orders(t, "/wake")
+	waitFor(t, h.events, "started-")
+	h.awaits(t, wire.ChromeUp)
+
+	h.duringSave(func() { h.orders(t, "/wake") })
+	if status := call(t, h.at, "POST", "/sleep", ""); status != http.StatusConflict {
+		t.Errorf("a sleep that was overtaken = %d", status)
+	}
+	h.startedAgain(t)
+	if h.said(t, "saved-") != 1 || h.said(t, "screen-ended-after") != 1 {
+		b, _ := os.ReadFile(h.events)
+		t.Errorf("not one after the other:\n%s", b)
+	}
 }

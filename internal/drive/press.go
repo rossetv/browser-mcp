@@ -410,11 +410,12 @@ const outward = `async function(x, y, wait) {` + moves + `
 	}
 }`
 
-const isLink = `function() {
-	// A link that does no more than lead to another page. One to the page itself is
+const leadsTo = `function() {
+	// The address of a link that does no more than lead to another page. One to the page itself is
 	// a button by another look.
 	const page = address => address.split('#')[0]
 	return this.matches('a[href]') && /^https?:$/.test(this.protocol) && page(this.href) !== page(this.ownerDocument.URL)
+		? this.href : ''
 }`
 
 // findWay gives the nodes on the way up from one that a press hits to this element or

@@ -54,7 +54,7 @@ func TestHandIsUnhealthyOnlyWhenChromeIsDownOrHandRefuses(t *testing.T) {
 	handURL = server.URL
 	t.Cleanup(func() { handURL = old })
 
-	for c, healthy := range map[wire.Chrome]bool{wire.ChromeUp: true, wire.ChromeGetting: true, wire.ChromeDown: false} {
+	for c, healthy := range map[wire.Chrome]bool{wire.ChromeUp: true, wire.ChromeGetting: true, wire.ChromeAsleep: true, wire.ChromeDown: false} {
 		chrome = c
 		if err := run(context.Background(), []string{"health", "hand"}); (err == nil) != healthy {
 			t.Errorf("chrome %s: %v", c, err)

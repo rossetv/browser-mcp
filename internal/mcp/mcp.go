@@ -57,6 +57,8 @@ type Browser interface {
 	Attach(ctx context.Context, target string) error
 	DismissDialog(ctx context.Context) error
 	DisposeClean(ctx context.Context) error
+	Rest(ctx context.Context)
+	Holds(ctx context.Context) bool
 }
 
 var _ Browser = (*drive.Driver)(nil)

@@ -570,3 +570,33 @@ func TestNativePassesMessagesUnchanged(t *testing.T) {
 		t.Fatalf("hand got %q, the extension %q", b, stdout.Bytes())
 	}
 }
+
+func TestTheFilesOfChromeAreNotReadOverAndOverWhileItSleeps(t *testing.T) {
+	s := newFakeChrome(t).serve(Options{poll: time.Millisecond})
+	events, _, err := s.dial("/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	any := func(wire.State) bool { return true }
+	if got := watch(t, events, any); got.Chrome != wire.ChromeAsleep || got.Newest != "" {
+		t.Fatalf("at first: %+v", got)
+	}
+	newest := func(v string) {
+		next := filepath.Join(s.ChromeDir, "next")
+		for _, err := range []error{
+			os.Mkdir(filepath.Join(s.ChromeDir, v), 0o755), os.Symlink(v, next), os.Rename(next, filepath.Join(s.ChromeDir, "current")),
+		} {
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	newest(v1)
+	time.Sleep(20 * time.Millisecond) // many looks, if there were any
+	s.want(true)
+	if got := watch(t, events, any); got.Chrome != wire.ChromeStarting || got.Newest != v1 {
+		t.Errorf("after the first: %+v, want the wake to be the next news", got)
+	}
+	newest(v2)
+	watch(t, events, func(got wire.State) bool { return got.Newest == v2 })
+}

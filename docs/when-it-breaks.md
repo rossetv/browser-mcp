@@ -9,7 +9,7 @@ Run `docker compose` commands in `deploy/`. `docker compose ps` shows which serv
 |---|---|
 | A log names a setting | Fix it in `.env`, then `docker compose up -d` |
 | "Chrome is starting" stays, the first time | Chrome is being downloaded; `docker compose logs updater` shows a failure, tried again in an hour |
-| `browser` stays unhealthy and Chrome keeps ending | On Ubuntu and the like, [allow user namespaces](hosting.md#4-on-ubuntu-and-others-that-restrict-user-namespaces) |
+| "Chrome is starting" stays, any other time, or `browser` is unhealthy and Chrome keeps ending | On Ubuntu and the like, [allow user namespaces](hosting.md#4-on-ubuntu-and-others-that-restrict-user-namespaces) |
 | `docker compose up` reports a failed dependency, and `egress` says blocked homes could not be looked up, or gave only a private address | `gate` and `updater` do not start until every name in `BROWSER_MCP_BLOCKED_HOMES` gives a public address. Correct the name. A private answer often comes from a DNS server at home: give the address itself, or set `BROWSER_MCP_RESOLVER` to one that gives the public one. Then `docker compose up -d` |
 
 ## Your page
@@ -23,6 +23,7 @@ Run `docker compose` commands in `deploy/`. `docker compose ps` shows which serv
 | "Chrome has not been updated for a week." | `docker compose logs updater`. If the new Chrome failed its trial, [update the program](hosting.md#update), then `docker compose exec updater rm /chrome/failed && docker compose restart updater` to try it again |
 | "Connection lost" | It reconnects by itself; if not, press **Reload**, to sign in to Cloudflare again. Still lost: `docker compose ps` |
 | A white page that stays, then Chrome starts again by itself | Chrome had lost every page, as with too many heavy tabs: close those you do not need. Claude is told, and what was filled in may be gone |
+| "Chrome is starting" for a second or two, each time you come back | Nothing: Chrome stops while nobody uses it. Your logins and tabs come back, what was typed on a page does not. A form Claude filled in for you stays for an hour |
 | "Hold the field and choose Paste" | Your phone did not let the page read the clipboard: paste in the field |
 
 ## Claude
@@ -39,6 +40,7 @@ Run `docker compose` commands in `deploy/`. `docker compose ps` shows which serv
 | You see | Do this |
 |---|---|
 | Chrome's own page says that the site cannot be reached, is not working or denied access (HTTP ERROR 403) | It is down, or it is your home network, the machine, this site, a listed app, an IPv6-only site, or a port other than 80 and 443: those are meant not to open |
+| Every site fails with `ERR_PROXY_CONNECTION_FAILED` | `egress` came back at another address: `docker compose restart browser` |
 | A passkey is asked for | Choose a password or a code |
 | A site refuses the browser, or shows CAPTCHA after CAPTCHA | Solve it through the link. Some sites may not let this browser in |
 | A site signed you out | Sign in again through your page |

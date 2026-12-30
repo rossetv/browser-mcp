@@ -327,9 +327,13 @@ func (s *server) wait(ctx context.Context, in taskIn) *sdk.CallToolResult {
 
 func (s *server) finish(ctx context.Context, in taskIn) *sdk.CallToolResult {
 	var kept string
+	lasts := "5 minutes"
 	res := s.use(ctx, in.Task, reads, func(ctx context.Context) (*sdk.CallToolResult, error) {
 		// The task ends below whether or not its tabs could be closed.
 		kept, _ = s.Browser.Close(ctx)
+		if s.Browser.Holds(ctx) {
+			lasts = "an hour"
+		}
 		return nil, nil
 	})
 	if res != nil {
@@ -344,7 +348,8 @@ func (s *server) finish(ctx context.Context, in taskIn) *sdk.CallToolResult {
 	// Any other error comes after the task has ended, and the wheel has dealt with the window.
 	const finished = "The task is finished. There is nothing more to call: tell the person what you found or did."
 	if kept != "" {
-		return say(finished+" These tabs stay open for the person, until a later task needs the room.", kept)
+		return say(finished+" These tabs stay for the person, until a later task needs the room. What was typed on a page is gone "+
+			"once nobody has used the browser for "+lasts+": if something typed there waits for the person, tell them so.", kept)
 	}
 	return say(finished)
 }

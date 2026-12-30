@@ -41,7 +41,11 @@ type Options struct {
 	Log       *slog.Logger
 
 	orderWait, stopWait, poll, retry, cutWait time.Duration
-	listening                                 func(net.Addr) // tests learn the port from it
+	// tabsWait is how long a new Chrome has to show its page before it counts as up all the same.
+	tabsWait  time.Duration
+	listening func(net.Addr) // tests learn the port from it
+	// lookup finds a neighbour's addresses; tests name their own.
+	lookup func(ctx context.Context, network, host string) ([]net.IP, error)
 }
 
 func (o Options) withDefaults() Options {
@@ -73,10 +77,14 @@ func (o Options) withDefaults() Options {
 		{&o.poll, 5 * time.Second},
 		{&o.retry, time.Second},
 		{&o.cutWait, 3 * time.Second},
+		{&o.tabsWait, 5 * time.Second},
 	} {
 		if *d.field == 0 {
 			*d.field = d.value
 		}
+	}
+	if o.lookup == nil {
+		o.lookup = net.DefaultResolver.LookupIP
 	}
 	if o.Log == nil {
 		o.Log = slog.Default()
@@ -108,20 +116,24 @@ type hand struct {
 	watch   map[chan struct{}]struct{}
 
 	restart chan chan struct{}
+
+	awake  bool          // whether Chrome is to run; false at every start
+	wished chan struct{} // told of each change of awake
 }
 
 func newHand(o Options) *hand {
 	return &hand{
 		Options: o.withDefaults(),
-		chrome:  wire.ChromeGetting,
+		chrome:  wire.ChromeAsleep,
 		watch:   map[chan struct{}]struct{}{},
 		relays:  map[*relay]struct{}{},
 		restart: make(chan chan struct{}),
+		wished:  make(chan struct{}, 1),
 	}
 }
 
-// Run keeps the screen and Chrome running and serves hand's calls until ctx is
-// done or the process is told to end. Chrome is ended first, and cleanly.
+// Run serves hand's calls, and keeps the screen and Chrome running while they are
+// wanted, until ctx is done or the process is told to end.
 func Run(ctx context.Context, o Options) error {
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -156,19 +168,10 @@ func Run(ctx context.Context, o Options) error {
 	go func() { served <- server.Serve(listener) }()
 	go h.acceptExtension(native)
 
-	// The screen has a context of its own: it must outlive Chrome.
-	screen, endScreen := context.WithCancel(context.Background())
-	defer endScreen()
-	var screens sync.WaitGroup
-	screens.Go(func() { h.supervise(screen, h.xvnc()) })
-	screens.Go(func() { h.supervise(screen, h.openbox()) })
-	look := time.NewTicker(h.poll)
-	defer look.Stop()
-	go h.mind(ctx, look.C, os.DirFS("/proc"))
-	chromeEnded := make(chan struct{})
+	slept := make(chan struct{})
 	go func() {
-		defer close(chromeEnded)
-		h.supervise(ctx, h.chromeProcess())
+		defer close(slept)
+		h.keep(ctx)
 	}()
 
 	select {
@@ -177,9 +180,7 @@ func Run(ctx context.Context, o Options) error {
 		stop()
 	}
 	h.shut() // without a wait: Chrome is ending
-	<-chromeEnded
-	endScreen()
-	screens.Wait()
+	<-slept
 	_ = server.Close()
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
@@ -201,9 +202,17 @@ func (h *hand) server(base context.Context) *http.Server {
 	mux.HandleFunc("POST /close", h.postClose)
 	mux.HandleFunc("POST /back", h.postBack)
 	mux.HandleFunc("POST /restart", h.postRestart)
+	mux.HandleFunc("POST /wake", h.postWake)
+	mux.HandleFunc("POST /sleep", h.postSleep)
 	return &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// A web page always sends an Origin or names another Host.
+			if err := h.admit(r.Context(), r.RemoteAddr); err != nil {
+				h.Log.Warn("refused", "reason", err)
+				http.Error(w, "refused", http.StatusForbidden)
+				return
+			}
+			// What a web page writes or connects to has an Origin, and a host name of its own another
+			// Host. Its plain GET may have neither, but goes to the proxy, which refuses it.
 			if _, ok := r.Header["Origin"]; ok || r.Host != wire.HandHost {
 				http.Error(w, "refused", http.StatusForbidden)
 				return
@@ -246,6 +255,19 @@ func (h *hand) changedLocked() {
 	}
 }
 
+// watchState gives a channel that is told of each change of the state.
+func (h *hand) watchState() (changed <-chan struct{}, unwatch func()) {
+	c := make(chan struct{}, 1)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.watch[c] = struct{}{}
+	return c, func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		delete(h.watch, c)
+	}
+}
+
 func (h *hand) setChrome(c wire.Chrome, version string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -266,22 +288,19 @@ func (h *hand) getEvents(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = c.CloseNow() }()
 	ctx := c.CloseRead(r.Context())
 
-	changed := make(chan struct{}, 1)
-	h.mu.Lock()
-	h.watch[changed] = struct{}{}
-	h.mu.Unlock()
-	defer func() {
-		h.mu.Lock()
-		delete(h.watch, changed)
-		h.mu.Unlock()
-	}()
+	changed, unwatch := h.watchState()
+	defer unwatch()
 
-	// The files under ChromeDir are written by another program, so they are polled.
-	tick := time.NewTicker(h.poll)
-	defer tick.Stop()
 	var last string
 	for {
-		b, err := json.Marshal(h.state())
+		s := h.state()
+		// The files under ChromeDir are written by another program, so they are polled. Asleep, the
+		// wake is soon enough to read them.
+		var poll <-chan time.Time
+		if s.Chrome != wire.ChromeAsleep {
+			poll = time.After(h.poll)
+		}
+		b, err := json.Marshal(s)
 		if err != nil {
 			return
 		}
@@ -298,7 +317,7 @@ func (h *hand) getEvents(w http.ResponseWriter, r *http.Request) {
 		case <-ctx.Done():
 			return
 		case <-changed:
-		case <-tick.C:
+		case <-poll:
 		}
 	}
 }
@@ -354,7 +373,7 @@ func (h *hand) postBack(w http.ResponseWriter, r *http.Request) {
 	h.order(w, r, wire.ToExtension{T: wire.NativeBack})
 }
 
-// postRestart answers once the old Chrome has gone.
+// postRestart answers once the old Chrome has gone. It wakes none that sleeps.
 func (h *hand) postRestart(w http.ResponseWriter, r *http.Request) {
 	ended := make(chan struct{})
 	select {

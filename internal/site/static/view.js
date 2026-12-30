@@ -11,7 +11,7 @@ export function view(state, connected, pending) {
   if (state.holder === 'locked') {
     return { ...bare, screen: 'locked', who: state.failed ? 'The browser is still locked. Try again.' : '', bad: !!state.failed }
   }
-  if (['getting', 'starting', 'down'].includes(state.chrome)) return { ...bare, screen: 'starting' }
+  if (['getting', 'starting', 'down', 'asleep'].includes(state.chrome)) return { ...bare, screen: 'starting' }
   const claude = state.holder === 'claude'
   const taking = pending === 'take'
   const bad = claude && state.failed ? 'Claude still has control. Try again.'

@@ -126,6 +126,18 @@ func TestDialSendsNoOrigin(t *testing.T) {
 	}
 }
 
+func TestDialFollowsNoRedirect(t *testing.T) {
+	var followed atomic.Bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("/elsewhere", func(http.ResponseWriter, *http.Request) { followed.Store(true) })
+	mux.Handle("/", http.RedirectHandler("/elsewhere", http.StatusTemporaryRedirect))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	if _, err := cdp.Dial(t.Context(), srv.URL, cdp.Options{}); err == nil || followed.Load() {
+		t.Errorf("err %v, followed %v", err, followed.Load())
+	}
+}
+
 func TestDialDoesNotWaitForAFrame(t *testing.T) {
 	f := newFake(t)
 	f.on = func(m sent) {
@@ -387,6 +399,32 @@ func TestACrashedTargetAnswersAtOnceUntilItLoadsAgain(t *testing.T) {
 	}
 	if err := s.Call(ctx, "Test.act", nil, nil); err != nil {
 		t.Errorf("once it is back: %v", err)
+	}
+}
+
+func TestAPageThatIsNotLoadedIsKnownAndHoldsUpNothing(t *testing.T) {
+	f := newFake(t)
+	f.on = func(m sent) {
+		if m.Method == "Inspector.enable" && m.SessionID == "S1" {
+			f.send(map[string]any{"method": "Inspector.targetCrashed", "sessionId": "S1", "params": map[string]any{}})
+		}
+	}
+	c, ctx := dial(t, f.url, cdp.Options{})
+	for _, x := range []struct {
+		session, target string
+		empty           bool
+	}{{"S1", "T1", true}, {"S2", "T2", false}} {
+		f.attach(x.session, x.target, "page", false)
+		s, err := c.Session(ctx, x.target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Empty != x.empty {
+			t.Errorf("%s: Empty = %v", x.target, s.Empty)
+		}
+		if s.Crashed() {
+			t.Errorf("%s: it counts as crashed", x.target)
+		}
 	}
 }
 

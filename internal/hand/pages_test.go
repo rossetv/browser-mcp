@@ -181,3 +181,28 @@ func TestTheRestartKeepsClaudeOut(t *testing.T) {
 		t.Errorf("%d lines logged:\n%s", n, log)
 	}
 }
+
+func TestANewChromeIsWaitedForUntilItShowsAPage(t *testing.T) {
+	const wait = 50 * time.Millisecond
+	s := newFakeChrome(t).serve(Options{tabsWait: wait})
+	events, _, err := s.dial("/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := connectExtension(t, s.NativeSocket)
+	e.send(`{"t":"state","page":null,"bars":5,"focused":null}`)
+	watch(t, events, func(st wire.State) bool { return st.Bars == 5 })
+	began := time.Now()
+	s.awaitPage(testContext(t))
+	if took := time.Since(began); took < wait {
+		t.Errorf("without a page it waited %v", took)
+	}
+
+	s.tabsWait = time.Hour
+	e.send(`{"t":"state","page":{"url":"https://harbourstays.example/"},"bars":87,"focused":null}`)
+	ctx := testContext(t)
+	s.awaitPage(ctx)
+	if ctx.Err() != nil {
+		t.Error("it went on waiting with a page there")
+	}
+}

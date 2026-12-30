@@ -299,6 +299,8 @@ type fakeDrive struct{}
 func (fakeDrive) Page(context.Context) (string, string, error) { return "", "", nil }
 func (fakeDrive) DismissDialog(context.Context) error          { return nil }
 func (fakeDrive) CloseClean(context.Context) error             { return nil }
+func (fakeDrive) Rest(context.Context)                         {}
+func (fakeDrive) Holds(context.Context) bool                   { return false }
 func (fakeDrive) Attach(context.Context, string) error         { return nil }
 
 type stack struct {
@@ -381,6 +383,16 @@ func (s *stack) eventually(what string, ok func() bool) {
 		if time.Now().After(end) {
 			s.t.Fatal("waited in vain for " + what)
 		}
+	}
+}
+
+// arrives returns once a call that is held has reached hand.
+func (s *stack) arrives() {
+	s.t.Helper()
+	select {
+	case <-s.hand.arrived:
+	case <-time.After(5 * time.Second):
+		s.t.Fatal("no call reached hand")
 	}
 }
 

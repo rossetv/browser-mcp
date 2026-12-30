@@ -14,6 +14,11 @@ Do the steps in this order: what closes a door comes before what opens one. The 
   That holds about 8 heavy tabs. To keep to 8, Claude closes tabs left from earlier tasks, then ones it did nothing
   in, and tells you when one held something filled in or was one you had used. With none to close, it opens no more.
   Tabs you open yourself are not limited.
+  Chrome runs only while it is used, and stops about 5 minutes after: the program then takes about 100 MB in all. Claude's
+  next call or your page starts it again, signed in as before and with its tabs, but not with what was typed on a page.
+  Your page keeps it running while you look at it, and lets go after 5 minutes hidden, or an hour while you have
+  control. Chrome stops later, after 20 minutes unused, where Claude did not finish its task, and after an hour where a
+  form Claude filled in or a link you have not opened waits for you.
 - A domain on Cloudflare, with [Zero Trust](https://developers.cloudflare.com/cloudflare-one/setup/) set up and a way
   to sign in to it. Cloudflare's [one-time PIN](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/)
   by email needs no other account.
@@ -26,8 +31,10 @@ Do the steps in this order: what closes a door comes before what opens one. The 
 expression:
 
 ```text
-((http.host eq "browser.example.com" or starts_with(http.host, "browser.example.com:")) and starts_with(http.request.uri.path, "/mcp") and not ip.src in {160.79.104.0/21 153.61.208.0/20})
+starts_with(lower(http.host), "browser.example.com") and http.request.uri.path contains "mcp" and not (ip.src in {160.79.104.0/21 153.61.208.0/20})
 ```
+
+It looks for `mcp` anywhere in the path, as a web server behind Cloudflare may read `/%2Fmcp` as `/mcp` too.
 
 The two ranges are Anthropic's [outbound addresses](https://platform.claude.com/docs/en/api/ip-addresses#outbound-ip-addresses)
 on 2026-12-29: compare them with that page. Every Claude user shares them, so this rule comes on top of your sign-in and
@@ -113,7 +120,7 @@ docker compose ps
 ```
 
 The first start downloads Chrome from Google, over 100 MB. The services are healthy before that ends: Chrome is there
-once `docker compose logs updater` says `Chrome updated`. The only published
+once `docker compose logs updater` says `Chrome updated`, and runs once your page or Claude needs it. The only published
 port is `127.0.0.1:8080`, on the machine itself. If 8080 is taken, set `BROWSER_MCP_PORT` in `.env`.
 
 ## 6. Open the way in

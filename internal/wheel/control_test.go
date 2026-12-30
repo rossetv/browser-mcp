@@ -56,7 +56,7 @@ func TestAnAddressTypedInControlIsOpenedAndAdded(t *testing.T) {
 	r.take("harbourstays.example")
 	r.f.took()
 	r.must(r.Take(ctx, "p1", "accounts.google.com"))
-	if got := r.f.took(); !slices.Equal(got, []string{"up", "open https://accounts.google.com"}) {
+	if got := r.f.took(); !slices.Equal(got, []string{"wake", "up", "open https://accounts.google.com"}) {
 		t.Errorf("steps = %q", got)
 	}
 	want := []string{"google.com"}

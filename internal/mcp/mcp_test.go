@@ -54,9 +54,10 @@ type browser struct {
 	did   []string
 	clean bool
 	// at is the address of Claude's page, when a test sets one.
-	at   string
-	kept string // the tabs that the end of a task leaves
-	fail error
+	at    string
+	kept  string // the tabs that the end of a task leaves
+	typed bool   // whether one shows what Claude typed
+	fail  error
 	// lost is what the next Resume says.
 	lost error
 	// during runs inside each call that reads or acts, with that call's context.
@@ -142,6 +143,8 @@ func (b *browser) goTo(address string) {
 	b.at = address
 }
 func (b *browser) Attach(context.Context, string) error { return nil }
+func (b *browser) Rest(context.Context)                 {}
+func (b *browser) Holds(context.Context) bool           { return b.typed }
 func (b *browser) DismissDialog(context.Context) error  { return nil }
 func (b *browser) DisposeClean(context.Context) error   { return nil }
 
@@ -149,6 +152,8 @@ type hand struct{}
 
 func (hand) Claude(context.Context, bool) error           { return nil }
 func (hand) Restart(context.Context) error                { return nil }
+func (hand) Wake(context.Context) error                   { return nil }
+func (hand) Sleep(context.Context) error                  { return nil }
 func (hand) Up(context.Context) error                     { return nil }
 func (hand) Open(context.Context, wire.OpenRequest) error { return nil }
 func (hand) State(context.Context) (wire.State, error) {
@@ -445,7 +450,9 @@ func TestOneConversationAtATimeAndAFailedOpenKeepsItsTaskWord(t *testing.T) {
 	}
 
 	r.browser.kept = "Tab 2, signed-in, the person's: \"Basket\"\n"
-	if done := r.call("finish", map[string]any{"task": task}); done.failed || !strings.Contains(done.text, r.browser.kept) {
+	r.browser.typed = true
+	if done := r.call("finish", map[string]any{"task": task}); done.failed || !strings.Contains(done.text, r.browser.kept) ||
+		!strings.Contains(done.text, "for an hour") {
 		t.Fatalf("finish: %+v", done)
 	}
 	if got := r.call("read_page", map[string]any{"task": task}); !strings.HasPrefix(got.text, "This task has ended") {

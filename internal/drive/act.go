@@ -26,7 +26,10 @@ func (d *Driver) Open(ctx context.Context, address string) (string, error) {
 	if !isWeb(address) {
 		return "", errors.New("only an http or https address can be opened, its host in ASCII")
 	}
-	ctx, done := d.begin(ctx)
+	ctx, done, err := d.begin(ctx)
+	if err != nil {
+		return "", err
+	}
 	defer done()
 	l, err := d.resume(ctx, true)
 	if err != nil {
@@ -41,7 +44,7 @@ func (d *Driver) Open(ctx context.Context, address string) (string, error) {
 		return "", err
 	}
 	d.mu.Lock()
-	d.opened, d.following, d.doing = "", false, opening
+	d.opened, d.following, d.doing = "", "", opening
 	p.refused = false
 	d.mu.Unlock()
 	err = d.call(ctx, p, func(ctx context.Context) error { return p.s.Navigate(ctx, address) })
@@ -150,7 +153,10 @@ func (d *Driver) activate(ctx context.Context, l *link, p *page) error {
 
 // act runs one act on the page shown, and reads the page once it has settled.
 func (d *Driver) act(ctx context.Context, do func(context.Context, *link, *page) error) (string, error) {
-	ctx, done := d.begin(ctx)
+	ctx, done, err := d.begin(ctx)
+	if err != nil {
+		return "", err
+	}
 	defer done()
 	l, err := d.resume(ctx, false)
 	if err != nil {
@@ -162,7 +168,7 @@ func (d *Driver) act(ctx context.Context, do func(context.Context, *link, *page)
 	}
 	d.mu.Lock()
 	open := p.dialog != nil
-	d.opened, d.following, d.doing = "", false, pressed
+	d.opened, d.following, d.doing = "", "", pressed
 	d.mu.Unlock()
 	if open {
 		return "", ErrDialog
@@ -413,11 +419,11 @@ func (d *Driver) Click(ctx context.Context, n int) (string, error) {
 		if err != nil {
 			return err
 		}
-		var link bool
-		if err := d.ask(ctx, p, el, isLink, &link); err != nil {
+		var link string
+		if err := d.ask(ctx, p, el, leadsTo, &link); err != nil {
 			return err
 		}
-		if !link {
+		if link == "" {
 			d.use(p, false)
 		}
 		d.mu.Lock()
@@ -752,7 +758,7 @@ func (d *Driver) numbered(ctx context.Context, n int, picks bool) (*link, *page,
 	}
 	d.mu.Lock()
 	i := slices.IndexFunc(web, func(t cdp.TargetInfo) bool { return d.tabOf(t.TargetID).n == n })
-	d.opened, d.following = "", false
+	d.opened, d.following = "", ""
 	d.mu.Unlock()
 	if i < 0 {
 		return nil, nil, errors.New("there is no such tab")
@@ -763,7 +769,10 @@ func (d *Driver) numbered(ctx context.Context, n int, picks bool) (*link, *page,
 
 // SwitchTab shows the tab of a number in the list that Read gives.
 func (d *Driver) SwitchTab(ctx context.Context, n int) (string, error) {
-	ctx, done := d.begin(ctx)
+	ctx, done, err := d.begin(ctx)
+	if err != nil {
+		return "", err
+	}
 	defer done()
 	l, p, err := d.numbered(ctx, n, true)
 	if err != nil {
@@ -778,20 +787,26 @@ func (d *Driver) SwitchTab(ctx context.Context, n int) (string, error) {
 	if err := d.activate(ctx, l, p); err != nil {
 		return "", err
 	}
+	if err := d.load(ctx, l, p); err != nil {
+		return "", err
+	}
 	return d.after(ctx, l, fill) // it may load only now
 }
 
 // CloseTab closes the tab of a number in the list that Read gives, but not the
 // last one. Where its page asks whether to leave it, that dialog is shown.
 func (d *Driver) CloseTab(ctx context.Context, n int) (string, error) {
-	ctx, done := d.begin(ctx)
+	ctx, done, err := d.begin(ctx)
+	if err != nil {
+		return "", err
+	}
 	defer done()
 	l, p, err := d.numbered(ctx, n, false)
 	if err != nil {
 		return "", err
 	}
 	d.mu.Lock()
-	clean, open, opening := d.isClean(p.context), p.dialog, p.opening
+	clean, open, opening, empty := d.isClean(p.context), p.dialog, p.opening, p.empty
 	d.mu.Unlock()
 	switch {
 	case !clean && !d.others(l, p.id):
@@ -800,6 +815,9 @@ func (d *Driver) CloseTab(ctx context.Context, n int) (string, error) {
 		return "", errors.New("that tab does not answer: ask the person to close it")
 	case open != nil:
 		return "", errors.New("that tab shows a dialog: go to it with switch_tab and answer it first")
+	case empty:
+		d.closePage(ctx, l, p) // it has nothing to ask
+		return d.after(ctx, l, 0)
 	}
 	err = d.send(ctx, p, p.s.ClosePage)
 	if err != nil && !errors.Is(err, ErrDialog) && !errors.Is(err, cdp.ErrDetached) {
@@ -827,7 +845,10 @@ func (d *Driver) CloseTab(ctx context.Context, n int) (string, error) {
 
 // AnswerDialog accepts or dismisses the page's dialog; text is for a prompt.
 func (d *Driver) AnswerDialog(ctx context.Context, accept bool, text string) (string, error) {
-	ctx, done := d.begin(ctx)
+	ctx, done, err := d.begin(ctx)
+	if err != nil {
+		return "", err
+	}
 	defer done()
 	l, err := d.resume(ctx, false)
 	if err != nil {
@@ -839,7 +860,7 @@ func (d *Driver) AnswerDialog(ctx context.Context, accept bool, text string) (st
 	}
 	d.mu.Lock()
 	open := p.dialog
-	d.opened, d.following, d.doing = "", false, pressed
+	d.opened, d.following, d.doing = "", "", pressed
 	d.mu.Unlock()
 	if open == nil {
 		return "", errors.New("no dialog is open")
@@ -872,7 +893,10 @@ func (d *Driver) AnswerDialog(ctx context.Context, accept bool, text string) (st
 
 // Picture photographs what the page shows, as a JPEG at one pixel for each CSS px.
 func (d *Driver) Picture(ctx context.Context) ([]byte, error) {
-	ctx, done := d.begin(ctx)
+	ctx, done, err := d.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
 	defer done()
 	l, err := d.resume(ctx, false)
 	if err != nil {

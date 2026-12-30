@@ -31,10 +31,7 @@ func (s *Site) follow(ctx context.Context) {
 		_ = s.Hand.Events(ctx, func(state wire.State) { s.saw(ctx, state) })
 		// hand is gone, and with it what it last said and its screen's size.
 		s.saw(ctx, wire.State{Chrome: wire.ChromeDown})
-		s.ctl.Lock()
-		s.drop()
-		s.unsized = s.box != [2]int{}
-		s.ctl.Unlock()
+		s.lose()
 		wait, stop := s.timer(time.Second)
 		select {
 		case <-wait:
@@ -44,12 +41,23 @@ func (s *Site) follow(ctx context.Context) {
 	}
 }
 
+// lose is for a screen that is gone, with its size: the next one is shaped again.
+func (s *Site) lose() {
+	s.ctl.Lock()
+	defer s.ctl.Unlock()
+	s.drop()
+	s.unsized = s.box != [2]int{}
+}
+
 func (s *Site) saw(ctx context.Context, state wire.State) {
 	s.mu.Lock()
 	s.browser = state
 	close(s.moved)
 	s.moved = make(chan struct{})
 	s.mu.Unlock()
+	if state.Chrome == wire.ChromeAsleep {
+		s.lose()
+	}
 	if state.Page == nil {
 		return
 	}

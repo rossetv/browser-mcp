@@ -23,6 +23,8 @@ import (
 // about 21 s at worst.
 const callLimit = 30 * time.Second
 
+var errGetting = errors.New("chrome is still being downloaded")
+
 var _ wheel.Hand = (*Client)(nil)
 
 // Client calls hand. It is safe for concurrent use.
@@ -48,6 +50,12 @@ func (c *Client) Claude(ctx context.Context, in bool) error {
 
 // Restart ends Chrome and starts the newest.
 func (c *Client) Restart(ctx context.Context) error { return c.order(ctx, "/restart", nil) }
+
+// Wake has Chrome started if it sleeps. It does not wait for that: Up does.
+func (c *Client) Wake(ctx context.Context) error { return c.order(ctx, "/wake", nil) }
+
+// Sleep ends Chrome and its screen until the next Wake, and returns once they have gone.
+func (c *Client) Sleep(ctx context.Context) error { return c.order(ctx, "/sleep", nil) }
 
 // ClosePage closes the page in front, if another is left.
 func (c *Client) ClosePage(ctx context.Context) error { return c.order(ctx, "/close", nil) }
@@ -75,19 +83,22 @@ func (c *Client) Open(ctx context.Context, o wire.OpenRequest) error {
 	}
 }
 
-// Up returns when Chrome is up.
+// Up returns when Chrome is up, or with an error where it is not even downloaded.
 func (c *Client) Up(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	up := false
+	var last wire.Chrome
 	err := c.Events(ctx, func(s wire.State) {
-		if s.Chrome == wire.ChromeUp {
-			up = true
+		last = s.Chrome
+		if last == wire.ChromeUp || last == wire.ChromeGetting {
 			cancel()
 		}
 	})
-	if up {
+	switch last {
+	case wire.ChromeUp:
 		return nil
+	case wire.ChromeGetting:
+		return errGetting
 	}
 	return err
 }
@@ -104,7 +115,7 @@ func (c *Client) State(ctx context.Context) (s wire.State, err error) {
 	if res.StatusCode != http.StatusOK {
 		return s, fmt.Errorf("hand /state: status %d", res.StatusCode)
 	}
-	if err := json.NewDecoder(res.Body).Decode(&s); err != nil {
+	if err := json.NewDecoder(io.LimitReader(res.Body, wire.MaxState)).Decode(&s); err != nil {
 		return s, fmt.Errorf("hand /state: %w", err)
 	}
 	return s, nil
@@ -118,7 +129,7 @@ func (c *Client) Events(ctx context.Context, f func(wire.State)) error {
 		return err
 	}
 	defer func() { _ = ws.CloseNow() }()
-	ws.SetReadLimit(4 << 20)
+	ws.SetReadLimit(wire.MaxState)
 	for {
 		_, b, err := ws.Read(ctx)
 		if err != nil {
@@ -143,7 +154,7 @@ func (c *Client) Screen(ctx context.Context) (io.ReadWriteCloser, error) {
 }
 
 func (c *Client) dial(ctx context.Context, path string) (*websocket.Conn, error) {
-	ws, res, err := websocket.Dial(ctx, c.base+path, nil)
+	ws, res, err := websocket.Dial(ctx, c.base+path, &websocket.DialOptions{HTTPClient: wire.ToHand})
 	if res != nil && res.Body != nil {
 		_ = res.Body.Close()
 	}
@@ -158,7 +169,7 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) (*htt
 	if err != nil {
 		return nil, fmt.Errorf("hand %s: %w", path, err)
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := wire.ToHand.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("hand %s: %w", path, err)
 	}

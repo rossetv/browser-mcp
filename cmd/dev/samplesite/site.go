@@ -208,6 +208,7 @@ func ferry(w http.ResponseWriter, r *http.Request) {
 	render(w, "ferry", view{Again: err == nil})
 }
 
+// passCookie ends with the browser session: a sign-in at some sites is no more than that.
 const passCookie = "harbour_person"
 
 func (s *Site) check(w http.ResponseWriter, r *http.Request) {
@@ -216,7 +217,7 @@ func (s *Site) check(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Site) passCheck(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{Name: passCookie, Value: "1", Path: "/", MaxAge: 3600, Secure: r.TLS != nil})
+	http.SetCookie(w, &http.Cookie{Name: passCookie, Value: "1", Path: "/", Secure: r.TLS != nil})
 	http.Redirect(w, r, "/check", http.StatusSeeOther)
 }
 
