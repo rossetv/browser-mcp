@@ -340,3 +340,10 @@ func TestAnActThatReachedThePageIsNotCalledUndone(t *testing.T) {
 		t.Errorf("a click never sent: %v", err)
 	}
 }
+
+func TestAPageThatShowsLittleBesideItsNoticeIsWaitedForWhileItsScriptsCome(t *testing.T) {
+	r := newRig(t)
+	r.has(r.ok(r.Open(r.ctx, r.here+"/hollow?/later")), "and here they are")
+	// Where the page is there under the notice, a script that never comes is no matter.
+	r.lacks(r.ok(r.Open(r.ctx, r.here+"/hollow?/hang|filled")), "still looks unfinished")
+}

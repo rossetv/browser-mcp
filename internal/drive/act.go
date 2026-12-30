@@ -269,7 +269,9 @@ func (d *Driver) after(ctx context.Context, l *link, finish bool) (string, error
 // looksUnfinished says that a page is still loading by what a person sees in the
 // window now: next to nothing, a line or a region that says so, or things without
 // words that move without end over a good part of it, as placeholders do. Where
-// little else shows, one thing that turns is enough.
+// little else shows, one thing that turns is enough. So is a script on its way where
+// the whole page, but for what stays in the window as a menu or a notice does, holds
+// next to nothing, whatever lies over it.
 const looksUnfinished = `function() {
 	const { innerWidth: wide, innerHeight: high } = this.defaultView
 	const says = /^(loading|searching|please wait)(.{0,60}(\.\.\.|\u2026)|( (the|your|search|results?|page|content|details|data))*[.!]?)$/i
@@ -282,14 +284,25 @@ const looksUnfinished = `function() {
 		const hit = el.getRootNode().elementFromPoint((left + right) / 2, (top + bottom) / 2)
 		return hit && (el.contains(hit) || hit.contains(el)) ? (right - left) * (bottom - top) / (wide * high) : 0
 	}
+	const stays = el => {
+		for (let n = el; n; n = n.assignedSlot || n.parentElement || n.getRootNode().host) {
+			if (/fixed|sticky/.test(getComputedStyle(n).position)) return true
+		}
+		return false
+	}
 	const roots = [this]
-	let length = 0, things = false, pictures = false, busy = false, turns = false
+	let held = 0, beside = false, length = 0, things = false, pictures = false, busy = false, turns = false
 	for (let i = 0; i < roots.length; i++) {
 		for (const el of roots[i].querySelectorAll('*')) {
 			if (el.shadowRoot) roots.push(el.shadowRoot)
 			const own = [...el.childNodes].map(n => n.nodeType === 3 ? n.data : '').join('').trim()
 			const thing = el.matches('a[href], button, input, textarea, select, iframe, video, canvas'), picture = el.matches('img, svg')
 			const wait = el.matches('[aria-busy="true"]'), turning = el.matches('progress:not([value]), [role="progressbar"]:not([aria-valuenow])')
+			const across = held < 100 && (own || thing || picture) && el.checkVisibility({ visibilityProperty: true }) ? el.getBoundingClientRect().width : 0
+			if (across > 1) {
+				if (stays(el)) beside = true
+				else held += own.length + ((thing || picture) && across > 100 ? 100 : 0)
+			}
 			if (!own && !thing && !picture && !wait && !turning || !seen(el)) continue
 			length += own.length
 			things ||= thing
@@ -301,8 +314,10 @@ const looksUnfinished = `function() {
 	const moving = this.getAnimations().filter(a => a.playState === 'running' && a.effect?.getComputedTiming().iterations === Infinity)
 	const empty = [...new Set(moving.map(a => a.effect.target))].filter(el => el && !el.textContent.trim()).map(seen).filter(part => part)
 	const covers = empty.reduce((all, part) => all + part, 0)
+	const got = new Set(performance.getEntriesByType('resource').map(e => e.name))
+	const hollow = beside && held < 100 && [...this.scripts].some(s => s.src && !got.has(s.src))
 	const bare = !things && (this.scripts.length ? length < 40 : !length && !pictures)
-	return busy || bare || length < 200 && (turns || covers > .001) || empty.length > 2 && covers > .05
+	return busy || bare || hollow || length < 200 && (turns || covers > .001) || empty.length > 2 && covers > .05
 }`
 
 // unfinished says the page still loads, by the look of it. It is false where the

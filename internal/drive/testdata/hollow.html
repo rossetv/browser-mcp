@@ -1,0 +1,21 @@
+<!doctype html><title>Hollow</title>
+<style>.bar { position: fixed; left: 0; right: 0; bottom: 0; background: #ddd }</style>
+<header class="bar" style="bottom:auto;top:0"><a href="/next">Harbour Stays</a></header>
+<h1>Over forty rooms by the harbour <button>?</button></h1>
+<main id="list"></main>
+<div class="bar" id="over"><p id="notice"></p><button>Accept</button></div>
+<script>
+	// What stays in the window is there, and the page itself may still wait for the script that fills it.
+	const [script, fill] = location.search.slice(1).split('|')
+	notice.textContent = 'We keep cookies to remember you. '.repeat(20)
+	if (fill) {
+		over.style.top = 0
+		list.textContent = 'A room by the harbour, with a bed, a desk and a view. '.repeat(5)
+	}
+	onload = () => {
+		const next = document.createElement('script')
+		next.onload = next.onerror = () => { if (!fill) list.textContent = 'and here they are' }
+		next.src = script
+		document.head.append(next)
+	}
+</script>
