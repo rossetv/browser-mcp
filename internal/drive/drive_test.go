@@ -365,15 +365,21 @@ func TestWhatAnotherTabDoesIsNotLaidOnClaude(t *testing.T) {
 }
 
 func TestAPopUpThatSendsItsOpenerElsewhereAfterAPressIsLaidOnThatPress(t *testing.T) {
-	r := newRig(t)
-	page := r.ok(r.Open(r.ctx, r.here+"/opens"))
-	till := r.ok(r.Click(r.ctx, r.ref(page, `button "Go to the till"`)))
-	got := r.ok(r.Click(r.ctx, r.ref(till, `button "Pay with the bank"`)))
-	for !strings.Contains(got, "localhost") && r.ctx.Err() == nil {
-		got = r.ok(r.Read(r.ctx, 1))
+	// The second is a pop-up of a pop-up, which sends the first tab.
+	for _, presses := range [][]string{{"Pay with the bank"}, {"Choose a bank", "Pay with the bank chosen"}} {
+		t.Run(presses[0], func(t *testing.T) {
+			r := newRig(t)
+			got := r.ok(r.Open(r.ctx, r.here+"/opens"))
+			for _, name := range append([]string{"Go to the till"}, presses...) {
+				got = r.ok(r.Click(r.ctx, r.ref(got, "button "+strconv.Quote(name))))
+			}
+			for !strings.Contains(got, "localhost") && r.ctx.Err() == nil {
+				got = r.ok(r.Read(r.ctx, 1))
+			}
+			r.has(got, "the person presses it again themselves", strconv.Quote(r.there+"/other"))
+			r.lacks(got, "nothing to do with")
+		})
 	}
-	r.has(got, "the person presses it again themselves", strconv.Quote(r.there+"/other"))
-	r.lacks(got, "nothing to do with")
 }
 
 func TestAPageOfASiteNotAddedIsNeitherReadNorTouched(t *testing.T) {
