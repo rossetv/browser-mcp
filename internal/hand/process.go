@@ -105,9 +105,10 @@ func (h *hand) supervise(ctx context.Context, p process) {
 }
 
 func (h *hand) xvnc() process {
-	return process{name: "Xvnc", command: func(ctx context.Context) *exec.Cmd {
-		// A socket left behind would look like a screen that is ready.
+	return process{name: "Xvnc", started: h.setKeys, command: func(ctx context.Context) *exec.Cmd {
+		// A socket left behind would look like a screen that is there.
 		_ = os.Remove(h.RFBSocket)
+		h.screenReady.Store(false)
 		return exec.CommandContext(ctx, h.Xvnc, h.Display,
 			// The picture is for a finger: with a pointer on the screen, a viewer that is not moving it
 			// is sent one drawn in.
@@ -117,14 +118,30 @@ func (h *hand) xvnc() process {
 	}}
 }
 
-func (h *hand) screenReady() bool {
-	_, err := os.Stat(h.RFBSocket)
-	return err == nil
+// setKeys gives the screen a keyboard that also has the accented letters of Western Europe,
+// its other keys as on an American one. Only then is the screen ready.
+func (h *hand) setKeys(ctx context.Context) {
+	for ctx.Err() == nil {
+		wait := h.retry / 5
+		if _, err := os.Stat(h.RFBSocket); err == nil {
+			err = exec.CommandContext(ctx, h.Setxkbmap, "-display", h.Display, "eu").Run()
+			if err == nil {
+				h.screenReady.Store(true)
+				return
+			}
+			h.Log.Warn("the keyboard is not set", "error", err)
+			wait = h.retry
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
+		}
+	}
 }
 
 func (h *hand) openbox() process {
 	return process{name: "openbox", command: func(ctx context.Context) *exec.Cmd {
-		if !h.screenReady() {
+		if !h.screenReady.Load() {
 			return nil
 		}
 		return exec.CommandContext(ctx, h.Openbox)
@@ -145,7 +162,7 @@ func (h *hand) chromeProcess() process {
 			}
 			version = filepath.Base(dir)
 			h.setChrome(wire.ChromeStarting, version)
-			if !h.screenReady() {
+			if !h.screenReady.Load() {
 				return nil
 			}
 			// Left by a Chrome that was killed, or ran in another container; they stop a start.

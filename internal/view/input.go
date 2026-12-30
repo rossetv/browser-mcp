@@ -92,6 +92,10 @@ type Input struct {
 	owedX, owedY float64
 }
 
+// accented are the letters and signs beyond ASCII that the keyboard has a key for. For any
+// other Xvnc changes its keyboard as it goes, and what is typed meanwhile is lost or swapped.
+const accented = "áàäåæçéèëíìïñóòöøßúùüýÿÁÀÄÅÆÇÉÈËÍÌÏÑÓÒÖØÚÙÜÝ£¿¡"
+
 // key is a key that is down until its lift comes, or maxPress has passed.
 type key struct {
 	press int
@@ -397,14 +401,14 @@ func clicks(owed *float64, delta float64) int {
 
 // text types s and presses neither Enter nor Tab: those are keys. A text with a
 // line break or a tab goes whole into the focused field instead, as does one with a
-// character outside ASCII, which Xvnc drops or swaps. The key of a single letter stays
-// down until its lift, if press numbers it.
+// character that has no key. The key of a single letter stays down until its lift, if
+// press numbers it.
 func (in *Input) text(ctx context.Context, s string, press int) error {
 	if strings.ContainsAny(s, "\r\n\t") ||
-		strings.IndexFunc(s, func(r rune) bool { return r >= utf8.RuneSelf }) >= 0 {
+		strings.ContainsFunc(s, func(r rune) bool { return r >= utf8.RuneSelf && !isAccented(uint32(r)) }) {
 		return in.insert(ctx, s)
 	}
-	if len(s) != 1 {
+	if utf8.RuneCountInString(s) != 1 {
 		press = 0
 	}
 	var msg []byte
@@ -419,8 +423,11 @@ func (in *Input) text(ctx context.Context, s string, press int) error {
 // stroke presses the key of sym, with Shift where it needs it, and lets it go too
 // unless press numbers it.
 func (in *Input) stroke(msg []byte, sym uint32, press int) []byte {
-	// Pressed anew, or for its other sign, a key must first come up.
-	msg = in.lift(msg, func(k *key) bool { return unshifted(k.sym) == unshifted(sym) })
+	// Pressed anew, or for another of its signs, a key must first come up. Which key an
+	// accented letter shares is the layout's affair.
+	msg = in.lift(msg, func(k *key) bool {
+		return unshifted(k.sym) == unshifted(sym) || isAccented(k.sym) || isAccented(sym)
+	})
 	if needs := unshifted(sym) != sym; needs != in.shift {
 		msg = appendKey(msg, keyShift, needs)
 		in.shift = needs
@@ -458,6 +465,8 @@ func (in *Input) lift(msg []byte, meant func(*key) bool) []byte {
 	}
 	return msg
 }
+
+func isAccented(sym uint32) bool { return strings.ContainsRune(accented, rune(sym)) }
 
 // unshifted is the sign that the key of sym has without Shift.
 func unshifted(sym uint32) uint32 {

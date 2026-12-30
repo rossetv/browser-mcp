@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -26,9 +27,10 @@ import (
 
 // Options names what hand runs and where. An empty field takes its default.
 type Options struct {
-	Addr    string // where the HTTP server listens
-	Xvnc    string
-	Openbox string
+	Addr      string // where the HTTP server listens
+	Xvnc      string
+	Openbox   string
+	Setxkbmap string
 	// ChromeBin is Chrome's program inside a version folder.
 	ChromeBin    string
 	Display      string
@@ -56,6 +58,7 @@ func (o Options) withDefaults() Options {
 		{&o.Addr, ":7000"},
 		{&o.Xvnc, "Xvnc"},
 		{&o.Openbox, "openbox"},
+		{&o.Setxkbmap, "setxkbmap"},
 		{&o.ChromeBin, "opt/google/chrome/chrome"},
 		{&o.Display, ":1"},
 		{&o.RFBSocket, "/run/x/rfb.sock"},
@@ -116,6 +119,8 @@ type hand struct {
 	watch   map[chan struct{}]struct{}
 
 	restart chan chan struct{}
+
+	screenReady atomic.Bool // whether the screen is there and has its keyboard
 
 	awake  bool          // whether Chrome is to run; false at every start
 	wished chan struct{} // told of each change of awake

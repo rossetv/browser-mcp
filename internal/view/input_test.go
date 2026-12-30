@@ -242,10 +242,10 @@ func TestShiftIsDownWithTheKeysThatNeedItAlone(t *testing.T) {
 	})
 }
 
-func TestAKeyPressedAnewOrForItsOtherSignComesUpFirst(t *testing.T) {
+func TestAKeyPressedAnewOrForAnotherOfItsSignsComesUpFirst(t *testing.T) {
 	typed(t, func(_ *Input, s *screen, do func(...wire.PageMessage)) {
-		do(letter("1", 1), letter("1", 2), letter("!", 3))
-		check(t, s.got, press('1'), press('1'), down(0xffe1), down('!'))
+		do(letter("1", 1), letter("1", 2), letter("!", 3), letter("é", 4), letter("g", 5))
+		check(t, s.got, press('1'), press('1'), shift('!'), press('é'), down('g'))
 	})
 }
 
@@ -415,7 +415,16 @@ func TestTextWithALineBreakOrATabGoesWholeIntoTheFieldAndPressesNothing(t *testi
 	}
 }
 
-func TestTextBeyondASCIIGoesWholeIntoTheField(t *testing.T) {
+func TestLettersThatTheKeyboardHasAreTyped(t *testing.T) {
+	h := newHand(t)
+	h.do(t, wire.PageMessage{T: wire.Text, S: "aéÑB"})
+	check(t, h.sent(t), press('a'), press('é'), press('Ñ'), shift('B'))
+	if len(h.inserted) > 0 {
+		t.Fatalf("inserted %q", h.inserted)
+	}
+}
+
+func TestTextThatTheKeyboardHasNoKeyForGoesWholeIntoTheField(t *testing.T) {
 	h := newHand(t)
 	h.do(t, wire.PageMessage{T: wire.Text, S: "aZ@é қ\nend"})
 	check(t, h.sent(t))
@@ -427,7 +436,7 @@ func TestTextBeyondASCIIGoesWholeIntoTheField(t *testing.T) {
 func TestAFailureDoesNotRepeatWhatWasTyped(t *testing.T) {
 	h := newHand(t)
 	h.refuse = true
-	err := h.in.Do(t.Context(), wire.PageMessage{T: wire.Text, S: "sécret"})
+	err := h.in.Do(t.Context(), wire.PageMessage{T: wire.Text, S: "sқcret"})
 	if err == nil || strings.Contains(err.Error(), "cret") {
 		t.Fatalf("Do = %v", err)
 	}

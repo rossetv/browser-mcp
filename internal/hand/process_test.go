@@ -105,6 +105,7 @@ touch "$sock"
 wait
 `)
 	openbox := script(t, filepath.Join(dir, "openbox"), "echo openbox-$DISPLAY >>"+events+"\n")
+	setxkbmap := script(t, filepath.Join(dir, "setxkbmap"), "echo keys-$* >>"+events+"\n")
 	for _, v := range []string{v1, v2} {
 		// Saving takes a while: a kill would leave no mark of it. At a SIGTERM Chrome saves nothing.
 		script(t, filepath.Join(chromeDir, v, "chrome"), `
@@ -141,7 +142,7 @@ wait
 	log := &syncBuffer{}
 	addr := make(chan string, 1)
 	o := Options{
-		Addr: "127.0.0.1:0", Xvnc: xvnc, Openbox: openbox, ChromeBin: "chrome",
+		Addr: "127.0.0.1:0", Xvnc: xvnc, Openbox: openbox, Setxkbmap: setxkbmap, ChromeBin: "chrome",
 		RFBSocket: filepath.Join(dir, "x", "r"), NativeSocket: filepath.Join(dir, "s", "n"),
 		CDPAddr: chrome.addr, Profile: profile, ChromeDir: chromeDir,
 		Log:       slog.New(slog.NewTextHandler(log, nil)),
@@ -217,6 +218,9 @@ func TestRunKeepsChromeAndEndsItCleanly(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := waitFor(t, events, "started-"+v1+" ")
+	if keys := strings.Index(got, "keys--display :1 eu\n"); keys < 0 || keys > strings.Index(got, "openbox") {
+		t.Errorf("something ran on a screen without its keyboard: %q", got)
+	}
 	if strings.Contains(got, "left-Singleton") {
 		t.Error("a stale lock was there when Chrome started")
 	}

@@ -135,6 +135,22 @@ def click(state, x, y):
     subprocess.run(["xdotool", "mousemove", str(2 * x), str(2 * (state["bars"] + y)), "click", "1"], check=True)
 
 
+def type_over_rfb(text):
+    """Types as the gate does: as keys, all at once."""
+    with socket.socket(socket.AF_UNIX) as screen:
+        screen.connect("/run/x/rfb.sock")
+        stream = screen.makefile("rb")
+        stream.read(12)
+        screen.sendall(b"RFB 003.008\n")
+        stream.read(stream.read(1)[0])
+        screen.sendall(b"\1")
+        stream.read(4)
+        screen.sendall(b"\1")
+        stream.read(struct.unpack(">20xI", stream.read(24))[0])
+        for letter in text:
+            screen.sendall(b"".join(struct.pack(">BBxxI", 4, down, ord(letter)) for down in (1, 0)))
+
+
 def command_lines():
     for path in pathlib.Path("/proc").glob("[0-9]*/cmdline"):
         try:
@@ -184,6 +200,7 @@ def main():
         chrome = subprocess.Popen(command, stdout=log, stderr=log)
         if command[0] == "Xvnc":
             until("the screen", lambda: os.path.exists("/run/x/rfb.sock"))
+            subprocess.run(["setxkbmap", "eu"], check=True)
 
     extension = Extension(listener)
     extension.wait("the extension answers", lambda s: True)
@@ -232,6 +249,16 @@ def main():
         'any-pointer: coarse', 'any-hover: none'].filter(query => matchMedia(`(${query})`).matches)""")
     check("a page is told of a mouse, and of no touch screen",
           mouse == ["pointer: fine", "hover: hover", "any-pointer: fine", "any-hover: hover"], mouse)
+
+    accented = "áàäåæçéèëíìïñóòöøßúùüýÿÁÀÄÅÆÇÉÈËÍÌÏÑÓÒÖØÚÙÜÝ£¿¡"  # as in internal/view
+    devtools.evaluate(pages[0]["targetId"], """window.unnamed = 0
+        addEventListener('keydown', e => { unnamed += !e.code })
+        document.querySelector('[type=password]').focus()""")
+    type_over_rfb(accented)
+    typed = "[document.querySelector('[type=password]').value, unnamed]"
+    until("every accented letter", lambda: len(devtools.evaluate(pages[0]["targetId"], typed)[0]) >= len(accented))
+    got = devtools.evaluate(pages[0]["targetId"], typed)
+    check("accented letters are typed right, each with a key of its own", got == [accented, 0], got)
 
     def go(url):
         devtools.evaluate(pages[0]["targetId"], f"location.href = {url}")
