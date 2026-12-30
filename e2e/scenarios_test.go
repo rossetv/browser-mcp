@@ -73,7 +73,10 @@ func TestASiteSeesHowLongThePersonPressed(t *testing.T) {
 
 	p.tap(samplesite.Host, "email")
 	p.see("the keyboard", "d.activeElement.type === 'email'")
+	began := time.Now()
 	p.key("ArrowLeft", 37)
+	// A key whose end is never told comes up by itself, but only after 500 ms.
+	longest := float64(time.Since(began).Milliseconds()) + 150
 
 	for _, code := range []string{"", "ArrowLeft"} {
 		var got float64
@@ -86,6 +89,9 @@ func TestASiteSeesHowLongThePersonPressed(t *testing.T) {
 		})
 		if got < 190 {
 			t.Errorf("the press of %q lasted %v ms, want the 200 of the person's", code, got)
+		}
+		if code != "" && got > longest {
+			t.Errorf("the press of %q lasted %v ms, want at most %v", code, got, longest)
 		}
 	}
 }
