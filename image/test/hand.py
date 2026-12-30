@@ -228,6 +228,10 @@ def main():
     pages = [t for t in devtools.call("Target.getTargets")["targetInfos"] if t["type"] == "page" and t["url"].startswith("http")]
     check("one page is left", len(pages) == 1, pages)
     check("navigator.webdriver is false", devtools.evaluate(pages[0]["targetId"], "navigator.webdriver") is False)
+    mouse = devtools.evaluate(pages[0]["targetId"], """['pointer: fine', 'hover: hover', 'any-pointer: fine', 'any-hover: hover',
+        'any-pointer: coarse', 'any-hover: none'].filter(query => matchMedia(`(${query})`).matches)""")
+    check("a page is told of a mouse, and of no touch screen",
+          mouse == ["pointer: fine", "hover: hover", "any-pointer: fine", "any-hover: hover"], mouse)
 
     def go(url):
         devtools.evaluate(pages[0]["targetId"], f"location.href = {url}")
