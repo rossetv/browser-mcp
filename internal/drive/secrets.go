@@ -3,7 +3,6 @@ package drive
 import (
 	"cmp"
 	"iter"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,6 +16,7 @@ type known struct {
 	// values were seen in secret fields of the page, those that went away too.
 	// They are kept for as long as the page is there, and no longer.
 	values map[string]bool
+	size   int // of the values, in bytes
 	// fields hold a secret, on any page of the tab, as going back shows one again.
 	fields map[secretKey]bool
 }
@@ -28,8 +28,8 @@ type secretKey struct {
 }
 
 const (
-	maxValues = 1000 // for one page, which may be hostile
-	hidden    = "[hidden]"
+	maxKnown = 1 << 16 // bytes of the values of one page, which may be hostile
+	hidden   = "[hidden]"
 	// masked is what Chrome gives for each letter of a field that shows none.
 	masked = "•"
 )
@@ -40,7 +40,7 @@ func (d *Driver) knownOf(tab, loader string) *known {
 	defer d.mu.Unlock()
 	k := &d.tabOf(tab).known
 	if k.loader != loader {
-		k.loader, k.values = loader, map[string]bool{}
+		k.loader, k.values, k.size = loader, map[string]bool{}, 0
 	}
 	return k
 }
@@ -49,8 +49,9 @@ func (d *Driver) learn(k *known, values ...string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, v := range values {
-		if v = strings.TrimSpace(v); v != "" && k.values != nil && len(k.values) < maxValues {
+		if v = strings.TrimSpace(v); v != "" && k.values != nil && !k.values[v] && k.size+len(v) <= maxKnown {
 			k.values[v] = true
+			k.size += len(v)
 		}
 	}
 }
@@ -207,81 +208,204 @@ const (
 	sure = 8
 )
 
-// veil hides the secrets that are known, wherever they stand. Nothing of a page
-// goes into an answer but through it.
-type veil []secretValue
+// veil hides the secrets that are known, and what signs in, wherever they stand.
+// Nothing of a page goes into an answer but through it. It looks for all that is
+// known at once, so that a text takes no longer where a page has many secrets.
+type veil struct {
+	// words are those shorter than sure, and whether other capitals make the same of them.
+	words map[string]bool
+	// The others are a tree of their letters, whose root is 0.
+	next map[step]int
+	// back is, for what leads to a place in the tree, the place of its longest end
+	// that leads to one too, and ends how long the value is that ends there.
+	back, ends []int
+}
 
-type secretValue struct {
-	probe string // is in every text that holds the value, lower-cased
-	re    *regexp.Regexp
-	word  bool
+type step struct {
+	at     int
+	letter rune
 }
 
 // veil is of all tabs together, as the title of one stands beside the text of another.
 func (d *Driver) veil() veil {
+	var values [][]rune
 	d.mu.Lock()
-	all := map[string]bool{}
 	for _, k := range d.tabs {
 		for v := range k.values {
-			all[v] = true
-			all[url.QueryEscape(v)] = true
-			all[url.PathEscape(v)] = true
+			value, _ := flat(v)
+			values = append(values, value)
+			if slices.Contains(value, ' ') { // a form writes it so in an address
+				values = append(values, []rune(strings.ReplaceAll(string(value), " ", "+")))
+			}
 		}
 	}
 	d.mu.Unlock()
-	var values []string
-	for v := range all {
-		if utf8.RuneCountInString(v) >= shortest {
-			values = append(values, v)
+	v := veil{words: map[string]bool{}, next: map[step]int{}, back: []int{0}, ends: []int{0}}
+	values = slices.DeleteFunc(values, func(value []rune) bool {
+		if len(value) >= sure {
+			return false
 		}
-	}
-	// The longest first, or what is left of it would show.
-	slices.SortFunc(values, func(a, b string) int { return cmp.Or(len(b)-len(a), strings.Compare(a, b)) })
-	var v veil
-	for _, value := range values {
-		words := strings.Fields(value)
-		word := utf8.RuneCountInString(value) < sure
 		// A page may show it in capitals. A short word is left alone there: "Book" is not "book".
-		fold := "(?i)"
-		if word && !strings.ContainsFunc(value, func(r rune) bool { return !unicode.IsLetter(r) }) {
-			fold = ""
+		if len(value) < shortest {
+			return true
 		}
-		quoted := make([]string, len(words))
-		for i, w := range words {
-			quoted[i] = regexp.QuoteMeta(w)
+		if s := string(value); slices.ContainsFunc(value, func(r rune) bool { return !unicode.IsLetter(r) }) {
+			v.words[strings.ToLower(s)] = true
+		} else {
+			v.words[s] = false
 		}
-		v = append(v, secretValue{strings.ToLower(words[0]), regexp.MustCompile(fold + strings.Join(quoted, `[\s\pZ]+`)), word})
+		return true
+	})
+	// Letter by letter of all of them, so that every shorter start is there already.
+	at := make([]int, len(values))
+	longest := 0
+	for _, value := range values {
+		longest = max(longest, len(value))
+	}
+	for i := range longest {
+		for j, value := range values {
+			if i >= len(value) {
+				continue
+			}
+			s := step{at[j], unicode.ToLower(value[i])}
+			to, ok := v.next[s]
+			if !ok {
+				back := 0
+				if s.at != 0 {
+					back = v.follow(v.back[s.at], s.letter)
+				}
+				to = len(v.back)
+				v.next[s], v.back, v.ends = to, append(v.back, back), append(v.ends, v.ends[back])
+			}
+			if at[j] = to; i == len(value)-1 {
+				v.ends[to] = len(value)
+			}
+		}
 	}
 	return v
 }
 
-// mask gives a text without the secrets in it, nor what signs in in an address there.
-func (v veil) mask(s string) string {
-	s = hideSignIn(s)
-	if len(v) == 0 {
-		return s
-	}
-	lower := strings.ToLower(s)
-	for _, known := range v {
-		if !strings.Contains(lower, known.probe) {
-			continue
+// follow is where a letter leads to from a place in the tree.
+func (v veil) follow(at int, letter rune) int {
+	for {
+		if to, ok := v.next[step{at, letter}]; ok || at == 0 {
+			return to
 		}
-		var b strings.Builder
-		from := 0
-		for _, at := range known.re.FindAllStringIndex(s, -1) {
-			before, _ := utf8.DecodeLastRuneInString(s[:at[0]])
-			after, _ := utf8.DecodeRuneInString(s[at[1]:])
-			if known.word && (inWord(before) || inWord(after)) {
+		at = v.back[at]
+	}
+}
+
+// flat gives the letters of a text, decoded where they are encoded as in an address
+// and with one space for several, and where each stands, with the end behind them.
+func flat(s string) (letters []rune, from []int) {
+	decoded, starts := make([]byte, 0, len(s)), make([]int, 0, len(s))
+	for i := 0; i < len(s); {
+		b, long := letter(s, i)
+		decoded, starts = append(decoded, b), append(starts, i)
+		i += long
+	}
+	for i, r := range string(decoded) {
+		if unicode.IsSpace(r) || unicode.Is(unicode.Z, r) {
+			if r = ' '; len(letters) > 0 && letters[len(letters)-1] == ' ' {
 				continue
 			}
-			b.WriteString(s[from:at[0]] + hidden)
-			from = at[1]
 		}
-		if from > 0 {
-			s = b.String() + s[from:]
+		letters, from = append(letters, r), append(from, starts[i])
+	}
+	return letters, append(from, len(s))
+}
+
+// secrets finds all in a text that is not told, in order.
+func (v veil) secrets(s string) []span {
+	found := signIns(s)
+	if len(v.words) > 0 || len(v.next) > 0 {
+		letters, from := flat(s)
+		at := 0
+		for i, r := range letters {
+			at = v.follow(at, unicode.ToLower(r))
+			if long := v.ends[at]; long > 0 {
+				found = append(found, span{from[i+1-long], from[i+1]})
+			}
+			if i > 0 && inWord(letters[i-1]) {
+				continue
+			}
+			for end := i + shortest; end < i+sure && end <= len(letters); end++ {
+				if end < len(letters) && inWord(letters[end]) {
+					continue
+				}
+				word := string(letters[i:end])
+				_, same := v.words[word]
+				if same || v.words[strings.ToLower(word)] {
+					found = append(found, span{from[i], from[end]})
+				}
+			}
 		}
 	}
-	return s
+	slices.SortFunc(found, func(a, b span) int { return a.from - b.from })
+	var one []span // of those that overlap
+	for _, at := range found {
+		if last := len(one) - 1; last >= 0 && at.from <= one[last].to {
+			one[last].to = max(one[last].to, at.to)
+		} else {
+			one = append(one, at)
+		}
+	}
+	return one
+}
+
+// cover gives the part of a text from one place to another without what is not told.
+func cover(s string, not []span, from, to int) string {
+	var b strings.Builder
+	for _, n := range not {
+		if n.to <= from {
+			continue
+		}
+		if n.from >= to {
+			break
+		}
+		b.WriteString(s[from:max(from, n.from)] + hidden)
+		from = min(n.to, to)
+	}
+	return b.String() + s[from:to]
+}
+
+// mask gives a text without the secrets in it, nor what signs in.
+func (v veil) mask(s string) string { return cover(s, v.secrets(s), 0, len(s)) }
+
+// texts gives the names and the values of lines as they are told. They are looked
+// at as one text, as the page may break a secret off and go on with it in another line.
+func (v veil) texts(lines []line) (names, values []string) {
+	var b strings.Builder
+	var parts []span
+	add := func(s string) {
+		from := b.Len()
+		b.WriteString(s)
+		parts = append(parts, span{from, b.Len()})
+	}
+	for _, l := range lines {
+		b.WriteString(l.gap.String())
+		add(cmp.Or(l.words, l.name))
+		if l.value != "" {
+			b.WriteString(apart.String())
+		}
+		add(l.value)
+	}
+	all := b.String()
+	not := v.secrets(all)
+	told := func(part span) string {
+		for len(not) > 0 && not[0].to <= part.from {
+			not = not[1:]
+		}
+		return cover(all, not, part.from, part.to)
+	}
+	for i, l := range lines {
+		name := told(parts[2*i])
+		if name == l.words {
+			name = v.mask(l.name)
+		}
+		names, values = append(names, name), append(values, told(parts[2*i+1]))
+	}
+	return names, values
 }
 
 func inWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
@@ -294,23 +418,11 @@ func (d *Driver) blocked(address string, by cause) *Blocked {
 	link := d.following
 	d.mu.Unlock()
 	// Chrome gives where a load goes without what follows the #.
-	if page, _, _ := strings.Cut(link, "#"); by == pressed && link != "" && page == strings.Split(address, "#")[0] && !holdsToken(link) {
+	if page, _, _ := strings.Cut(link, "#"); by == pressed && link != "" && page == strings.Split(address, "#")[0] && harmless(link) {
 		b.Address = d.veil().whole(link)
 	}
 	return b
 }
-
-// holdsToken says that something after an address's host looks made by chance, as
-// the part of a link in a mail that signs in whoever opens it.
-func holdsToken(address string) bool {
-	_, rest, _ := strings.Cut(address, "://")
-	_, rest, _ = strings.Cut(rest, "/")
-	return slices.ContainsFunc(runRe.FindAllString(unescape(rest), -1), func(run string) bool {
-		return strings.ContainsAny(run, "0123456789") && strings.ContainsFunc(run, unicode.IsLetter)
-	})
-}
-
-var runRe = regexp.MustCompile(`[A-Za-z0-9]{12,}`)
 
 // whole is an address as it can be told and opened again, "" for one with a secret in it.
 func (v veil) whole(address string) string {
@@ -324,23 +436,24 @@ func (v veil) whole(address string) string {
 // beside the elements it numbers. The texts and links of a sentence stay on one.
 func (v veil) render(lines []line) iter.Seq2[string, []*numbered] {
 	const longest = 2000 // where a sentence is broken off
+	names, values := v.texts(lines)
 	return func(yield func(string, []*numbered) bool) {
 		var s string // not given yet, as more may follow on it
 		var gives []*numbered
 		for i, l := range lines {
 			indent := strings.Repeat("  ", min(l.depth, 12))
-			what, long := l.what, l.value
+			what, long := l.what, values[i]
 			if l.what == "text" {
-				long = l.name
+				long = names[i]
 			} else if l.name != "" || l.what == "frame" {
-				what += " " + quote(v.mask(l.name))
+				what += " " + quote(names[i])
 			}
 			if l.value != "" {
 				what += " value"
 			}
 			p := []string{""}
 			if long != "" {
-				p = pieces(v.mask(long))
+				p = pieces(long)
 			}
 			for j, piece := range p {
 				if long != "" {

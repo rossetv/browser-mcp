@@ -89,8 +89,10 @@ func (d *Driver) Rest(ctx context.Context) {
 	if open {
 		_, _ = d.Close(ctx) // what stays goes to sleep with Chrome
 	}
-	_, done := d.begin(ctx)
-	defer done()
+	// Where an answer still holds the turn, it ends with the connection.
+	if _, done, err := d.begin(ctx); err == nil {
+		defer done()
+	}
 	d.mu.Lock()
 	if d.link != nil {
 		d.keep(d.link)
@@ -103,9 +105,12 @@ func (d *Driver) Rest(ctx context.Context) {
 // Resume gives a Restarted if Chrome was started again under the task and nothing
 // has said so yet.
 func (d *Driver) Resume(ctx context.Context) error {
-	ctx, done := d.begin(ctx)
+	ctx, done, err := d.begin(ctx)
+	if err != nil {
+		return err
+	}
 	defer done()
-	_, err := d.resume(ctx, true)
+	_, err = d.resume(ctx, true)
 	return err
 }
 

@@ -26,7 +26,10 @@ func (d *Driver) Open(ctx context.Context, address string) (string, error) {
 	if !isWeb(address) {
 		return "", errors.New("only an http or https address can be opened, its host in ASCII")
 	}
-	ctx, done := d.begin(ctx)
+	ctx, done, err := d.begin(ctx)
+	if err != nil {
+		return "", err
+	}
 	defer done()
 	l, err := d.resume(ctx, true)
 	if err != nil {
@@ -150,7 +153,10 @@ func (d *Driver) activate(ctx context.Context, l *link, p *page) error {
 
 // act runs one act on the page shown, and reads the page once it has settled.
 func (d *Driver) act(ctx context.Context, do func(context.Context, *link, *page) error) (string, error) {
-	ctx, done := d.begin(ctx)
+	ctx, done, err := d.begin(ctx)
+	if err != nil {
+		return "", err
+	}
 	defer done()
 	l, err := d.resume(ctx, false)
 	if err != nil {
@@ -763,7 +769,10 @@ func (d *Driver) numbered(ctx context.Context, n int, picks bool) (*link, *page,
 
 // SwitchTab shows the tab of a number in the list that Read gives.
 func (d *Driver) SwitchTab(ctx context.Context, n int) (string, error) {
-	ctx, done := d.begin(ctx)
+	ctx, done, err := d.begin(ctx)
+	if err != nil {
+		return "", err
+	}
 	defer done()
 	l, p, err := d.numbered(ctx, n, true)
 	if err != nil {
@@ -787,7 +796,10 @@ func (d *Driver) SwitchTab(ctx context.Context, n int) (string, error) {
 // CloseTab closes the tab of a number in the list that Read gives, but not the
 // last one. Where its page asks whether to leave it, that dialog is shown.
 func (d *Driver) CloseTab(ctx context.Context, n int) (string, error) {
-	ctx, done := d.begin(ctx)
+	ctx, done, err := d.begin(ctx)
+	if err != nil {
+		return "", err
+	}
 	defer done()
 	l, p, err := d.numbered(ctx, n, false)
 	if err != nil {
@@ -833,7 +845,10 @@ func (d *Driver) CloseTab(ctx context.Context, n int) (string, error) {
 
 // AnswerDialog accepts or dismisses the page's dialog; text is for a prompt.
 func (d *Driver) AnswerDialog(ctx context.Context, accept bool, text string) (string, error) {
-	ctx, done := d.begin(ctx)
+	ctx, done, err := d.begin(ctx)
+	if err != nil {
+		return "", err
+	}
 	defer done()
 	l, err := d.resume(ctx, false)
 	if err != nil {
@@ -878,7 +893,10 @@ func (d *Driver) AnswerDialog(ctx context.Context, accept bool, text string) (st
 
 // Picture photographs what the page shows, as a JPEG at one pixel for each CSS px.
 func (d *Driver) Picture(ctx context.Context) ([]byte, error) {
-	ctx, done := d.begin(ctx)
+	ctx, done, err := d.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
 	defer done()
 	l, err := d.resume(ctx, false)
 	if err != nil {

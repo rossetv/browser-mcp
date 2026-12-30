@@ -139,7 +139,7 @@ const (
 type Driver struct {
 	o Options
 
-	ops sync.Mutex // held over one operation, never by the event handler
+	turn chan struct{} // full over one operation, never by the event handler
 
 	mu      sync.Mutex
 	link    *link
@@ -274,7 +274,7 @@ type dialog struct {
 
 // New makes a Driver. It connects at the first use.
 func New(o Options) *Driver {
-	d := &Driver{o: o, refs: map[refKey]int{}, byRef: map[int]ref{}, tabs: map[string]*tab{},
+	d := &Driver{o: o, turn: make(chan struct{}, 1), refs: map[refKey]int{}, byRef: map[int]ref{}, tabs: map[string]*tab{},
 		frameTimeout: 5 * time.Second, maxSize: 32 << 20, now: time.Now, wait: wait}
 	d.stop, d.cancel = context.WithCancel(context.Background())
 	return d
@@ -289,22 +289,29 @@ func wait(ctx context.Context, long time.Duration) error {
 	}
 }
 
-// begin takes the turn for one operation, which Stop cancels.
-func (d *Driver) begin(ctx context.Context) (context.Context, func()) {
+// begin takes the turn for one operation, which Stop cancels. It waits for it no
+// longer than ctx allows.
+func (d *Driver) begin(ctx context.Context) (_ context.Context, done func(), err error) {
 	d.mu.Lock()
 	stop := d.stop
 	d.mu.Unlock()
 	ctx, cancel := context.WithCancel(ctx)
 	unhook := context.AfterFunc(stop, cancel)
-	d.ops.Lock()
+	select {
+	case d.turn <- struct{}{}:
+	case <-ctx.Done():
+		unhook()
+		cancel()
+		return nil, nil, ctx.Err()
+	}
 	return ctx, func() {
 		d.mu.Lock()
 		d.doing = itself
 		d.mu.Unlock()
-		d.ops.Unlock()
+		<-d.turn
 		unhook()
 		cancel()
-	}
+	}, nil
 }
 
 // Stop cancels the operations under way and waiting.
@@ -1472,7 +1479,10 @@ func (d *Driver) Tab(ctx context.Context) (address, target string, err error) {
 	cut := (d.current != "" || d.lost != nil) && d.live() == nil
 	d.mu.Unlock()
 	if cut {
-		ctx, done := d.begin(ctx)
+		ctx, done, err := d.begin(ctx)
+		if err != nil {
+			return "", "", err
+		}
 		defer done()
 		if _, err := d.connected(ctx); err != nil {
 			return "", "", err
@@ -1503,7 +1513,10 @@ func (d *Driver) Tab(ctx context.Context) (address, target string, err error) {
 // An address would not do for an id: several tabs may be at one. Claude is told
 // when the tab is not known.
 func (d *Driver) Attach(ctx context.Context, target string) error {
-	ctx, done := d.begin(ctx)
+	ctx, done, err := d.begin(ctx)
+	if err != nil {
+		return err
+	}
 	defer done()
 	d.Detach()
 	before := map[string]bool{}
@@ -1570,7 +1583,10 @@ func (d *Driver) Attach(ctx context.Context, target string) error {
 
 // DisposeClean ends the clean window, and all it remembers.
 func (d *Driver) DisposeClean(ctx context.Context) error {
-	ctx, done := d.begin(ctx)
+	ctx, done, err := d.begin(ctx)
+	if err != nil {
+		return err
+	}
 	defer done()
 	return d.disposeClean(ctx)
 }
@@ -1636,8 +1652,10 @@ func (d *Driver) endClean(ctx context.Context) error {
 // free. It lists the tabs that stay. They are there for the person to go on with,
 // until a later task needs the room.
 func (d *Driver) Close(ctx context.Context) (kept string, err error) {
-	ctx, done := d.begin(ctx)
-	defer done()
+	ctx, done, err := d.begin(ctx)
+	if err == nil {
+		defer done()
+	}
 	defer func() {
 		// Also where something above failed, or they would fill the browser for good.
 		d.mu.Lock()
@@ -1655,6 +1673,9 @@ func (d *Driver) Close(ctx context.Context) (kept string, err error) {
 			d.current = ""
 		}
 	}()
+	if err != nil {
+		return "", err
+	}
 	if err := d.disposeClean(ctx); err != nil {
 		return "", err
 	}

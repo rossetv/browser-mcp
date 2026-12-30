@@ -40,5 +40,12 @@ func (d *Driver) Forget() {
 	}
 }
 
-// HideSignIn gives a text without what signs in in its addresses.
-func HideSignIn(s string) string { return hideSignIn(s) }
+// Hide gives a text as Claude is told it, on a page where these secrets are known.
+func Hide(s string, known ...string) string {
+	d := New(Options{})
+	d.learn(d.knownOf("", ""), known...)
+	return d.veil().mask(s)
+}
+
+// Hold takes the turn, as an answer that is slow does.
+func (d *Driver) Hold() { d.turn <- struct{}{} }
